@@ -5,7 +5,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 | WP    | Title                                 | State       | PR  | Notes                                                                                                                                                                                                                                                                                        |
 | ----- | ------------------------------------- | ----------- | --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | WP-01 | Repository skeleton                   | done        |     | skeleton, CI                                                                                                                                                                                                                                                                                 |
-| WP-02 | Infrastructure as code                | in progress |     | Terraform written, never validated or applied                                                                                                                                                                                                                                                |
+| WP-02 | Infrastructure as code                | done        |     | applied from GitHub Actions 2026-11-28 (state in HCP Terraform workspace `kyc`)                                                                                                                                                                                                              |
 | WP-03 | Contracts as code                     | done        |     | contracts-check script                                                                                                                                                                                                                                                                       |
 | WP-04 | CPU budget harness                    | done        |     | harness + ops logger; crypto ≈1 ms observed (lower bound), see Measurements                                                                                                                                                                                                                  |
 | WP-05 | Crypto                                | done        |     |                                                                                                                                                                                                                                                                                              |
@@ -107,7 +107,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Notes for the next session
 
-206 tests pass at HEAD; `pnpm e2e` passes. Console sign-in (WP-52), admin (WP-53), back office (WP-54), customer dashboard (WP-55) and the capture document step (WP-56) are in. Deploy is blocked only on the repo secrets (see CI/CD). Next: follow-up link for documents, then WP-57.
+206 tests pass at HEAD; `pnpm e2e` passes. Console sign-in (WP-52), admin (WP-53), back office (WP-54), customer dashboard (WP-55) and the capture document step (WP-56) are in. Deployed 2026-11-28; sign-in waits on login registration and `BOOTSTRAP_STAFF` (see CI/CD). Next: follow-up link for documents, then WP-57.
 
 ## Console sign-in (WP-52), added 2026-11-28
 
@@ -189,10 +189,14 @@ Object; the Worker test covers it), images on the review page, a real login sign
 - `ci` (typecheck, lint, test, builds) runs on every push. `infra` (Terraform plan, then apply of
   the same plan) and `deploy` (D1 migrations, wrangler deploy, `/healthz` smoke test) run in the
   GitHub environment `production`.
-- Blocked: the environment exists but holds no secrets. Needed: `TF_API_TOKEN`,
-  `CLOUDFLARE_INFRA_API_TOKEN`, `CLOUDFLARE_API_TOKEN`, `MASTER_KEY`; variable `BOOTSTRAP_STAFF`.
-  The environment also has no required reviewer yet. Secret values cannot be read or copied
-  between repos, so only the owner can enter them.
+- 2026-11-28: the owner added the four secrets; `infra` planned and applied (D1 `kyc` in the EU,
+  R2, Queues, Turnstile), then `deploy` migrated D1, deployed the Worker and passed the
+  `/healthz` smoke test. `https://kyc.2earl.com/console/client.json` is served.
+- Still open: the repository variable `BOOTSTRAP_STAFF` is not set, so nobody can open `/admin`
+  yet (set it, then rerun `deploy`). The `production` environment has no required reviewer, so
+  `infra` apply and `deploy` run without an approval step. Login does not yet know the resource
+  `https://kyc.2earl.com`, the scope `kyc.console` or the console client, so sign-in and API
+  tokens cannot work yet.
 
 ## Process deviation (2026-11-28)
 
