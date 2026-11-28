@@ -17,7 +17,7 @@ beforeEach(() => {
   vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (url.startsWith('https://challenges.cloudflare.com/')) {
-      const ok = String(init?.body).includes('response=good');
+      const ok = (init?.body as URLSearchParams).get('response') === 'good';
       return Promise.resolve(Response.json({ success: ok }));
     }
     return real(input, init);
