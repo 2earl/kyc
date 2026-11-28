@@ -682,3 +682,31 @@ Accept-Language`); prices are the `public` active plans. Its files are `public/s
 (`GET /site/*`, cached an hour). The console's start page (which area to open) moved from `/` to
 `/start` (also a sign-in `next`).
 
+## 24. Finding organizations, bringing one's own, clean-up (CCR-15, 2026-11-28)
+
+Owner: connecting a customer by typing its `org_…` ID "is not good for user experience".
+
+- Binding `PEOPLE` (login `KycDirectory`) gains `searchOrganizations(query)` (2earl/login#107):
+  active customer organizations whose name contains the query, whose ID is the query, or one of
+  whose owners' addresses contains it; 2–254 characters, at most 10, each
+  `{ orgId, name, createdAt, members, owners: string[] }` (owners: up to three addresses).
+- `GET /admin/v1/organizations?q=` (`kyc:tenants.manage`, 240 an hour each) →
+  `{ data: [{ org_id, name, created_at, members, owners, tenant_status }] }`; `tenant_status` is
+  the KYC customer's status or `null` when it is not a customer. `422 invalid_field` (`q`),
+  `503 people_unavailable`. Audit action `organizations.searched` (detail `found`; the query is
+  never recorded).
+- `POST /admin/v1/tenants`: `display_name` becomes optional; without it the organization's name
+  on login is used. The row's `source` is `staff`.
+- `GET /console/v1/organizations` (customer session) → `{ data: [{ org_id, name }] }`: the login
+  organizations the person **owns** that are not KYC customers yet.
+- `POST /console/v1/signup` and `POST /console/v1/join/:token` accept `org_id` instead of making a
+  new organization: the person must own it (`403 not_org_owner`), it must not be a customer
+  (`409 already_exists`); on an invitation the signed-in account must still have the invited
+  address (`403 wrong_address`). The customer's display name is the organization's name on
+  login. Audit: sign-up writes `tenant.connected`; an invitation's `invitation.accepted` detail
+  gains `existing_org`.
+- Migration 0013 drops `tenant_members`, `tenant_clients` and `staff_members`, removes customers
+  whose ID is not an organization's when they have no verification session and no statement
+  (with their workflows, subscriptions, checkouts, webhooks, usage, idempotency and audit chain),
+  and removes retired plans nobody ever used.
+

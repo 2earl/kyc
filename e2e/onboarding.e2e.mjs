@@ -99,6 +99,18 @@ await i.waitForSelector('.page-header');
 await shot(i, '25-joined');
 step(`joined: ${new URL(i.url()).hash.endsWith('/overview')}`);
 
+// 4. Someone who owns an organization on login brings it instead of making a second one.
+const b = await as('u_bank', 'en-US');
+await b.goto(`${BASE}/signup`);
+await b.waitForSelector('.plan-grid');
+await shot(b, '26-signup-existing-org');
+step(`company field hidden: ${await b.locator('input[name=company_name]').isHidden()}`);
+await b.locator('label.plan-card', { hasText: 'E2E Ücretsiz' }).click();
+await b.locator('input[name=agree]').check();
+await b.locator('form.onboard-form button[type=submit]').click();
+await b.waitForURL(/\/console#\/org_bankE2E00001/);
+step('brought: org_bankE2E00001');
+
 console.log('\nPROBLEMS:\n' + (problems.length ? problems.join('\n') : 'none'));
 await browser.close();
 const expected = [
@@ -107,6 +119,8 @@ const expected = [
   'paid: Ödeme alındı; planınız etkin.',
   'live: true',
   'joined: true',
+  'company field hidden: true',
+  'brought: org_bankE2E00001',
 ];
 const missing = expected.filter((e) => !log.some((l) => l.startsWith(e)));
 // The browser logs a 404 it also reports elsewhere (the same rule as admin.e2e.mjs).

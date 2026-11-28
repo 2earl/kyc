@@ -48,6 +48,7 @@ interface AuthzBinding {
 }
 interface OrgsBinding {
   membershipsOf(userId: string): Promise<{ orgId: string; name: string; role: string }[]>;
+  roleOf(orgId: string, userId: string): Promise<string | null>;
   members(orgId: string): Promise<{ userId: string; role: string }[] | null>;
 }
 

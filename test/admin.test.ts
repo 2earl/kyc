@@ -423,3 +423,62 @@ describe('statements (ADMIN §7)', () => {
     expect((await call(`/admin/v1/statements/${s.id}/finalise`, fin, 'POST', {})).status).toBe(409);
   });
 });
+
+describe('connect an existing organization by search (CCR-15)', () => {
+  it('finds login organizations by name or ID and says which are customers already', async () => {
+    const adminH = await seedStaff(`adm${rnd()}`, ['platform_admin']);
+    const tag = rnd();
+    const id = await org(`Arama Bank ${tag}`);
+    const other = await org(`Arama Leasing ${tag}`);
+    await call('/admin/v1/tenants', adminH, 'POST', { org_id: other });
+    const r = await call(`/admin/v1/organizations?q=${encodeURIComponent(tag)}`, adminH);
+    expect(r.status).toBe(200);
+    const found = (
+      await j<{ data: { org_id: string; name: string; tenant_status: string | null }[] }>(r)
+    ).data;
+    expect(found.map((o) => [o.org_id, o.tenant_status]).sort()).toEqual(
+      [
+        [id, null],
+        [other, 'pending'],
+      ].sort(),
+    );
+    // A pasted ID finds exactly that organization.
+    const exact = await j<{ data: { org_id: string }[] }>(
+      await call(`/admin/v1/organizations?q=${id}`, adminH),
+    );
+    expect(exact.data.map((o) => o.org_id)).toEqual([id]);
+    // The query is not recorded; the count is.
+    const row = await env.DB.prepare(
+      "SELECT detail FROM audit_log WHERE action = 'organizations.searched' ORDER BY seq DESC LIMIT 1",
+    ).first<{ detail: string }>();
+    expect(row?.detail).not.toContain(tag);
+    expect(JSON.parse(row?.detail ?? '{}')).toEqual({ found: 1 });
+  });
+
+  it('takes the display name from login when none is given', async () => {
+    const adminH = await seedStaff(`adm${rnd()}`, ['platform_admin']);
+    const id = await org('Login Adı A.Ş.');
+    const r = await call('/admin/v1/tenants', adminH, 'POST', { org_id: id });
+    expect(r.status).toBe(201);
+    expect((await j<{ display_name: string }>(r)).display_name).toBe('Login Adı A.Ş.');
+    const t = await env.DB.prepare('SELECT source FROM tenants WHERE id = ?')
+      .bind(id)
+      .first<{ source: string }>();
+    expect(t?.source).toBe('staff');
+  });
+
+  it('is for staff who manage customers; short queries and a login outage are refused', async () => {
+    const support = await seedStaff(`sup${rnd()}`, ['support']);
+    expect((await call('/admin/v1/organizations?q=bank', support)).status).toBe(403);
+    const adminH = await seedStaff(`adm${rnd()}`, ['platform_admin']);
+    expect(await code(await call('/admin/v1/organizations?q=b', adminH))).toBe('invalid_field');
+    await authz().testDown(true);
+    try {
+      expect(await code(await call('/admin/v1/organizations?q=bank', adminH))).toBe(
+        'auth_unavailable',
+      );
+    } finally {
+      await authz().testDown(false);
+    }
+  });
+});

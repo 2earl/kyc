@@ -77,9 +77,13 @@ await shot(a, '01b-admin-settings');
 await a.goto(`${BASE}/admin#/tenants`);
 await a.waitForSelector('table.data');
 // An organization that already exists on login (the stand-in knows it), connected.
+// Found by name (CCR-15); choosing it fills the display name from login.
 await a.getByRole('button', { name: 'Connect an existing organization' }).first().click();
-await drawer(a).locator('input[name=display_name]').fill('Emanet');
-await drawer(a).locator('input[name=org_id]').fill('org_emanetE2E0001');
+await drawer(a).locator('.picker input[type=search]').fill('Emane');
+await drawer(a)
+  .getByRole('option', { name: /Emanet/ })
+  .click();
+step(`org picked: ${await drawer(a).locator('input[name=display_name]').inputValue()}`);
 await drawer(a).locator('select[name=kind]').selectOption('internal');
 await shot(a, '02b-admin-new-customer');
 await submitDrawer(a);
@@ -209,6 +213,7 @@ const unexpected = problems.filter(
 );
 const expected = [
   'legal entity: toast: Saved.',
+  'org picked: Emanet',
   'tenant create: toast: Created',
   'menu not clipped: true',
   'plan create: toast: Created',

@@ -36,6 +36,7 @@ import {
   badge,
   button,
   card,
+  icon,
   facts,
   dataTable,
   drawer,
@@ -48,6 +49,7 @@ import {
   type PersonView,
   personCell,
   personPicker,
+  searchPicker,
   section,
   toast,
   twoLine,
@@ -152,6 +154,38 @@ const searchPeople = (api: Api) => async (q: string) => {
     throw e;
   }
 };
+
+/** A login customer organization in the connect search (CCR-15). */
+interface OrgView {
+  org_id: string;
+  name: string;
+  created_at: number;
+  members: number;
+  owners: string[];
+  tenant_status: string | null;
+}
+const searchOrgs = (api: Api) => async (q: string) => {
+  try {
+    return (
+      await api.get<{ data: OrgView[] }>(`/admin/v1/organizations?q=${encodeURIComponent(q)}`)
+    ).data;
+  } catch (e) {
+    if (e instanceof ApiProblem && e.code === 'people_unavailable') return 'unavailable' as const;
+    throw e;
+  }
+};
+/** Name, then who owns it, how many people it has and its ID: enough to tell two apart. */
+function orgOption(t: T, o: OrgView): Node[] {
+  const sub = [
+    o.owners.length ? o.owners.join(', ') : t('a_org_no_owner'),
+    o.members === 1 ? t('a_org_member_one') : t('a_org_members').replace('{n}', String(o.members)),
+    o.org_id,
+  ].join(' · ');
+  return [
+    h('span', { class: 'avatar', 'aria-hidden': 'true' }, icon(Building2, 16)),
+    h('span', { class: 'org-cell' }, h('strong', {}, o.name), h('span', { class: 'sub' }, sub)),
+  ];
+}
 
 /** Sends one change; on success says so and redraws, on failure returns the text to show. */
 async function run(
@@ -457,39 +491,65 @@ async function tenantsTab(ctx: AdminCtx): Promise<Node[]> {
       cancelLabel: t('close'),
     });
   };
-  /** An organization that already exists on login, connected as it is. */
+  /**
+   * An organization that already exists on login, connected as it is: found by name, an
+   * owner's address or its ID (CCR-15); its login name becomes the display name.
+   */
   const create = () => {
-    const id = text('org_id', '', { spellcheck: 'false', placeholder: 'org_…' });
     const name = text('display_name');
+    let nameEdited = false;
+    name.addEventListener('input', () => (nameEdited = name.value.trim() !== ''));
     const kind = select('kind', [
       ['external', t('a_kind_external')],
       ['internal', t('a_kind_internal')],
     ]);
     const origins = area('origins');
+    const picker = searchPicker<OrgView>({
+      search: searchOrgs(api),
+      minLength: 2,
+      render: (o) => orgOption(t, o),
+      blocked: (o) => (o.tenant_status === null ? null : t('a_org_connected')),
+      onChoose: (o) => {
+        if (o && !nameEdited) name.value = o.name;
+      },
+      text: {
+        search: t('a_org_search'),
+        results: t('a_org_results'),
+        hint: t('a_org_search_hint'),
+        searching: t('p_searching'),
+        unavailable: t('p_unavailable'),
+        none: t('a_org_none'),
+        change: t('p_change'),
+      },
+    });
     openDrawer(
       ctx,
       t('a_connect_org'),
       t('a_connect_org_hint'),
       [
-        field(t('a_displayName'), name),
-        field(t('a_org_id'), id, t('a_org_id_hint')),
+        field(t('a_org'), picker.el),
+        field(t('a_displayName'), name, t('a_displayName_hint')),
         field(t('a_kind'), kind),
         field(t('a_origins'), origins, t('a_origins_hint')),
       ],
-      t('a_create'),
-      () =>
-        run(
+      t('a_connect'),
+      () => {
+        const org = picker.value();
+        if (!org) return Promise.resolve(t('fe_org_pick'));
+        return run(
           ctx,
           tenantBody({
-            id: id.value,
-            displayName: name.value,
+            id: org.org_id,
+            displayName: name.value.trim() === '' ? org.name : name.value,
             kind: kind.value,
             origins: origins.value,
           }),
           (b) => api.post('/admin/v1/tenants', { ...b, org_id: b.id }),
           t('a_created'),
-        ),
+        );
+      },
     );
+    picker.focus();
   };
 
   const table = dataTable(

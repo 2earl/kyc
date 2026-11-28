@@ -32,13 +32,12 @@ Everything runs in GitHub Actions; nobody needs Terraform or Wrangler locally.
    organization `2earl`), `CLOUDFLARE_INFRA_API_TOKEN` (account: D1, R2, Queues, Turnstile edit),
    `CLOUDFLARE_API_TOKEN` (Workers Scripts, D1 edit; Zone: Workers Routes and DNS edit, Zone read, for
    the custom domain), `MASTER_KEY` (`openssl rand -base64 32 | tr '+/' '-_' | tr -d '='`; keep an
-   offline copy: losing it makes every sealed value and every stored image unreadable). Optional
-   repository variable `BOOTSTRAP_STAFF`: the owner's login user id, the first platform admin.
+   offline copy: losing it makes every sealed value and every stored image unreadable).
 2. Run the `infra` workflow (dispatch). It creates the HCP workspace `kyc` in local execution mode,
    plans, and applies after approval.
 3. Run the `deploy` workflow. It reads the D1 id and Turnstile keys from Terraform, fills them into
    `wrangler.jsonc` on the runner, applies the D1 migrations, uploads `MASTER_KEY` and
    `TURNSTILE_SECRET`, deploys the Worker (and attaches `kyc.2earl.com`), then checks `/healthz`.
-4. Staff: set `BOOTSTRAP_STAFF`, sign in at `/backoffice` (staff area) once login registers the
-   console client, then everything else is done in the admin API.
+4. Staff: KYC roles are given on login (`/admin/team`; the owner holds them all). Sign in at
+   `/admin` (staff area) once login registers the console client.
 5. Put models in `kyc-models` (`models/manifest.json` lists them) once the capture client ships.

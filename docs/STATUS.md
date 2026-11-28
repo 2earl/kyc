@@ -140,6 +140,11 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   test money runs no live sessions (`plan_paid_in_test_mode`); PayPal connection check.
   CONTRACTS.md §22.
 
+- CCR-15 (owner 2026-11-28, implemented): staff find organizations to connect by name, owner
+  address or ID (login `KycDirectory.searchOrganizations`, 2earl/login#107); sign-up and
+  invitations let an owner bring an organization they already have on login; migration 0013
+  drops the pre-CCR-12 tables and the legacy `test` customer. CONTRACTS.md §24.
+
 ## Deviations from the design
 
 - WP-57 AC2 says a full queue refuses "document workflows only"; the limit also applies to
@@ -179,6 +184,12 @@ The console start page is `/start`. CONTRACTS §23.
 2026-11-28, brand: KYC has its own mark, "Mühür" (owner's choice): `src/brand.ts` is the
 source for the console header and `/favicon.svg`; exports and rules in `docs/brand/`. This is
 an owner-approved exception to the 2earl theme rule that products carry the 2earl mark.
+
+2026-11-28, CCR-15: deploy login#107 before this KYC change (until then the organization search
+answers 503; connecting still works with a pasted `org_…` ID, which the search also matches).
+Migration 0013 deletes the legacy `test` customer in production (no sessions, no statements) and
+the unused retired plan `business-eur`. e2e covers the search drawer and sign-up with an owned
+organization; joining an invitation with one is covered by Worker tests only.
 
 2026-11-28, CCR-14: PayPal is the payment method (sandbox first). PayPal takes no TRY and does
 not serve buyers in Turkey [Muhtemel], so before development mode goes off a Turkish card provider

@@ -14,8 +14,18 @@ export interface Person {
   active: boolean;
 }
 
+/** A login customer organization, as KYC's staff see it when connecting one (CCR-15). */
+export interface Organization {
+  orgId: string;
+  name: string;
+  createdAt: number;
+  members: number;
+  owners: string[];
+}
+
 interface Directory {
   search(query: string): Promise<Person[]>;
+  searchOrganizations(query: string): Promise<Organization[]>;
   findByEmail(email: string): Promise<Person | null>;
   profiles(userIds: string[]): Promise<Person[]>;
 }
@@ -53,6 +63,21 @@ export async function searchPeople(env: Env, query: string): Promise<Person[] | 
       q.includes('@') ? dir.findByEmail(q) : Promise.resolve(null),
     ]);
     return exact && !found.some((p) => p.userId === exact.userId) ? [exact, ...found] : found;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Customer organizations by name, exact `org_…` ID or an owner's address (2+ characters, at
+ * most 10; login `KycDirectory.searchOrganizations`). Null when login cannot be reached or is
+ * older than that method.
+ */
+export async function searchOrganizations(env: Env, query: string): Promise<Organization[] | null> {
+  const dir = directory(env);
+  if (!dir) return null;
+  try {
+    return await dir.searchOrganizations(query.trim());
   } catch {
     return null;
   }
