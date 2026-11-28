@@ -1,5 +1,7 @@
 name: ci
 on:
+  # Manual runs, e.g. after a docs-only push that ci skipped (a dispatched run never deploys).
+  workflow_dispatch:
   pull_request:
   push:
     branches: [main]
