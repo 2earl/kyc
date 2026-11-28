@@ -35,6 +35,9 @@ export const CONSOLE_CSP = [
   "frame-ancestors 'none'",
   "base-uri 'none'",
   "form-action 'none'",
+  // The console never writes HTML (console/dom.ts builds nodes); any HTML sink is refused.
+  "require-trusted-types-for 'script'",
+  "trusted-types 'none'",
 ].join('; ');
 
 const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;

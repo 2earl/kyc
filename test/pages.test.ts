@@ -42,6 +42,12 @@ describe('capture pages', () => {
     expect((await get('/backoffice/v1/tasks')).status).toBe(401);
   });
 
+  it('enforces Trusted Types in the console (THREAT_MODEL F2)', async () => {
+    const { CONSOLE_CSP } = await import('../src/pages');
+    expect(CONSOLE_CSP).toContain("require-trusted-types-for 'script'");
+    expect(CONSOLE_CSP).toContain("trusted-types 'none'");
+  });
+
   it('serves a home page at / that points to the three areas', async () => {
     const res = await get('/');
     if (res.status === 503) return;

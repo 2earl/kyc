@@ -11,6 +11,8 @@ const TIMEOUT_MS = 10_000;
 export const backoff = (attempt: number) => Math.min(30 * 4 ** (attempt - 1), 86400);
 
 /** https only, a real DNS name, no credentials, no ports other than 443 (SSRF guard, WP-14). */
+const OWN_HOSTS = new Set(['kyc.2earl.com', 'login.2earl.com']);
+
 export function endpointAllowed(raw: string): boolean {
   let u: URL;
   try {
@@ -30,6 +32,9 @@ export function endpointAllowed(raw: string): boolean {
   )
     return false;
   if (/^[\d.]+$/.test(h) || h.includes(':') || h.startsWith('[')) return false; // IP literals
+  // Not KYC itself (a loop) and not login (a customer must not make KYC call 2earl's identity
+  // provider). THREAT_MODEL.md T-WH-2.
+  if (OWN_HOSTS.has(h.replace(/\.$/, ''))) return false;
   return true;
 }
 

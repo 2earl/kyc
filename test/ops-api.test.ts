@@ -43,6 +43,10 @@ describe('webhooks (WP-14)', () => {
       'https://[::1]/x',
       'https://nodots/x',
       'nope',
+      // THREAT_MODEL.md T-WH-2: never KYC itself or login.
+      'https://kyc.2earl.com/v1/sessions',
+      'https://KYC.2earl.com./x',
+      'https://login.2earl.com/oauth/token',
     ])
       expect(endpointAllowed(bad), bad).toBe(false);
     expect(endpointAllowed('https://hooks.example.com/kyc')).toBe(true);

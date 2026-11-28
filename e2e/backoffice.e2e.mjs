@@ -181,6 +181,10 @@ await p.locator('.chip', { hasText: 'Tümü' }).click();
 await p.locator('tr', { hasText: 'Yerleşim' }).getByRole('button', { name: 'Üstlen' }).click();
 await p.waitForSelector('.case iframe.pdf');
 step(`task tckn: ${await text('.id-number')}`);
+// THREAT_MODEL.md T-BO-3: every task page carries the reviewer's identity across the screen.
+step(
+  `watermark: ${await p.locator('.watermark span').count()} × ${await p.locator('.watermark span').first().textContent()}`,
+);
 await p.locator('.decision button.btn.primary').click();
 step(`submit without outcome: ${await text('.decision .alert.danger')}`);
 await p.locator('input[name=outcome][value=verified]').check();
@@ -233,6 +237,7 @@ const expected = [
   'queue rows: 3',
   'overdue filter rows: 1',
   `task tckn: ${TCKN}`,
+  'watermark: 40 × u_rev',
   'submit without outcome: Bir sonuç seçin.',
   'verified without source check: Önce belgeyi kaynağında doğrulayın.',
   'decline shows reason: true',
