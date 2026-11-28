@@ -26,4 +26,19 @@ describe('capture pages', () => {
     expect((await get('/models/..%2Fsecret')).status).toBe(404);
     expect((await get('/models/UPPER.task')).status).toBe(404);
   });
+
+  it('serves the console app with a CSP that allows nothing inline or foreign', async () => {
+    const res = await get('/backoffice');
+    // Like the capture page: the assets exist only after `pnpm console:build`.
+    if (res.status === 503) return;
+    expect(res.status).toBe(200);
+    const csp = res.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("script-src 'self'");
+    expect(csp).toContain('frame-src blob:');
+    expect(csp).not.toContain('unsafe-inline');
+    expect(csp).not.toContain('https:');
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    // The API is not shadowed by the page route.
+    expect((await get('/backoffice/v1/tasks')).status).toBe(401);
+  });
 });

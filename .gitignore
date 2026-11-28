@@ -7,3 +7,4 @@ dist/
 test-results/
 playwright-report/
 public/capture/
+public/console-app/

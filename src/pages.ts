@@ -20,6 +20,23 @@ export const CAPTURE_CSP = [
   "form-action 'none'",
 ].join('; ');
 
+/**
+ * The console app (back office now; admin and dashboard later). Nothing inline, nothing from
+ * another origin. PDFs and images arrive as blob: URLs fetched with the session cookie.
+ */
+export const CONSOLE_CSP = [
+  "default-src 'none'",
+  "script-src 'self'",
+  "style-src 'self'",
+  "img-src 'self' blob:",
+  "connect-src 'self'",
+  'frame-src blob:',
+  "font-src 'self'",
+  "frame-ancestors 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+].join('; ');
+
 const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 export const pages = new Hono<AppEnv>();
@@ -62,4 +79,26 @@ pages.get('/models/:name', async (c) => {
       'cross-origin-resource-policy': 'same-origin',
     },
   });
+});
+
+async function consoleIndex(c: { env: Env; req: { url: string } }) {
+  const res = await c.env.ASSETS.fetch(new URL('/console-app/index.html', c.req.url));
+  if (!res.ok) throw new ApiError(503, 'console_unavailable');
+  return new Response(res.body, {
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': CONSOLE_CSP,
+      'cache-control': 'no-store',
+    },
+  });
+}
+pages.get('/backoffice', consoleIndex);
+pages.get('/backoffice/', consoleIndex);
+
+pages.get('/console-app/*', async (c) => {
+  const res = await c.env.ASSETS.fetch(c.req.raw);
+  const out = new Response(res.body, res);
+  out.headers.set('content-security-policy', CONSOLE_CSP);
+  out.headers.set('cache-control', 'public, max-age=31536000, immutable');
+  return out;
 });

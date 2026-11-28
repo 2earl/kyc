@@ -18,6 +18,7 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - run: pnpm client:build && pnpm console:build
       - run: pnpm typecheck && pnpm test
       - run: pnpm wrangler d1 migrations apply kyc --remote
         env:
