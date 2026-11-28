@@ -17,7 +17,9 @@ const site = need('TURNSTILE_SITE_KEY', /^[0-9A-Za-z_-]{10,64}$/);
 // A login user id; empty is allowed (no bootstrap), anything else must look like an id.
 const staff = process.env.BOOTSTRAP_STAFF ?? '';
 if (staff !== '' && !/^[A-Za-z0-9_-]{8,64}$/.test(staff)) {
-  console.error('BOOTSTRAP_STAFF is malformed');
+  console.error(
+    'BOOTSTRAP_STAFF must be a login user id (a UUID such as 230af0cf-…), not an email address',
+  );
   process.exit(1);
 }
 

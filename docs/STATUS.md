@@ -196,11 +196,12 @@ Object; the Worker test covers it), images on the review page, a real login sign
 - 2026-11-28: the owner added the four secrets; `infra` planned and applied (D1 `kyc` in the EU,
   R2, Queues, Turnstile), then `deploy` migrated D1, deployed the Worker and passed the
   `/healthz` smoke test. `https://kyc.2earl.com/console/client.json` is served.
-- Login registration: a ready change for `2earl/login` (KYC entry in `src/services.ts` with the
-  eight `kyc:` scopes, `KYC_RESOURCE`, binding `KYC_EVENTS` to this Worker's `AccountEvents`,
-  tests updated; login's 412 tests pass with it) was handed to the owner as a patch. Order: deploy
-  KYC first (the entrypoint must exist), then login. The owner has registered
-  `https://kyc.2earl.com/console/client.json` in login's app list.
+- Login registration: merged as 2earl/login#77 (KYC entry in `src/services.ts` with the eight
+  `kyc:` scopes and Turkish wording, `KYC_RESOURCE`, binding `KYC_EVENTS` to this Worker's
+  `AccountEvents`). Order: deploy KYC first (the entrypoint must exist), then login. The owner
+  has registered `https://kyc.2earl.com/console/client.json` in login's app list.
+- `BOOTSTRAP_STAFF` is set on the `production` environment to the owner's login user id (an
+  environment variable wins over a repository variable of the same name).
 - Still open: the repository variable `BOOTSTRAP_STAFF` is not set, so nobody can open `/admin`
   yet (set it, then rerun `deploy`). The `production` environment has no required reviewer, so
   `infra` apply and `deploy` run without an approval step. Login does not yet know the resource
