@@ -37,6 +37,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 | WP-31 | Legal texts and data-protection docs  | todo        |     |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | WP-32 | Calibration                           | todo        |     | thresholds are placeholders                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | WP-33 | Emanet integration                    | todo        |     |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| WP-40 | Server-side verifier (AL2)            | in progress |     | Verifier container (`verifier/`, OpenCV YuNet + SFace, EU, no internet), `Verifier` adapter, server checks at `complete`, rule 5 (CCR-10). AC1 and AC4 tested (`test/face-verifier.test.ts`); AC2 needs synthetic faces, AC3 needs a live run. Shipped with `VERIFIER: "off"`.                                                                                                                                                                                                         |
 | WP-50 | Admin core API                        | done        |     | settings, staff, plans, tenants, subscriptions, entitlements, statements                                                                                                                                                                                                                                                                                                                                                                                                               |
 | WP-51 | Documents and back-office API         | done        |     | catalogue, upload, queue, claim, blind second approval, managed review                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | WP-52 | Console sign-in                       | done (API)  |     | Code flow + PKCE S256 with login, session cookie, CSRF; staff need a fresh second factor. Not run against the real login (see Unverified)                                                                                                                                                                                                                                                                                                                                              |
@@ -75,6 +76,9 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - A lawyer's view on criminal-record checks per customer type (COMPLIANCE §6a).
 - After WP-02: `MASTER_KEY` and `TURNSTILE_SECRET` secrets; first `terraform apply`.
 - Register the KYC resource server, scope `kyc:console` and the console client in login (its Apps page cannot fetch the client document until the Worker is deployed).
+- WP-40: the account must be on Workers Paid (Containers need it), and the `CLOUDFLARE_API_TOKEN`
+  of the `production` environment probably needs the Containers permission (edit) to push the
+  verifier image [Tahmin]. Without either, the deploy fails and the live version stays.
 
 ## Contract change requests
 
@@ -105,6 +109,10 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   login's `KycDirectory` (2earl/login#95), `GET /admin/v1/people`, `GET /admin/v1/tenants/:id/members`,
   `email`/`name` beside account IDs in staff, members, `/console/me` and lead metrics, audit
   action `people.searched`. CONTRACTS.md §16. Search is for `platform_admin` only, 120 an hour each.
+- CCR-10 (WP-40, implemented): decision rule 5 (a server face check sets the browser's claim of
+  that kind aside), server `face_match` / `liveness_presentation` checks at `complete` while the
+  var `VERIFIER` is `on`, binding `FACE_VERIFIER` (container Durable Object), migration tag `v2`.
+  No new reason code, route or column. CONTRACTS.md §17.
 
 ## Deviations from the design
 
@@ -126,6 +134,10 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - Whether `/s/:link` is served in the test pool (the test returns early when assets are not built).
 - Terraform, deploys, the model files (no names, hashes or licences decided; `models/manifest.json` not written).
 - The 10 ms CPU limit on the free plan.
+- WP-40: the verifier image has never been built here (no Docker in the session); CI job
+  `verifier` builds it and runs its tests. Accuracy on real faces (AC2), cold start and cost
+  (AC3) are not measured. The thresholds in `policy.face` were set for the browser's model,
+  not for SFace (OpenCV suggests cosine 0.363 for SFace) [Muhtemel].
 
 ## Open items
 
@@ -134,7 +146,10 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Notes for the next session
 
-239 tests pass at HEAD; `pnpm e2e` (admin, dashboard, back office, dark mode) passes locally and in CI. login#95 and this repo are deployed (2026-11-28); people show by email once signed in (not yet seen live: the owner's passkey is needed to sign in). WP-12 decision: staff roles stay in KYC's `staff_members` for now, because the owner just asked for staff management by email inside KYC; moving them to login's Authorization API would move that screen to login's /admin/team. Revisit when login's staff app-roles page is in use. Q1 answered (paid Cloudflare allowed): WP-40 (AL2 server checks) is next and lowers A1–A4; A5 needs the NFC app (WP-41, web cannot read the chip); A6, A7 are process risks. Then WP-28 (metrics and alerts), WP-31 (legal texts), device work (WP-19 to WP-21).
+251 tests pass; e2e passes. WP-40 code is in with `VERIFIER: "off"`: deploying it builds and pushes the
+verifier image but runs nothing. To turn it on: set `VERIFIER` to `on` after AC2 passes on synthetic
+faces (generated, never real) and a cold start is measured. The server never writes a presentation
+pass, so AL2 waits for a commercially licensed anti-spoofing model. Next: WP-28, WP-31, WP-32.
 
 ## Console sign-in (WP-52), added 2026-11-28
 

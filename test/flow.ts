@@ -89,7 +89,8 @@ export async function newSession(opts: Parameters<typeof seedTenant>[0] = {}, cr
 }
 export const j = async <T = Record<string, unknown>>(r: Response) => (await r.json()) as T;
 
-export async function runLiveness(b: Browser) {
+/** `withReference`: also send the reference face, as the real client does after the first frame. */
+export async function runLiveness(b: Browser, withReference = false) {
   const turn: IssuedChallenge[] = [];
   for (let i = 0; i < 10; i++) {
     const { challenge } = await j<{ challenge: IssuedChallenge | null }>(
@@ -103,6 +104,13 @@ export async function runLiveness(b: Browser) {
       'x-challenge-id': challenge.id,
     });
     expect(frame.status).toBe(201);
+    if (withReference && turn.length === 1) {
+      const ref = await b.call('PUT', '/c/v1/evidence', JPEG, {
+        'content-type': 'image/jpeg',
+        'x-evidence-kind': 'reference_face',
+      });
+      expect(ref.status).toBe(201);
+    }
     const { evidence_id } = await j<{ evidence_id: string }>(frame);
     const r = await b.call('POST', `/c/v1/challenges/${challenge.id}`, {
       nonce: challenge.nonce,

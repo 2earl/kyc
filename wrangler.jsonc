@@ -41,8 +41,30 @@
     { "binding": "MODELS", "bucket_name": "kyc-models", "jurisdiction": "eu" },
   ],
 
-  "durable_objects": { "bindings": [{ "name": "SESSION", "class_name": "SessionDO" }] },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SessionDO"] }],
+  "durable_objects": {
+    "bindings": [
+      { "name": "SESSION", "class_name": "SessionDO" },
+      { "name": "FACE_VERIFIER", "class_name": "FaceVerifier" },
+    ],
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["SessionDO"] },
+    { "tag": "v2", "new_sqlite_classes": ["FaceVerifier"] },
+  ],
+
+  // WP-40: face detection and comparison (OpenCV YuNet + SFace) in a container, EU only, no
+  // internet. Started on demand by src/face-verifier.ts while VERIFIER is "on".
+  "containers": [
+    {
+      "class_name": "FaceVerifier",
+      "image": "./verifier/Dockerfile",
+      "instance_type": "basic",
+      "max_instances": 3,
+      "constraints": { "jurisdiction": "eu" },
+    },
+  ],
+  // Local dev and e2e run without Docker; the verifier is off there.
+  "dev": { "enable_containers": false },
 
   "queues": {
     "producers": [{ "binding": "WEBHOOKS", "queue": "kyc-webhooks" }],
@@ -71,6 +93,8 @@
     // Where console sign-in sends the browser (login is the authorization server).
     "LOGIN_ORIGIN": "https://login.2earl.com",
     "TURNSTILE_SITE_KEY": "",
+    // "on": face checks run on the server before every decision (WP-40). Anything else: off.
+    "VERIFIER": "off",
   },
 
   // Every 5 minutes: webhook retries, expiry sweep, retention purge.

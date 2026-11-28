@@ -5,6 +5,7 @@ import type { DeliveryMessage } from './webhooks';
 
 export { SessionDO } from './session-do';
 export { AccountEvents } from './account-events';
+export { FaceVerifier } from './face-verifier';
 
 export default {
   fetch: (request, env, ctx) => app.fetch(request, env, ctx),

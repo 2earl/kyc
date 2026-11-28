@@ -100,6 +100,14 @@ and process, not compute.
 **Signed off by the owner, 2026-11-28:** A5, A6 and A7 accepted. A1–A4 stay open until WP-40 is
 in; human review remains the default workflow meanwhile.
 
+**WP-40 as built (2026-11-28, `VERIFIER` off until AC2 passes):** once on, the server compares
+the reference face with the card portrait and with the liveness frames. That lowers **A4** (an
+impostor's face does not match the portrait, and swapping the reference for the portrait breaks
+the match with the frames) and **A3** for face scores (a client's similarity no longer decides,
+CONTRACTS §17). It does **not** lower **A1** or **A2**: a video or a live swap shows the victim's
+face, so face match passes; only a presentation-attack model or the chip (AL3) helps there. A
+client that forges reference, frames and trace together stays A3.
+
 - **A1** A prepared video of the victim performing every challenge, switched live. Lowered by the
   gesture set and random order; caught mainly by a reviewer. Medium.
 - **A2** Real-time face swap through a virtual camera. Signals mark it as doubt; **high without

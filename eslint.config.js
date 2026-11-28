@@ -13,6 +13,8 @@ export default tseslint.config(
       'client/',
       'console/',
       'e2e/',
+      // Measurement scripts kept with their results, not part of the build.
+      'docs/spikes/',
     ],
   },
   js.configs.recommended,

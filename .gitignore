@@ -9,3 +9,5 @@ playwright-report/
 public/capture/
 public/console-app/
 e2e/.*
+verifier/models/
+__pycache__/

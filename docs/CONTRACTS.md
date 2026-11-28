@@ -539,3 +539,30 @@ is `null` and screens show the account ID.
 | Back office `/backoffice/v1` | lead | `GET metrics`: `reviewers_7d[].reviewer_email`, `quality_30d.disagreements[].first_by_email`, `.second_by_email` |
 
 New audit action: `people.searched` (detail: `found` count; the query is never recorded).
+
+## 17. Server-side face checks (CCR-10, WP-40)
+
+Decision rule, added after rule 4 of §4:
+
+5. For `face_match` and `liveness_presentation`, a check with `source: 'client'` is set aside
+   when a check of the same kind with `source: 'server'` exists. A browser claim then decides
+   nothing, neither for nor against (`withoutSupersededClaims` in `domain/decision.ts`).
+
+While the var `VERIFIER` is `on`, `POST /c/v1/complete` compares the last `reference_face` with
+the last `doc_portrait` and up to four `liveness_frame`s on the server before the decision, and
+writes `source: 'server'` checks with existing reason codes only:
+
+| Result | Check |
+| --- | --- |
+| portrait similarity ≥ `policy.face.match_min` | `face_match` `pass` |
+| ≥ `uncertain_min` | `face_match` `inconclusive` `FACE_UNCERTAIN` |
+| below | `face_match` `fail` `FACE_MISMATCH` |
+| no face on the portrait | `face_match` `inconclusive` `FACE_NOT_FOUND_ON_DOC` |
+| no face in the reference, or the verifier cannot answer | `face_match` `inconclusive` `FACE_UNCERTAIN` |
+| any frame below `same_face_min` or without a face | `liveness_presentation` `inconclusive` `LIVENESS_FACE_CHANGED` |
+
+The server never writes a `liveness_presentation` pass: without a presentation-attack model it
+cannot vouch for one, so AL2 stays out of reach. Bindings: `FACE_VERIFIER` (Durable Object
+`FaceVerifier` with a container, `verifier/`), var `VERIFIER`. The container gets images only,
+has no internet, keeps and logs nothing. Files: `src/domain/face.ts`, `src/adapters/verifier.ts`
+(the `Verifier` adapter), `src/face-verifier.ts`.

@@ -8,6 +8,7 @@ import { checkDocument, type CheckDraft, type FrontFields } from '../domain/docu
 import { parseTd1, type MrzData } from '../domain/mrz';
 import { type Policy, resolvePolicy } from '../domain/policy';
 import { isHard } from '../domain/reasons';
+import { serverFaceChecks } from '../face-verifier';
 import { finalize, putCheck } from '../finalize';
 import { ApiError, type AppEnv, isObject, problem } from '../http';
 import { sessionStub } from '../session-do';
@@ -657,8 +658,10 @@ capture.post('/complete', async (c) => {
   if (!moved.ok) return problem(c, moved.status, moved.code);
   const docs = await syncDocumentsCheck(c.env, tenantId, sessionId, now);
   await openDocumentTasks(c.env, tenantId, sessionId, now);
-  const result = await finalize(c.env, tenantId, sessionId, 'system', now);
   const ctx = await context(c.env, tenantId, sessionId);
+  // WP-40: while the verifier is on, the face checks the decision rests on are the server's own.
+  await serverFaceChecks(c.env, tenantId, sessionId, ctx.policy.face, now);
+  const result = await finalize(c.env, tenantId, sessionId, 'system', now);
   return c.json({
     state: result.decision,
     return_url: ctx.return_url,

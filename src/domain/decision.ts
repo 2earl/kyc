@@ -68,9 +68,22 @@ export function withInformational(checks: readonly CheckDraft[]): CheckDraft[] {
   return out;
 }
 
+/**
+ * Where the server checked a kind the browser also claims, the claim is set aside: a client score
+ * never decides, neither for nor against, when a server check of that kind exists (WP-40 AC1).
+ */
+export function withoutSupersededClaims(checks: readonly CheckDraft[]): CheckDraft[] {
+  return checks.filter(
+    (c) =>
+      c.source !== 'client' ||
+      !CLAIM_REQUIRED.includes(c.kind) ||
+      !checks.some((s) => s.kind === c.kind && s.source === 'server'),
+  );
+}
+
 /** CONTRACTS §4, in order. Pure. */
 export function decide(input: DecisionInput): DecisionResult {
-  const checks = input.checks;
+  const checks = withoutSupersededClaims(input.checks);
   const level = achievedLevel(checks);
   const reasons = [...new Set(checks.flatMap((c) => c.reasons))];
   const base = { assurance_level: level, reasons, level_unmet: false };

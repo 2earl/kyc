@@ -11,7 +11,7 @@
   },
   "scripts": {
     "dev": "wrangler dev",
-    "build": "wrangler deploy --dry-run --outdir dist",
+    "build": "wrangler deploy --dry-run --outdir dist --containers-rollout=none",
     "cf-typegen": "wrangler types",
     "typecheck": "node scripts/contracts-check.mjs && wrangler types --check && tsc --noEmit && tsc --noEmit -p client && tsc --noEmit -p console",
     "lint": "eslint . && prettier --check .",

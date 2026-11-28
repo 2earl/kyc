@@ -60,3 +60,17 @@ jobs:
       - name: Worker log on failure
         if: failure()
         run: tail -n 100 e2e/.dev.log || true
+  # The face verifier (WP-40): the exact image wrangler deploys, with its tests run inside it.
+  # Building it here also catches a broken Dockerfile or model download before a deploy does.
+  verifier:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: docker build -t kyc-verifier verifier
+      - run: >-
+          docker run --rm --network none
+          -v "$PWD/verifier/test_server.py:/app/test_server.py:ro"
+          kyc-verifier python -m unittest -v test_server
