@@ -12,6 +12,7 @@ import { log } from './ops';
 import { safeToken } from './audit';
 import { pages } from './pages';
 import { consoleAuth } from './auth/console';
+import { dashboard } from './api/dashboard';
 import { requireToken } from './auth/login-token';
 import { ApiError, type AppEnv, problem, requestId, securityHeaders } from './http';
 
@@ -33,6 +34,7 @@ app.get('/operator', async (c) => {
     { 'cache-control': 'public, max-age=300' },
   );
 });
+app.route('/console/v1/t/:tenant', dashboard);
 app.route('/console', consoleAuth);
 app.route('/admin/v1', admin);
 app.route('/backoffice/v1', backoffice);

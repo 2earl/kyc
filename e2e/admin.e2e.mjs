@@ -88,10 +88,13 @@ await shot(f, '03-finance-plans');
 step(`plan rows: ${(await f.locator('tbody tr').allTextContents()).join(' | ')}`);
 await f.goto(`${BASE}/admin#/tenants`);
 await f.waitForSelector('table');
-await f.getByRole('button', { name: 'Subscription' }).first().click();
+await f
+  .locator('tr', { hasText: '(emanet)' })
+  .getByRole('button', { name: 'Subscription' })
+  .click();
 await f.waitForTimeout(600);
 step(
-  `tenant rows (finance): ${(await f.locator('tbody tr td').allTextContents()).slice(0, 5).join(' | ')}`,
+  `tenant rows (finance): ${(await f.locator('tr', { hasText: '(emanet)' }).locator('td').allTextContents()).slice(0, 5).join(' | ')}`,
 );
 await shot(f, '04-finance-tenants');
 const tabsF = await f.locator('nav a').allTextContents();
@@ -101,10 +104,10 @@ step(`finance tabs: ${tabsF.join(', ')}`);
 await a.goto(`${BASE}/admin#/tenants`);
 await a.reload();
 await a.waitForSelector('table');
-await a.getByRole('button', { name: 'Activate' }).first().click();
+await a.locator('tr', { hasText: '(emanet)' }).getByRole('button', { name: 'Activate' }).click();
 await a.waitForTimeout(600);
 step(
-  `tenant rows (admin): ${(await a.locator('tbody tr td').allTextContents()).slice(0, 5).join(' | ')}`,
+  `tenant rows (admin): ${(await a.locator('tr', { hasText: '(emanet)' }).locator('td').allTextContents()).slice(0, 5).join(' | ')}`,
 );
 await a.goto(`${BASE}/admin#/staff`);
 await a.waitForSelector('table');

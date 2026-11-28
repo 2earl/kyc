@@ -94,6 +94,8 @@ async function consoleIndex(c: { env: Env; req: { url: string } }) {
 }
 pages.get('/backoffice', consoleIndex);
 pages.get('/backoffice/', consoleIndex);
+pages.get('/console', consoleIndex);
+pages.get('/console/', consoleIndex);
 pages.get('/admin', consoleIndex);
 pages.get('/admin/', consoleIndex);
 

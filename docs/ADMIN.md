@@ -245,6 +245,9 @@ Console sign-in through login is built (STATUS.md, WP-52).
 The back-office screens (WP-54) and the capture document step with its separate consent (WP-56)
 are built; neither has run in a real browser against a deployed Worker.
 
-Not built: the admin screens and the customer dashboard; the follow-up link for documents; quality sampling (WP-57); a cap on open tasks; four-eyes for managed identity
+The admin screens (WP-53) and the customer dashboard (WP-55, routes in CCR-4 of STATUS.md) are
+built and run in a headless browser against the Worker on local state (`pnpm e2e`).
+
+Not built: the follow-up link for documents; quality sampling (WP-57); a cap on open tasks; four-eyes for managed identity
 review; statement export for the accounting tool; reading the barcode out of the PDF to save the
 reviewer typing.

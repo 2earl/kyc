@@ -215,3 +215,95 @@ export function supportBody(email: string, hours: string): Made {
 /** Money is stored in kuruş; shown as a decimal with the currency's two places. */
 export const minorToText = (minor: number): string =>
   `${Math.floor(minor / 100)},${String(minor % 100).padStart(2, '0')}`;
+
+// ── Customer dashboard ───────────────────────────────────────────────────────────────────────
+/** The sentence the API wants before a workflow may approve without a person (DESIGN §2). */
+export const AUTO_CONFIRMATION = 'approve without human review';
+export const WEBHOOK_EVENTS = [
+  'session.completed',
+  'session.review_required',
+  'session.expired',
+  'session.data_deleted',
+] as const;
+export interface PlanLimits {
+  max_level: string;
+  review_modes: string[];
+  documents: string[];
+}
+const LEVEL_ORDER = ['AL1', 'AL2', 'AL3', 'AL4'];
+/** Levels a plan allows, lowest first. AL1 is the only level the product can deliver today. */
+export const levelsUpTo = (max: string): string[] =>
+  LEVEL_ORDER.slice(0, Math.max(1, LEVEL_ORDER.indexOf(max) + 1));
+
+export function workflowBody(
+  f: { name: string; level: string; mode: string; documents: string[]; confirm: string },
+  plan: PlanLimits | null,
+): Made {
+  const name = f.name.trim();
+  if (name === '' || name.length > 80) return bad('name');
+  const levels = plan ? levelsUpTo(plan.max_level) : ['AL1'];
+  if (!levels.includes(f.level)) return bad('required_level');
+  // Without a subscription only the modes that cost nothing extra are open.
+  const modes = plan ? plan.review_modes : ['auto', 'tenant'];
+  if (!modes.includes(f.mode)) return bad('review_mode');
+  const allowed = plan ? plan.documents : [];
+  if (f.documents.length > 10 || !f.documents.every((d) => allowed.includes(d)))
+    return bad('documents');
+  if (f.mode === 'auto' && f.confirm.trim() !== AUTO_CONFIRMATION) return bad('confirm');
+  return {
+    ok: true,
+    body: {
+      name,
+      required_level: f.level,
+      review_mode: f.mode,
+      documents: [...new Set(f.documents)],
+      ...(f.mode === 'auto' ? { confirm: AUTO_CONFIRMATION } : {}),
+    },
+  };
+}
+
+export function webhookBody(url: string, events: string[]): Made {
+  const u = url.trim();
+  let parsed: URL;
+  try {
+    parsed = new URL(u);
+  } catch {
+    return bad('url');
+  }
+  if (parsed.protocol !== 'https:' || parsed.username !== '' || parsed.password !== '')
+    return bad('url');
+  if (
+    events.length === 0 ||
+    !events.every((e) => (WEBHOOK_EVENTS as readonly string[]).includes(e))
+  )
+    return bad('events');
+  return { ok: true, body: { url: u, events } };
+}
+
+/** "73 %" or "–". */
+export const percent = (r: number | null): string =>
+  r === null ? '–' : `${String(Math.round(r * 100))} %`;
+/** A duration in seconds as "4 min", "2 h 5 min" or "–", with unit keys for i18n. */
+export function duration(s: number | null): { n: number; unit: 's' | 'm' | 'h' }[] {
+  if (s === null) return [];
+  if (s < 60) return [{ n: Math.max(0, Math.round(s)), unit: 's' }];
+  if (s < 3600) return [{ n: Math.round(s / 60), unit: 'm' }];
+  const h = Math.floor(s / 3600);
+  const m = Math.round((s % 3600) / 60);
+  return m === 0
+    ? [{ n: h, unit: 'h' }]
+    : [
+        { n: h, unit: 'h' },
+        { n: m, unit: 'm' },
+      ];
+}
+
+/** Tabs per member role; the API derives the same limits from the role (src/api/dashboard.ts). */
+export function dashTabs(role: string): string[] {
+  const tabs = ['overview', 'sessions'];
+  if (['reviewer', 'admin', 'owner'].includes(role)) tabs.push('reviews');
+  if (['developer', 'admin', 'owner'].includes(role)) tabs.push('workflows', 'developers');
+  tabs.push('team');
+  if (role !== 'reviewer') tabs.push('plan');
+  return tabs;
+}

@@ -1,105 +1,118 @@
 import { ADMIN_ROLES, renderAdmin } from './admin';
-import { Api, ApiProblem } from './api';
+import { Api, ApiProblem, type Me } from './api';
 import { type Ctx, renderQueue, renderTask } from './backoffice';
+import { type DashCtx, renderDashboard } from './dashboard';
 import { h } from './dom';
 import { pickLang, strings } from './i18n';
 
+/** One app, three areas: the customer dashboard, staff administration and the back office. */
+type Area = 'dashboard' | 'admin' | 'backoffice';
+const AREA: Area = location.pathname.startsWith('/admin')
+  ? 'admin'
+  : location.pathname.startsWith('/backoffice')
+    ? 'backoffice'
+    : 'dashboard';
+const TITLE = { dashboard: 'd_title', admin: 'a_title', backoffice: 'title' }[AREA];
 const BACKOFFICE_ROLES = ['backoffice_reviewer', 'sensitive_reviewer', 'backoffice_lead'];
+
 const t = strings(pickLang(navigator.language));
-const isAdmin = location.pathname.startsWith('/admin');
 const api = new Api();
 const rootEl = document.getElementById('app');
 if (!rootEl) throw new Error('no root');
 const root: HTMLElement = rootEl;
-document.title = t(isAdmin ? 'a_title' : 'title');
+document.title = t(TITLE);
 
+const failed = (e: unknown) =>
+  root.replaceChildren(
+    h(
+      'p',
+      { class: 'error', role: 'alert' },
+      `${t('failed')}: ${e instanceof ApiProblem ? e.code : 'error'}`,
+    ),
+  );
+const go = (hash: string) => {
+  if (location.hash === hash) void route();
+  else location.hash = hash;
+};
+
+let me: Me;
 let cleanup: (() => void) | null = null;
+// Lives across hash changes so a message set before navigating is shown after it.
+let dash: DashCtx | null = null;
 
-async function route(me: Awaited<ReturnType<Api['me']>> & object): Promise<void> {
+async function route(): Promise<void> {
   cleanup?.();
   cleanup = null;
-  const ctx: Ctx = {
-    api,
-    me,
-    t,
-    root,
-    go: (hash) => {
-      if (location.hash === hash) void route(me);
-      else location.hash = hash;
-    },
-  };
-  if (isAdmin) {
-    try {
-      await renderAdmin({ api, me, t, root, tab: /^#\/([a-z]+)$/.exec(location.hash)?.[1] ?? '' });
-    } catch (e) {
-      root.replaceChildren(
-        h(
-          'p',
-          { class: 'error', role: 'alert' },
-          `${t('failed')}: ${e instanceof ApiProblem ? e.code : 'error'}`,
-        ),
-      );
-    }
-    return;
-  }
-  const m = /^#\/task\/([A-Za-z0-9_-]{1,64})$/.exec(location.hash);
   try {
-    if (m?.[1]) cleanup = await renderTask(ctx, m[1]);
-    else await renderQueue(ctx);
+    if (AREA === 'admin') {
+      await renderAdmin({ api, me, t, root, tab: /^#\/([a-z]+)$/.exec(location.hash)?.[1] ?? '' });
+    } else if (AREA === 'dashboard') {
+      dash ??= { api, me, t, root, route: [], go };
+      dash.route = location.hash
+        .replace(/^#\/?/, '')
+        .split('/')
+        .filter((x) => x !== '');
+      await renderDashboard(dash);
+    } else {
+      const ctx: Ctx = { api, me, t, root, go };
+      const m = /^#\/task\/([A-Za-z0-9_-]{1,64})$/.exec(location.hash);
+      if (m?.[1]) cleanup = await renderTask(ctx, m[1]);
+      else await renderQueue(ctx);
+    }
   } catch (e) {
-    root.replaceChildren(
-      h(
-        'p',
-        { class: 'error', role: 'alert' },
-        `${t('failed')}: ${e instanceof ApiProblem ? e.code : 'error'}`,
-      ),
-    );
+    failed(e);
   }
 }
 
+function signInPage(note: string): void {
+  const area = AREA === 'dashboard' ? 'tenant' : 'staff';
+  const next = AREA === 'dashboard' ? '/console' : `/${AREA}`;
+  root.replaceChildren(
+    h('h1', {}, t(TITLE)),
+    h('p', { class: 'muted' }, note),
+    h('a', { class: 'button', href: `/console/login?area=${area}&next=${next}` }, t('signIn')),
+  );
+}
+
 async function boot(): Promise<void> {
-  const me = await api.me();
-  if (!me) {
-    root.replaceChildren(
-      h('h1', {}, t(isAdmin ? 'a_title' : 'title')),
-      h('p', { class: 'muted' }, t('signInNote')),
-      h(
-        'a',
-        {
-          class: 'button',
-          href: `/console/login?area=staff&next=${isAdmin ? '/admin' : '/backoffice'}`,
-        },
-        t('signIn'),
-      ),
-    );
+  const got = await api.me();
+  if (!got) {
+    signInPage(t(AREA === 'dashboard' ? 'd_signInNote' : 'signInNote'));
     return;
   }
-  const allowed = isAdmin ? ADMIN_ROLES : BACKOFFICE_ROLES;
-  if (me.area !== 'staff' || !me.staff_roles.some((r) => allowed.includes(r))) {
-    root.replaceChildren(
-      h('h1', {}, t(isAdmin ? 'a_title' : 'title')),
-      h('p', { class: 'error' }, t('noAccess')),
-    );
+  me = got;
+  // Staff and customers sign in separately; the other kind of session offers a fresh sign-in.
+  const wantArea = AREA === 'dashboard' ? 'tenant' : 'staff';
+  if (me.area !== wantArea) {
+    signInPage(t('wrongArea'));
     return;
   }
-  const bar = h(
-    'header',
-    {},
-    h('strong', {}, t(isAdmin ? 'a_title' : 'title')),
+  if (AREA !== 'dashboard') {
+    const allowed = AREA === 'admin' ? ADMIN_ROLES : BACKOFFICE_ROLES;
+    if (!me.staff_roles.some((r) => allowed.includes(r))) {
+      root.replaceChildren(h('h1', {}, t(TITLE)), h('p', { class: 'error' }, t('noAccess')));
+      return;
+    }
+  }
+  document.body.prepend(
     h(
-      'button',
-      {
-        type: 'button',
-        onclick: () => {
-          void api.post('/console/logout').finally(() => location.reload());
+      'header',
+      {},
+      h('strong', {}, t(TITLE)),
+      h(
+        'button',
+        {
+          type: 'button',
+          onclick: () => {
+            void api.post('/console/logout').finally(() => location.reload());
+          },
         },
-      },
-      t('signOut'),
+        t('signOut'),
+      ),
     ),
   );
-  document.body.prepend(bar);
-  window.addEventListener('hashchange', () => void route(me));
-  await route(me);
+  window.addEventListener('hashchange', () => void route());
+  await route();
 }
 
 void boot();
