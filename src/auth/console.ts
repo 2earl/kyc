@@ -67,7 +67,18 @@ consoleAuth.get('/login', async (c) => {
   setCookie(
     c,
     LOGIN_COOKIE,
-    JSON.stringify({ s: state, v: verifier, a: area, n: safeNext(c.req.query('next')) }),
+    JSON.stringify({
+      s: state,
+      v: verifier,
+      a: area,
+      // Without a destination, each kind of person lands on their own screens.
+      n:
+        c.req.query('next') === undefined
+          ? area === 'staff'
+            ? '/admin'
+            : '/console'
+          : safeNext(c.req.query('next')),
+    }),
     {
       prefix: 'host',
       httpOnly: true,
@@ -124,13 +135,17 @@ consoleAuth.get('/callback', async (c) => {
   const pending = parseLoginCookie(getCookie(c, LOGIN_COOKIE, 'host'));
   // One attempt per cookie, whatever happens next.
   deleteCookie(c, LOGIN_COOKIE, { prefix: 'host', secure: true, path: '/' });
+  // A failed sign-in goes back to the page it started from with a code the page explains; a
+  // person should never be left looking at JSON. Codes only, nothing personal, in the URL.
+  const area = pending ? (/^\/(admin|backoffice|console)/.exec(pending.n)?.[0] ?? '/console') : '/';
+  const fail = (code: string) => c.redirect(`${area}?e=${code}`, 302);
   const state = c.req.query('state') ?? '';
   const code = c.req.query('code') ?? '';
-  if (!pending || !safeEqual(state, pending.s)) return problem(c, 400, 'bad_state');
+  if (!pending || !safeEqual(state, pending.s)) return fail('bad_state');
   // RFC 9207: the response must name the issuer we sent the browser to.
-  if (c.req.query('iss') !== c.env.LOGIN_ORIGIN) return problem(c, 400, 'bad_issuer');
-  if (c.req.query('error') !== undefined) return problem(c, 403, 'sign_in_refused');
-  if (!/^[\x21-\x7e]{1,512}$/.test(code)) return problem(c, 400, 'bad_code');
+  if (c.req.query('iss') !== c.env.LOGIN_ORIGIN) return fail('bad_issuer');
+  if (c.req.query('error') !== undefined) return fail('sign_in_refused');
+  if (!/^[\x21-\x7e]{1,512}$/.test(code)) return fail('bad_code');
 
   let access: string;
   try {
@@ -148,27 +163,26 @@ consoleAuth.get('/callback', async (c) => {
         }),
       }),
     );
-    if (!res.ok) return problem(c, 401, 'sign_in_failed');
+    if (!res.ok) return fail('sign_in_failed');
     const body = await res.json<{ access_token?: unknown }>();
-    if (typeof body.access_token !== 'string') return problem(c, 401, 'sign_in_failed');
+    if (typeof body.access_token !== 'string') return fail('sign_in_failed');
     access = body.access_token;
   } catch {
-    return problem(c, 503, 'auth_unavailable');
+    return fail('auth_unavailable');
   }
 
   let v: Validated | null;
   try {
     v = await validate(c.env, access);
   } catch {
-    return problem(c, 503, 'auth_unavailable');
+    return fail('auth_unavailable');
   }
-  if (!v?.scope.includes(CONSOLE_SCOPE)) return problem(c, 401, 'sign_in_failed');
+  if (!v?.scope.includes(CONSOLE_SCOPE)) return fail('sign_in_failed');
 
   const aal2At = toSeconds(v.props?.aal2At);
   if (pending.a === 'staff') {
-    if (!(await staffRolesOf(c.env, v.userId))) return problem(c, 403, 'not_staff');
-    if (aal2At === null || now - aal2At > AAL2_FRESH_S)
-      return problem(c, 403, 'second_factor_required');
+    if (!(await staffRolesOf(c.env, v.userId))) return fail('not_staff');
+    if (aal2At === null || now - aal2At > AAL2_FRESH_S) return fail('second_factor_required');
   }
   await createSession(c, v.userId, pending.a, aal2At, now);
   return c.redirect(pending.n, 302);

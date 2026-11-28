@@ -213,6 +213,21 @@ const tr = {
   dec_approved: 'Onaylandı',
   dec_declined: 'Reddedildi',
   dec_review: 'İnceleme',
+  h_title: '2earl KYC',
+  h_lead: 'Kimlik doğrulama hizmeti. Girmek istediğiniz alanı seçin.',
+  h_console: 'Kurumların paneli: oturumlar, inceleme, iş akışları, kullanım.',
+  h_admin: 'İşletmeci personeli: müşteriler, planlar, personel, ayarlar.',
+  h_backoffice: 'İşletmecinin doğrulama ekibi: belge ve kimlik görevleri.',
+  e_not_staff:
+    'Bu hesap personel olarak tanımlı değil. Bir yöneticinin sizi personel olarak eklemesi gerekir.',
+  e_second_factor_required:
+    'Personel girişi için ikinci doğrulama adımı gerekir. Yeniden giriş yapın.',
+  e_sign_in_refused: 'Giriş iptal edildi.',
+  e_sign_in_failed: 'Giriş tamamlanamadı. Yeniden deneyin.',
+  e_bad_state: 'Giriş süresi doldu ya da başka bir sekmede başlatıldı. Yeniden deneyin.',
+  e_bad_issuer: 'Giriş tamamlanamadı. Yeniden deneyin.',
+  e_bad_code: 'Giriş tamamlanamadı. Yeniden deneyin.',
+  e_auth_unavailable: 'Giriş hizmetine şu anda ulaşılamıyor. Biraz sonra yeniden deneyin.',
 } as const;
 type Key = keyof typeof tr;
 const en: Record<Key, string> = {
@@ -429,6 +444,19 @@ const en: Record<Key, string> = {
   dec_approved: 'Approved',
   dec_declined: 'Declined',
   dec_review: 'Review',
+  h_title: '2earl KYC',
+  h_lead: 'Identity verification service. Choose where you want to go.',
+  h_console: 'For organizations: sessions, review, workflows, usage.',
+  h_admin: 'Operator staff: customers, plans, staff, settings.',
+  h_backoffice: 'Operator verification team: document and identity tasks.',
+  e_not_staff: 'This account is not set up as staff. An administrator has to add you.',
+  e_second_factor_required: 'Staff sign-in needs a second factor. Sign in again.',
+  e_sign_in_refused: 'Sign-in was cancelled.',
+  e_sign_in_failed: 'Sign-in could not be completed. Try again.',
+  e_bad_state: 'The sign-in expired or was started in another tab. Try again.',
+  e_bad_issuer: 'Sign-in could not be completed. Try again.',
+  e_bad_code: 'Sign-in could not be completed. Try again.',
+  e_auth_unavailable: 'The sign-in service cannot be reached right now. Try again shortly.',
 };
 const tables: Record<Lang, Record<Key, string>> = { tr, en };
 export const pickLang = (nav: string | undefined): Lang =>

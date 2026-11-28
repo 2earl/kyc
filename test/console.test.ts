@@ -11,7 +11,11 @@ const rnd = () => Math.random().toString(36).slice(2, 10);
 
 // app.request, not exports.default.fetch: the latter follows redirects, including to login.
 const call = (path: string, init: RequestInit = {}) => app.request(`${HOST}${path}`, init, env);
-const typeOf = async (r: Response) => ((await r.json()) as { type: string }).type.split('/').pop();
+/** The problem code: from a JSON problem, or from the `e` a failed sign-in redirects back with. */
+const typeOf = async (r: Response) =>
+  r.status === 302
+    ? new URL(r.headers.get('location') ?? '', HOST).searchParams.get('e')
+    : ((await r.json()) as { type: string }).type.split('/').pop();
 
 /** name=value pairs a browser would send back: skips cookies the response deleted. */
 function jar(res: Response): string {
@@ -145,14 +149,15 @@ describe('console sign-in (WP-52)', () => {
     const name = `s${rnd()}`;
     await seedStaff(name, ['platform_admin']);
     const s = await signIn(name, 'staff', 'kyc:console');
-    expect(s.r2.status).toBe(403);
+    expect(s.r2.status).toBe(302);
+    expect(s.r2.headers.get('location')).toBe('/admin?e=second_factor_required');
     expect(await typeOf(s.r2)).toBe('second_factor_required');
     expect(s.cookie).not.toContain('kyc_session');
   });
 
   it('refuses a staff sign-in for someone who is not staff', async () => {
     const s = await signIn(`n${rnd()}`, 'staff');
-    expect(s.r2.status).toBe(403);
+    expect(s.r2.status).toBe(302);
     expect(await typeOf(s.r2)).toBe('not_staff');
   });
 

@@ -42,6 +42,13 @@ describe('capture pages', () => {
     expect((await get('/backoffice/v1/tasks')).status).toBe(401);
   });
 
+  it('serves a home page at / that points to the three areas', async () => {
+    const res = await get('/');
+    if (res.status === 503) return;
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-security-policy')).toContain("script-src 'self'");
+  });
+
   it('serves the same console app at /admin without shadowing the admin API', async () => {
     const res = await get('/admin');
     if (res.status === 503) return;

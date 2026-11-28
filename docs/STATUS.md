@@ -203,8 +203,14 @@ Object; the Worker test covers it), images on the review page, a real login sign
   `kyc:` scopes and Turkish wording, `KYC_RESOURCE`, binding `KYC_EVENTS` to this Worker's
   `AccountEvents`). Order: deploy KYC first (the entrypoint must exist), then login. The owner
   has registered `https://kyc.2earl.com/console/client.json` in login's app list.
-- `BOOTSTRAP_STAFF` is set on the `production` environment to the owner's login user id (an
-  environment variable wins over a repository variable of the same name).
+- `BOOTSTRAP_STAFF` = the owner's login user id (`users.id` in login's D1, which is what login
+  puts in `userId` of its grants), on the `production` environment and the repository. The first
+  value set (another admin row in login's `staff` table) was wrong; the first live sign-in
+  failed with `not_staff` and nothing was bootstrapped.
+- First live sign-in (2026-11-28): login accepted the console client, asked for the second factor
+  and returned to the callback. Fixed after it: `/` answered 404 (now a home page linking the
+  three areas) and a failed sign-in showed JSON (now it returns to the page it started from with
+  `?e=<code>`, which the page explains).
 - The `production` environment requires the owner's approval for `infra` apply and `deploy`
   (set 2026-11-28). Sign-in works once both the KYC deploy and the login deploy are approved.
 

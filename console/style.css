@@ -221,3 +221,14 @@ dl {
 dd {
   margin: 0;
 }
+
+/* Home */
+ul.areas {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 1rem;
+}
+ul.areas p {
+  margin: 0.4rem 0 0;
+}
