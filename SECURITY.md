@@ -2,7 +2,8 @@
 
 This service handles identity documents and face images. Please report vulnerabilities privately.
 
-- Email **security@2earl.com** (or use GitHub's private vulnerability reporting on this repository).
+- Use GitHub's private vulnerability reporting on this repository (Security tab → Report a vulnerability).
+  A security mailbox is not set up yet; the owner adds one here when it exists.
 - Include what you found, how to reproduce it, and what you expect the impact to be. Do not
   include real people's data; use the synthetic fixtures in `test/fixtures/`.
 - We aim to acknowledge within 3 working days and to tell you what we decided within 14.
