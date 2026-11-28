@@ -53,6 +53,9 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   (I/O wait, not CPU). workerd's clock only advances at I/O, so the crypto figure is a **lower bound**.
   The 10 ms free-plan limit is only settled by `cpuTime` in `wrangler tail` of a deployed Worker: **not measured**.
 - WP-21: model download and time to interactive on two real devices: not measured.
+- WP-40 spike (2026-11-28, docs/spikes/wp40): one verification (5 images) ≈ 1 s CPU in ONNX Runtime
+  WASM (likely over a Worker's 128 MB) versus ≈ 0.25 s in OpenCV DNN. Decision: Cloudflare Container,
+  `basic`, `jurisdiction: "eu"`.
 
 ## Decisions taken without the owner (PLAN §4)
 
