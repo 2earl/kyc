@@ -10,6 +10,11 @@ export const LIMITS = {
   consoleLoginPerIp: { max: 30, windowS: 600 },
   /** Calls with a follow-up link for documents, per address (a list, a few uploads, done). */
   laterPerIp: { max: 60, windowS: 600 },
+  /**
+   * People searches per platform admin (CCR-9). Typing searches as you go, so this is generous
+   * for a person and small for anyone reading login's accounts out page by page.
+   */
+  peopleSearchPerUser: { max: 120, windowS: 3600 },
   /** Sessions one tenant may create per hour. */
   sessionsPerTenantHour: { max: 300, windowS: 3600 },
   /**

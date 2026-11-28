@@ -37,6 +37,16 @@ describe('people search (CCR-9)', () => {
     expect(row?.detail).not.toContain('secret');
   });
 
+  it('limits how often one admin may search', async () => {
+    const name = `adm${rnd()}`;
+    const admin = await seedStaff(name, ['platform_admin']);
+    const { hit } = await import('../src/limits');
+    const { sha256Hex } = await import('../src/crypto');
+    const key = `people:${await sha256Hex(`user_${name}`)}`.slice(0, 40);
+    for (let i = 0; i < 120; i++) await hit(env.DB, key, 3600, Math.floor(Date.now() / 1000));
+    expect((await call('/admin/v1/people?q=ada', admin)).status).toBe(429);
+  });
+
   it('says so when login cannot be reached', async () => {
     const name = `adm${rnd()}`;
     await seedStaff(name, ['platform_admin']);

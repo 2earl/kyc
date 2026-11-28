@@ -4,6 +4,8 @@ import { appendAudit, safeId, safeKey, safeLabel } from '../audit';
 import { csvResponse, loadStatementDoc, pdfResponse } from '../statement-export';
 import { statementCsv, statementPdf } from '../domain/statement-doc';
 import { personFields, profilesOf, searchPeople } from '../people';
+import { hit, LIMITS } from '../limits';
+import { sha256Hex } from '../crypto';
 import { requireStaff, SEPARATED_FROM_ADMIN, STAFF_ROLES, type StaffRole } from '../auth/staff';
 import {
   parseFeatures,
@@ -136,6 +138,10 @@ admin.get('/staff', requireStaff('platform_admin'), async (c) => {
 admin.get('/people', requireStaff('platform_admin'), async (c) => {
   const q = c.req.query('q') ?? '';
   if (q.trim().length < 3 || q.length > 254) throw new ApiError(422, 'invalid_field', 'q');
+  const l = LIMITS.peopleSearchPerUser;
+  const key = `people:${await sha256Hex(c.get('userId'))}`;
+  if ((await hit(c.env.DB, key.slice(0, 40), l.windowS, systemClock.now())) > l.max)
+    return problem(c, 429, 'rate_limited');
   const found = await searchPeople(c.env, q);
   if (found === null) return problem(c, 503, 'people_unavailable');
   await appendAudit(c.env.DB, {

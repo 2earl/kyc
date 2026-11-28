@@ -531,7 +531,7 @@ is `null` and screens show the account ID.
 
 | Surface | Auth | Change |
 | --- | --- | --- |
-| Admin `/admin/v1` | `platform_admin` | `GET people?q=` (3–254 characters): `{ data: [{ user_id, email, name, active }] }`, at most 11 (10 by search plus an exact address); `422 invalid_field` (`q`), `503 people_unavailable` |
+| Admin `/admin/v1` | `platform_admin` | `GET people?q=` (3–254 characters): `{ data: [{ user_id, email, name, active }] }`, at most 11 (10 by search plus an exact address); `422 invalid_field` (`q`), `429 rate_limited` (120 an hour per admin), `503 people_unavailable` |
 | Admin `/admin/v1` | `platform_admin`, `support` | `GET tenants/:id/members`: `{ data: [{ user_id, role, created_at, email, name }] }` |
 | Admin `/admin/v1` | `platform_admin` | `GET staff`: each row gains `email`, `name` |
 | Console | session | `GET /console/me` gains `email`, `name` |
