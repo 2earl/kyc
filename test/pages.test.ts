@@ -41,4 +41,12 @@ describe('capture pages', () => {
     // The API is not shadowed by the page route.
     expect((await get('/backoffice/v1/tasks')).status).toBe(401);
   });
+
+  it('serves the same console app at /admin without shadowing the admin API', async () => {
+    const res = await get('/admin');
+    if (res.status === 503) return;
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-security-policy')).toContain("script-src 'self'");
+    expect((await get('/admin/v1/staff')).status).toBe(401);
+  });
 });

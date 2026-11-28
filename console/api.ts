@@ -58,6 +58,17 @@ export class Api {
     return (await r.json()) as T;
   }
 
+  async put<T>(path: string, body: unknown): Promise<T> {
+    const r = await fetch(path, {
+      method: 'PUT',
+      credentials: 'same-origin',
+      headers: { 'x-csrf-token': this.csrf, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    if (!r.ok) return this.fail(r);
+    return (await r.json()) as T;
+  }
+
   /** A file as an object URL; the caller revokes it. */
   async fileUrl(path: string, type: string): Promise<string> {
     const r = await fetch(path, { credentials: 'same-origin' });

@@ -1,0 +1,116 @@
+import { describe, expect, it } from 'vitest';
+import {
+  STAFF_ROLES,
+  activateBody,
+  legalEntityBody,
+  minorToText,
+  planBody,
+  staffBody,
+  subscriptionBody,
+  supportBody,
+  tenantBody,
+  validUserId,
+} from '../console/logic';
+import { STAFF_ROLES as SERVER_ROLES } from '../src/auth/staff';
+import { parseFeatures, parsePrices } from '../src/domain/billing';
+
+describe('admin forms', () => {
+  it('offers exactly the staff roles the server knows', () => {
+    expect([...STAFF_ROLES]).toEqual([...SERVER_ROLES]);
+  });
+
+  it('builds tenants the API accepts and refuses what it would refuse', () => {
+    const ok = tenantBody({
+      id: ' emanet ',
+      displayName: 'Emanet',
+      kind: 'internal',
+      origins: 'https://emanet.example\nhttps://app.emanet.example:8443',
+    });
+    expect(ok).toEqual({
+      ok: true,
+      body: {
+        id: 'emanet',
+        display_name: 'Emanet',
+        kind: 'internal',
+        allowed_origins: ['https://emanet.example', 'https://app.emanet.example:8443'],
+      },
+    });
+    const f = { id: 'emanet', displayName: 'E', kind: 'external', origins: '' };
+    expect(tenantBody({ ...f, id: 'Ab' })).toEqual({ ok: false, error: 'id' });
+    expect(tenantBody({ ...f, displayName: ' ' })).toEqual({ ok: false, error: 'display_name' });
+    expect(tenantBody({ ...f, kind: 'free' })).toEqual({ ok: false, error: 'kind' });
+    expect(tenantBody({ ...f, origins: 'http://plain.example' })).toEqual({
+      ok: false,
+      error: 'allowed_origins',
+    });
+  });
+
+  it('takes an optional agreement date', () => {
+    expect(activateBody('')).toEqual({ ok: true, body: {} });
+    expect(activateBody('2026-11-01')).toEqual({ ok: true, body: { dpa_signed_at: '2026-11-01' } });
+    expect(activateBody('01.11.2026')).toEqual({ ok: false, error: 'dpa_signed_at' });
+    expect(activateBody('2026-13-45')).toEqual({ ok: false, error: 'dpa_signed_at' });
+  });
+
+  it('checks subscription and staff input', () => {
+    expect(subscriptionBody('pln_1', 'overage')).toEqual({
+      ok: true,
+      body: { plan_id: 'pln_1', quota_mode: 'overage' },
+    });
+    expect(subscriptionBody('', 'hard')).toEqual({ ok: false, error: 'plan_id' });
+    expect(subscriptionBody('pln_1', 'free')).toEqual({ ok: false, error: 'quota_mode' });
+    expect(staffBody(['finance'], 'active').ok).toBe(true);
+    expect(staffBody([], 'active')).toEqual({ ok: false, error: 'roles' });
+    expect(staffBody(['root'], 'active')).toEqual({ ok: false, error: 'roles' });
+    expect(staffBody(['finance'], 'gone')).toEqual({ ok: false, error: 'status' });
+    expect(validUserId('user_1')).toBe(true);
+    expect(validUserId('has space')).toBe(false);
+  });
+
+  it('builds a plan from the default templates the form shows', () => {
+    const features = '{"max_level":"AL1","review_modes":["auto"],"documents":[],"seats":5}';
+    const prices = '{"session":250,"managed_review":0,"documents":{}}';
+    const made = planBody({
+      code: 'starter',
+      name: 'Starter',
+      fee: '99900',
+      included: '100',
+      features,
+      prices,
+    });
+    expect(made.ok).toBe(true);
+    if (!made.ok) return;
+    const f = parseFeatures(made.body.features);
+    expect(typeof f).toBe('object');
+    if (typeof f === 'string') return;
+    expect(typeof parsePrices(made.body.prices, f)).toBe('object');
+    const base = { code: 'starter', name: 'S', fee: '1', included: '1', features, prices };
+    expect(planBody({ ...base, code: 'Bad Code' })).toEqual({ ok: false, error: 'code' });
+    expect(planBody({ ...base, fee: '-5' })).toEqual({ ok: false, error: 'monthly_fee_minor' });
+    expect(planBody({ ...base, included: '1.5' })).toEqual({
+      ok: false,
+      error: 'included_sessions',
+    });
+    expect(planBody({ ...base, features: '[1]' })).toEqual({ ok: false, error: 'features' });
+    expect(planBody({ ...base, prices: '{oops' })).toEqual({ ok: false, error: 'prices' });
+  });
+
+  it('requires the operator name and drops empty optional fields', () => {
+    expect(legalEntityBody({ name: ' ' })).toEqual({ ok: false, error: 'name' });
+    expect(legalEntityBody({ name: 'Örnek A.Ş.', tax_no: '', kep: ' x@hs01.kep.tr ' })).toEqual({
+      ok: true,
+      body: { name: 'Örnek A.Ş.', kep: 'x@hs01.kep.tr' },
+    });
+    expect(legalEntityBody({ name: 'x'.repeat(201) })).toEqual({ ok: false, error: 'name' });
+    expect(supportBody('', '')).toEqual({ ok: false, error: 'email' });
+    expect(supportBody('help@example.test', '')).toEqual({
+      ok: true,
+      body: { email: 'help@example.test' },
+    });
+  });
+
+  it('shows kuruş as lira with two places', () => {
+    expect(minorToText(0)).toBe('0,00');
+    expect(minorToText(99905)).toBe('999,05');
+  });
+});

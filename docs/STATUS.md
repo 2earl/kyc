@@ -40,7 +40,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 | WP-50 | Admin core API                        | done        |     | settings, staff, plans, tenants, subscriptions, entitlements, statements                                                                                                                                 |
 | WP-51 | Documents and back-office API         | done        |     | catalogue, upload, queue, claim, blind second approval, managed review                                                                                                                                   |
 | WP-52 | Console sign-in                       | done (API)  |     | Code flow + PKCE S256 with login, session cookie, CSRF; staff need a fresh second factor. Not run against the real login (see Unverified)                                                                |
-| WP-53 | Admin screens                         | todo        |     |                                                                                                                                                                                                          |
+| WP-53 | Admin screens                         | done (UI)   |     | `/admin` in the `console/` app: customers (create, activate, suspend, plan, compliance approval, OAuth client), plans (draft, activate, retire), staff, operator settings. Forms are pure functions in `console/logic.ts`. Tenant members and the statement screens are not built. |
 | WP-54 | Back-office screens                   | done (UI)   |     | `console/` app at `/backoffice`: queue, task page (PDF/image viewer, TCKN copy, e-Devlet link, decision form, claim countdown, watermark). Smoke-tested in headless Chrome against a mock API only       |
 | WP-55 | Customer dashboard                    | todo        |     |                                                                                                                                                                                                          |
 | WP-56 | Capture: document step                | done (flow) |     | Flow asks per document after the card, pre-checks the PDF, separate consent for sensitive types, skip allowed (-> review, SUPP_DOC_MISSING). DOM screen never run in a browser; follow-up link NOT built |
@@ -96,12 +96,12 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Open items
 
-- Admin screens (WP-53), customer dashboard (WP-55), follow-up link for documents, e2e, security review, legal texts, calibration, Emanet.
+- Customer dashboard (WP-55), follow-up link for documents, e2e, security review, legal texts, calibration, Emanet.
 - Pushed to `github.com/2earl/kyc` (2026-11-28). The earlier denial was a missing repo authorization for the session.
 
 ## Notes for the next session
 
-186 tests pass at HEAD. Console sign-in (WP-52), back-office screens (WP-54) and the capture document step (WP-56) are in. Next: admin screens (WP-53) and the customer dashboard (WP-55); then the follow-up link for documents.
+194 tests pass at HEAD. Console sign-in (WP-52), admin screens (WP-53), back-office screens (WP-54) and the capture document step (WP-56) are in. Next: the customer dashboard (WP-55); then the follow-up link for documents.
 
 ## Console sign-in (WP-52), added 2026-11-28
 
@@ -139,6 +139,17 @@ Also open: KYC does not yet implement login's `AccountEvents` (delete/export on 
 Unverified [Kesin that it is unverified]: never run against the real Worker with a real session;
 the PDF viewer was only shown a malformed stub PDF (Chrome's viewer opened, content not judged);
 keyboard and screen-reader use not tested; Turkish copy is mine and unreviewed.
+
+## Admin screens (WP-53), added 2026-11-28
+
+- Same app and CSP as the back office, served at `/admin` (staff roles `platform_admin`, `finance`,
+  `compliance`, `support`; tabs follow the roles, and the API re-checks them on every call).
+- Plans take features and prices as JSON in a textarea; the server validates every field. A form
+  with proper fields can follow if finance finds this awkward.
+- Not built: tenant members, statements (finance) and the document catalogue editor.
+
+Unverified [Kesin that it is unverified]: never rendered in a browser or run against the Worker
+with a session; Turkish copy is mine and unreviewed.
 
 ## Capture document step (WP-56), added 2026-11-28
 

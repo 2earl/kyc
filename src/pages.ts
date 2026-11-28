@@ -94,6 +94,8 @@ async function consoleIndex(c: { env: Env; req: { url: string } }) {
 }
 pages.get('/backoffice', consoleIndex);
 pages.get('/backoffice/', consoleIndex);
+pages.get('/admin', consoleIndex);
+pages.get('/admin/', consoleIndex);
 
 pages.get('/console-app/*', async (c) => {
   const res = await c.env.ASSETS.fetch(c.req.raw);

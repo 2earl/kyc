@@ -1,0 +1,577 @@
+import { type Api, ApiProblem, type Me } from './api';
+import { h } from './dom';
+import type { T } from './i18n';
+import {
+  LEGAL_FIELDS,
+  type Made,
+  STAFF_ROLES,
+  activateBody,
+  legalEntityBody,
+  minorToText,
+  planBody,
+  staffBody,
+  subscriptionBody,
+  supportBody,
+  tenantBody,
+  validUserId,
+} from './logic';
+
+export interface AdminCtx {
+  api: Api;
+  me: Me;
+  t: T;
+  root: HTMLElement;
+  tab: string;
+}
+interface Tenant {
+  id: string;
+  display_name: string;
+  kind: string;
+  status: string;
+  dpa_signed_at: number | null;
+  sensitive_documents_approved_at: number | null;
+  plan_code: string | null;
+  plan_version: number | null;
+}
+interface Plan {
+  id: string;
+  code: string;
+  version: number;
+  name: string;
+  monthly_fee_minor: number;
+  included_sessions: number;
+  status: string;
+}
+interface Staff {
+  user_id: string;
+  roles: string[];
+  status: string;
+}
+
+export const ADMIN_ROLES = ['platform_admin', 'finance', 'compliance', 'support'];
+const has = (me: Me, ...roles: string[]) => me.staff_roles.some((r) => roles.includes(r));
+
+/** Tabs a staff member may open; the API checks the same roles again on every call. */
+export function adminTabs(me: Me): string[] {
+  const tabs: string[] = [];
+  if (has(me, 'platform_admin', 'support', 'finance', 'compliance')) tabs.push('tenants');
+  if (has(me, 'platform_admin', 'finance')) tabs.push('plans');
+  if (has(me, 'platform_admin')) tabs.push('staff', 'settings');
+  return tabs;
+}
+
+function field(label: string, input: HTMLElement): HTMLElement {
+  return h('label', {}, label, input);
+}
+const text = (name: string, value = '') =>
+  h('input', { type: 'text', name, value, autocomplete: 'off' });
+const area = (name: string, value = '') => {
+  const e = h('textarea', { name, rows: '5', spellcheck: 'false' });
+  e.value = value;
+  return e;
+};
+function select(name: string, options: [string, string][], value?: string) {
+  const s = h('select', { name }, ...options.map(([v, l]) => h('option', { value: v }, l)));
+  if (value !== undefined) s.value = value;
+  return s;
+}
+
+/** Runs one request, shows the outcome next to the form, then redraws the tab. */
+function submit(
+  ctx: AdminCtx,
+  out: HTMLElement,
+  made: Made,
+  send: (body: Record<string, unknown>) => Promise<unknown>,
+  redraw: () => void,
+): void {
+  if (!made.ok) {
+    out.className = 'error';
+    out.textContent = `${ctx.t('a_invalid')}: ${made.error}`;
+    return;
+  }
+  send(made.body).then(
+    () => {
+      out.className = 'ok';
+      out.textContent = ctx.t('a_saved');
+      redraw();
+    },
+    (e: unknown) => {
+      out.className = 'error';
+      out.textContent = `${ctx.t('failed')}: ${e instanceof ApiProblem ? e.code : 'error'}`;
+    },
+  );
+}
+
+const status = () => h('p', { role: 'status' });
+const date = (s: number | null) =>
+  s === null ? '–' : new Date(s * 1000).toISOString().slice(0, 10);
+
+function table(head: string[], rows: (Node | string)[][], empty: string): HTMLElement {
+  if (rows.length === 0) return h('p', { class: 'muted' }, empty);
+  return h(
+    'table',
+    {},
+    h('thead', {}, h('tr', {}, ...head.map((c) => h('th', {}, c)))),
+    h('tbody', {}, ...rows.map((r) => h('tr', {}, ...r.map((c) => h('td', {}, c))))),
+  );
+}
+
+async function tenantsTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
+  const { api, t, me } = ctx;
+  const [tenants, plans] = await Promise.all([
+    api.get<{ data: Tenant[] }>('/admin/v1/tenants'),
+    has(me, 'platform_admin', 'finance')
+      ? api.get<{ data: Plan[] }>('/admin/v1/plans')
+      : Promise.resolve({ data: [] as Plan[] }),
+  ]);
+  const active = plans.data.filter((p) => p.status === 'active');
+  const out: Node[] = [];
+
+  const acts = (x: Tenant): Node[] => {
+    const r: Node[] = [];
+    const msg = status();
+    if (has(me, 'platform_admin') && x.status !== 'active') {
+      const dpa = text('dpa');
+      r.push(
+        h(
+          'span',
+          { class: 'row' },
+          dpa,
+          h(
+            'button',
+            {
+              type: 'button',
+              onclick: () =>
+                submit(
+                  ctx,
+                  msg,
+                  activateBody(dpa.value),
+                  (b) => api.post(`/admin/v1/tenants/${x.id}/activate`, b),
+                  redraw,
+                ),
+            },
+            t('a_activate'),
+          ),
+        ),
+      );
+    }
+    if (has(me, 'platform_admin') && x.status === 'active')
+      r.push(
+        h(
+          'button',
+          {
+            type: 'button',
+            onclick: () =>
+              submit(
+                ctx,
+                msg,
+                { ok: true, body: {} },
+                () => api.post(`/admin/v1/tenants/${x.id}/suspend`),
+                redraw,
+              ),
+          },
+          t('a_suspend'),
+        ),
+      );
+    if (has(me, 'platform_admin', 'finance') && active.length > 0) {
+      const plan = select(
+        'plan',
+        active.map((p) => [p.id, `${p.code} v${p.version}`]),
+      );
+      const quota = select('quota', [
+        ['hard', t('a_quota_hard')],
+        ['overage', t('a_quota_overage')],
+      ]);
+      r.push(
+        h(
+          'span',
+          { class: 'row' },
+          plan,
+          quota,
+          h(
+            'button',
+            {
+              type: 'button',
+              onclick: () =>
+                submit(
+                  ctx,
+                  msg,
+                  subscriptionBody(plan.value, quota.value),
+                  (b) => api.put(`/admin/v1/tenants/${x.id}/subscription`, b),
+                  redraw,
+                ),
+            },
+            t('a_subscription'),
+          ),
+        ),
+      );
+    }
+    if (has(me, 'compliance') && x.sensitive_documents_approved_at === null) {
+      const basis = text('basis');
+      r.push(
+        h(
+          'span',
+          { class: 'row' },
+          basis,
+          h(
+            'button',
+            {
+              type: 'button',
+              onclick: () =>
+                submit(
+                  ctx,
+                  msg,
+                  basis.value.trim() === ''
+                    ? { ok: false, error: 'legal_basis' }
+                    : { ok: true, body: { legal_basis: basis.value.trim() } },
+                  (b) => api.post(`/admin/v1/tenants/${x.id}/sensitive-approval`, b),
+                  redraw,
+                ),
+            },
+            t('a_sensitiveApprove'),
+          ),
+          h('span', { class: 'muted' }, t('a_legalBasis')),
+        ),
+      );
+    }
+    return [...r, msg];
+  };
+
+  out.push(
+    table(
+      [t('a_displayName'), t('a_kind'), t('a_status'), t('a_plan'), 'DPA', ''],
+      tenants.data.map((x) => [
+        `${x.display_name} (${x.id})`,
+        x.kind === 'internal' ? t('a_kind_internal') : t('a_kind_external'),
+        x.status,
+        x.plan_code === null ? '–' : `${x.plan_code} v${x.plan_version ?? ''}`,
+        date(x.dpa_signed_at),
+        h('div', {}, ...acts(x)),
+      ]),
+      t('a_none'),
+    ),
+  );
+
+  if (has(me, 'platform_admin')) {
+    const msg = status();
+    const id = text('id');
+    const name = text('display_name');
+    const kind = select('kind', [
+      ['external', t('a_kind_external')],
+      ['internal', t('a_kind_internal')],
+    ]);
+    const origins = area('origins');
+    out.push(
+      h(
+        'form',
+        {
+          class: 'form',
+          onsubmit: (e) => {
+            e.preventDefault();
+            submit(
+              ctx,
+              msg,
+              tenantBody({
+                id: id.value,
+                displayName: name.value,
+                kind: kind.value,
+                origins: origins.value,
+              }),
+              (b) => api.post('/admin/v1/tenants', b),
+              redraw,
+            );
+          },
+        },
+        h('h2', {}, t('a_create')),
+        field(t('a_id'), id),
+        field(t('a_displayName'), name),
+        field(t('a_kind'), kind),
+        field(t('a_origins'), origins),
+        h('button', { type: 'submit' }, t('a_create')),
+        msg,
+      ),
+    );
+
+    const cid = text('client_id');
+    const cmsg = status();
+    const ctenant = select(
+      'tenant',
+      tenants.data.map((x) => [x.id, x.id]),
+    );
+    out.push(
+      h(
+        'form',
+        {
+          class: 'form',
+          onsubmit: (e) => {
+            e.preventDefault();
+            const v = cid.value.trim();
+            submit(
+              ctx,
+              cmsg,
+              v === '' ? { ok: false, error: 'client_id' } : { ok: true, body: { client_id: v } },
+              (b) => api.post(`/admin/v1/tenants/${ctenant.value}/clients`, b),
+              redraw,
+            );
+          },
+        },
+        h('h2', {}, 'OAuth client'),
+        field(t('a_displayName'), ctenant),
+        field('client_id', cid),
+        h('button', { type: 'submit' }, t('a_save')),
+        cmsg,
+      ),
+    );
+  }
+  return out;
+}
+
+async function plansTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
+  const { api, t, me } = ctx;
+  const plans = await api.get<{ data: Plan[] }>('/admin/v1/plans');
+  const out: Node[] = [];
+  const msg = status();
+  out.push(
+    table(
+      [t('a_code'), t('a_version'), t('a_name'), t('a_fee'), t('a_included'), t('a_status'), ''],
+      plans.data.map((p) => [
+        p.code,
+        String(p.version),
+        p.name,
+        `₺${minorToText(p.monthly_fee_minor)}`,
+        String(p.included_sessions),
+        p.status,
+        has(me, 'finance') && (p.status === 'draft' || p.status === 'active')
+          ? h(
+              'button',
+              {
+                type: 'button',
+                onclick: () =>
+                  submit(
+                    ctx,
+                    msg,
+                    { ok: true, body: {} },
+                    () =>
+                      api.post(
+                        `/admin/v1/plans/${p.id}/${p.status === 'draft' ? 'activate' : 'retire'}`,
+                      ),
+                    redraw,
+                  ),
+              },
+              p.status === 'draft' ? t('a_activate') : t('a_retire'),
+            )
+          : '',
+      ]),
+      t('a_none'),
+    ),
+    msg,
+  );
+  if (has(me, 'finance')) {
+    const fmsg = status();
+    const code = text('code');
+    const name = text('name');
+    const fee = text('fee', '0');
+    const included = text('included', '0');
+    const features = area(
+      'features',
+      '{\n  "max_level": "AL1",\n  "review_modes": ["auto"],\n  "documents": [],\n  "sensitive_documents": false,\n  "sla_hours": 8,\n  "seats": 5\n}',
+    );
+    const prices = area(
+      'prices',
+      '{\n  "session": 0,\n  "managed_review": 0,\n  "documents": {}\n}',
+    );
+    out.push(
+      h(
+        'form',
+        {
+          class: 'form',
+          onsubmit: (e) => {
+            e.preventDefault();
+            submit(
+              ctx,
+              fmsg,
+              planBody({
+                code: code.value,
+                name: name.value,
+                fee: fee.value,
+                included: included.value,
+                features: features.value,
+                prices: prices.value,
+              }),
+              (b) => api.post('/admin/v1/plans', b),
+              redraw,
+            );
+          },
+        },
+        h('h2', {}, t('a_create')),
+        field(t('a_code'), code),
+        field(t('a_name'), name),
+        field(t('a_fee'), fee),
+        field(t('a_included'), included),
+        field(t('a_features'), features),
+        field(t('a_prices'), prices),
+        h('button', { type: 'submit' }, t('a_create')),
+        fmsg,
+      ),
+    );
+  }
+  return out;
+}
+
+async function staffTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
+  const { api, t } = ctx;
+  const staff = await api.get<{ data: Staff[] }>('/admin/v1/staff');
+  const msg = status();
+  const user = text('user_id');
+  const boxes = STAFF_ROLES.map((r) => ({
+    r,
+    box: h('input', { type: 'checkbox', name: r }),
+  }));
+  const st = select('status', [
+    ['active', t('a_active')],
+    ['disabled', t('a_disabled')],
+  ]);
+  const edit = (s: Staff) => {
+    user.value = s.user_id;
+    for (const b of boxes) b.box.checked = s.roles.includes(b.r);
+    st.value = s.status;
+  };
+  return [
+    table(
+      ['user', t('a_roles'), t('a_status'), ''],
+      staff.data.map((s) => [
+        s.user_id,
+        s.roles.join(', '),
+        s.status,
+        h('button', { type: 'button', onclick: () => edit(s) }, t('a_save')),
+      ]),
+      t('a_none'),
+    ),
+    h(
+      'form',
+      {
+        class: 'form',
+        onsubmit: (e) => {
+          e.preventDefault();
+          const id = user.value.trim();
+          const made = staffBody(
+            boxes.filter((b) => b.box.checked).map((b) => b.r),
+            st.value,
+          );
+          submit(
+            ctx,
+            msg,
+            validUserId(id) ? made : { ok: false, error: 'user_id' },
+            (b) => api.put(`/admin/v1/staff/${encodeURIComponent(id)}`, b),
+            redraw,
+          );
+        },
+      },
+      field(t('a_userId'), user),
+      h(
+        'fieldset',
+        {},
+        h('legend', {}, t('a_roles')),
+        ...boxes.map((b) => h('label', {}, b.box, b.r)),
+      ),
+      field(t('a_status'), st),
+      h('button', { type: 'submit' }, t('a_save')),
+      msg,
+    ),
+  ];
+}
+
+async function settingsTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
+  const { api, t } = ctx;
+  const load = async (key: string) => {
+    try {
+      return (await api.get<{ value: Record<string, string | null> }>(`/admin/v1/settings/${key}`))
+        .value;
+    } catch (e) {
+      if (e instanceof ApiProblem && e.status === 404) return {};
+      throw e;
+    }
+  };
+  const [legal, support] = await Promise.all([load('legal_entity'), load('support')]);
+
+  const lmsg = status();
+  const inputs = new Map(LEGAL_FIELDS.map((k) => [k, text(k, legal[k] ?? '')] as const));
+  const smsg = status();
+  const email = text('email', support.email ?? '');
+  const hours = text('hours', support.hours ?? '');
+  return [
+    h(
+      'form',
+      {
+        class: 'form',
+        onsubmit: (e) => {
+          e.preventDefault();
+          submit(
+            ctx,
+            lmsg,
+            legalEntityBody(
+              Object.fromEntries(LEGAL_FIELDS.map((k) => [k, inputs.get(k)?.value ?? ''])),
+            ),
+            (b) => api.put('/admin/v1/settings/legal_entity', b),
+            redraw,
+          );
+        },
+      },
+      h('h2', {}, t('a_legal')),
+      ...LEGAL_FIELDS.map((k) => field(t(`f_${k}`), inputs.get(k) ?? text(k))),
+      h('button', { type: 'submit' }, t('a_save')),
+      lmsg,
+    ),
+    h(
+      'form',
+      {
+        class: 'form',
+        onsubmit: (e) => {
+          e.preventDefault();
+          submit(
+            ctx,
+            smsg,
+            supportBody(email.value, hours.value),
+            (b) => api.put('/admin/v1/settings/support', b),
+            redraw,
+          );
+        },
+      },
+      h('h2', {}, t('a_support')),
+      field(t('a_email'), email),
+      field(t('a_hours'), hours),
+      h('button', { type: 'submit' }, t('a_save')),
+      smsg,
+    ),
+  ];
+}
+
+export async function renderAdmin(ctx: AdminCtx): Promise<void> {
+  const tabs = adminTabs(ctx.me);
+  const tab = tabs.includes(ctx.tab) ? ctx.tab : (tabs[0] ?? '');
+  const redraw = () => void renderAdmin(ctx);
+  const body =
+    tab === 'tenants'
+      ? await tenantsTab(ctx, redraw)
+      : tab === 'plans'
+        ? await plansTab(ctx, redraw)
+        : tab === 'staff'
+          ? await staffTab(ctx, redraw)
+          : tab === 'settings'
+            ? await settingsTab(ctx, redraw)
+            : [];
+  ctx.root.replaceChildren(
+    h(
+      'nav',
+      { class: 'bar', 'aria-label': ctx.t('a_title') },
+      ...tabs.map((x) =>
+        h(
+          'a',
+          { href: `#/${x}`, ...(x === tab ? { 'aria-current': 'page' } : {}) },
+          ctx.t(`a_${x}`),
+        ),
+      ),
+    ),
+    ...body,
+  );
+}
