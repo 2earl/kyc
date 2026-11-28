@@ -202,11 +202,8 @@ Object; the Worker test covers it), images on the review page, a real login sign
   has registered `https://kyc.2earl.com/console/client.json` in login's app list.
 - `BOOTSTRAP_STAFF` is set on the `production` environment to the owner's login user id (an
   environment variable wins over a repository variable of the same name).
-- Still open: the repository variable `BOOTSTRAP_STAFF` is not set, so nobody can open `/admin`
-  yet (set it, then rerun `deploy`). The `production` environment has no required reviewer, so
-  `infra` apply and `deploy` run without an approval step. Login does not yet know the resource
-  `https://kyc.2earl.com`, the scope `kyc:console` or the console client, so sign-in and API
-  tokens cannot work yet.
+- The `production` environment requires the owner's approval for `infra` apply and `deploy`
+  (set 2026-11-28). Sign-in works once both the KYC deploy and the login deploy are approved.
 
 ## Process deviation (2026-11-28)
 
