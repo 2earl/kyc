@@ -1,0 +1,456 @@
+# Contracts (normative)
+
+Implementation sessions copy from this file exactly. WP-03 turns it into `src/contracts.ts` and
+`migrations/0001_initial.sql`; after that, code and this file must agree, and CI checks it.
+To change anything here, see AGENTS.md ("Contract change requests").
+
+## 1. Identifiers and primitives
+
+| Thing        | Format                                   |
+| ------------ | ---------------------------------------- |
+| Session      | `ses_` + 26-char ULID (lower case)       |
+| Check        | `chk_` + ULID                            |
+| Evidence     | `evd_` + ULID                            |
+| Challenge    | `chl_` + ULID                            |
+| Review       | `rev_` + ULID                            |
+| Workflow     | `wfl_` + ULID                            |
+| Webhook endpoint / delivery | `whk_` / `whd_` + ULID    |
+| Tenant       | login organization id, unchanged         |
+| Time (API)   | RFC 3339 UTC string                      |
+| Time (DB)    | integer, Unix seconds                    |
+
+## 2. Session state machine
+
+```ts
+type SessionState =
+  | 'created'      // made by the tenant, link not opened
+  | 'opened'       // capture token issued
+  | 'consented'    // explicit consent recorded
+  | 'liveness'     // challenges in progress
+  | 'document'     // card capture in progress
+  | 'processing'   // server deciding
+  | 'review'       // waiting for a human
+  | 'approved' | 'declined'                 // final, has a decision
+  | 'expired' | 'abandoned' | 'cancelled';  // final, no decision
+```
+
+Allowed transitions (anything else is rejected with `409 invalid_state`):
+
+```
+created → opened → consented → liveness → document → processing → approved | declined | review
+review → approved | declined | liveness        (reviewer "request retry" reopens once)
+created|opened|consented|liveness|document → expired     (alarm at expires_at)
+opened|consented|liveness|document → abandoned           (consent refused, or person quits)
+created|opened|consented|liveness|document|review → cancelled   (tenant API)
+```
+
+Limits (defaults; workflow `policy` may lower, never raise above the hard maximum):
+
+| Limit                              | Default | Hard max |
+| ---------------------------------- | ------- | -------- |
+| Session lifetime from creation     | 30 min  | 24 h     |
+| Liveness attempts per session      | 3       | 5        |
+| Retries per challenge              | 2       | 3        |
+| Challenge deadline                 | 8 s     | 15 s     |
+| Document capture attempts per side | 5       | 8        |
+| Sessions per subject_ref per 24 h  | 5       | 20       |
+
+## 3. Challenges
+
+```ts
+type ChallengeType =
+  | 'turn_left' | 'turn_right' | 'look_up' | 'look_down'
+  | 'blink_twice' | 'smile'
+  | 'gesture_open_palm' | 'gesture_victory' | 'gesture_thumb_up'
+  | 'gesture_fist' | 'gesture_point_up';
+
+interface IssuedChallenge {
+  id: string;              // chl_
+  type: ChallengeType;
+  nonce: string;           // 128-bit, base64url
+  index: number;           // 0-based position in the sequence
+  total: number;
+  issued_at: string;
+  deadline: string;
+}
+
+interface TraceSample {
+  t: number;               // ms since challenge shown, monotonic
+  faces: number;           // faces detected in the frame
+  yaw: number; pitch: number; roll: number;   // degrees; person's own left = positive yaw, up = positive pitch
+  box: [number, number, number, number];      // x, y, w, h as fractions of the frame
+  blink_l: number; blink_r: number; smile: number;   // 0..1
+  hand: null | { label: string; score: number; box: [number, number, number, number] };
+}
+
+interface ChallengeSubmission {
+  nonce: string;
+  trace: TraceSample[];    // 10..200 samples
+  frames: { role: 'start' | 'mid' | 'end'; evidence_id: string }[];   // uploaded first, see §6
+  claims: {                // client-computed; stored with source 'client'
+    same_face_min_similarity: number;   // key frames vs reference frame
+    spoof_score: number | null;
+  };
+}
+
+type ChallengeOutcome =
+  | { status: 'accepted'; next: 'challenge' | 'document' }
+  | { status: 'retry'; reason: ReasonCode; retries_left: number }
+  | { status: 'failed'; reason: ReasonCode };
+```
+
+MediaPipe gesture labels map as: `Open_Palm`→`gesture_open_palm`, `Victory`→`gesture_victory`,
+`Thumb_Up`→`gesture_thumb_up`, `Closed_Fist`→`gesture_fist`, `Pointing_Up`→`gesture_point_up`.
+
+Default trace thresholds (`policy.liveness`):
+
+```ts
+{ neutral_max_deg: 8, yaw_target_deg: 20, pitch_target_deg: 15,
+  min_samples_between: 5, max_step_deg: 25, max_speed_deg_s: 400,
+  min_duration_ms: 400, max_face_gap_ms: 300,
+  blink_closed: 0.6, blink_open: 0.2, smile_on: 0.6,
+  gesture_min_score: 0.7, gesture_hold_ms: 800,
+  head_challenges: 2, gesture_challenges: 1 }
+```
+
+## 4. Checks, decisions, reason codes
+
+```ts
+type CheckKind =
+  | 'consent' | 'liveness_protocol' | 'liveness_presentation'
+  | 'document_mrz' | 'document_fields' | 'document_expiry' | 'document_authenticity'
+  | 'age' | 'expected_identity' | 'face_match' | 'duplicate_person'
+  | 'device_integrity' | 'chip' | 'registry' | 'human_review';
+
+type CheckStatus = 'pass' | 'fail' | 'inconclusive' | 'not_performed';
+type CheckSource = 'server' | 'client' | 'reviewer';
+
+interface Check {
+  id: string; kind: CheckKind; status: CheckStatus; source: CheckSource;
+  score: number | null; reasons: ReasonCode[]; created_at: string;
+}
+
+type Decision = 'approved' | 'declined' | 'review';
+type AssuranceLevel = 'AL1' | 'AL2' | 'AL3' | 'AL4';
+```
+
+Decision rule (`domain/decision.ts`), in order:
+
+1. Any check `fail` with a *hard* reason → `declined`.
+2. Any check `fail` (soft) or `inconclusive`, or any reason flagged *review* → `review`.
+3. Otherwise: `review_policy === 'always'` (default) → `review`; `'auto'` → `approved`.
+4. A check whose `source` is `'client'` can cause `declined` or `review`, never `approved` by
+   being the only evidence for a requirement.
+
+Reason codes (stable strings; H = hard decline, R = review, I = informational):
+
+| Code | Class | Meaning |
+| ---- | ----- | ------- |
+| `CONSENT_REFUSED` | H | Person refused consent |
+| `LIVENESS_TIMEOUT` | R | Challenge not completed before deadline |
+| `LIVENESS_WRONG_ACTION` | R | Trace does not reach the target |
+| `LIVENESS_DISCONTINUOUS` | R | Jump, impossible speed, or face gap in trace |
+| `LIVENESS_MULTIPLE_FACES` | R | More than one face during a challenge |
+| `LIVENESS_NONCE_INVALID` | H | Wrong, reused or expired nonce |
+| `LIVENESS_ATTEMPTS_EXHAUSTED` | H | Attempt limit reached |
+| `LIVENESS_FACE_CHANGED` | R | Face similarity between frames below threshold |
+| `SPOOF_SUSPECTED` | R | Presentation-attack score above threshold |
+| `VIRTUAL_CAMERA` | R | Camera label or frame timing indicates a virtual device |
+| `DEVICE_AUTOMATION` | R | Automation or headless indicators |
+| `DOC_UNREADABLE` | R | MRZ or fields could not be read after all attempts |
+| `DOC_MRZ_CHECK_DIGIT` | H | An MRZ check digit is wrong |
+| `DOC_TCKN_INVALID` | H | ID number fails its check digits |
+| `DOC_EXPIRED` | H | Card expired (or inside the policy margin) |
+| `DOC_FRONT_BACK_MISMATCH` | R | A shared field differs between front and back |
+| `DOC_TYPE_UNSUPPORTED` | H | Not a supported document |
+| `DOC_NOT_NATIONAL` | H | Nationality in MRZ is not `TUR` (v1) |
+| `AGE_BELOW_MINIMUM` | H | Younger than the workflow minimum |
+| `EXPECTED_IDENTITY_MISMATCH` | H | Card does not match the tenant's `expect` |
+| `FACE_MISMATCH` | R | Similarity in the mismatch band |
+| `FACE_UNCERTAIN` | R | Similarity in the uncertain band |
+| `FACE_NOT_FOUND_ON_DOC` | R | No portrait detected on the card |
+| `DUPLICATE_PERSON` | R | Same ID number already verified under another subject |
+| `ACCESSIBILITY_ROUTE` | R | Person used "I can't do this" |
+| `REVIEWER_DECLINED` | H | Reviewer declined; carries a second code |
+| `AUTHENTICITY_NOT_PERFORMED` | I | No chip or forgery analysis at this level |
+| `REGISTRY_NOT_PERFORMED` | I | No registry lookup at this level |
+
+## 5. Document: T.C. Kimlik Kartı (`tr_id_card`)
+
+```ts
+interface ExtractedIdentity {
+  document_type: 'tr_id_card';
+  tckn: string;                 // 11 digits
+  document_number: string;      // 9 chars
+  surname: string; given_names: string;         // Turkish spelling, upper case, from the front
+  surname_mrz: string; given_names_mrz: string; // as in the MRZ
+  birth_date: string;           // YYYY-MM-DD
+  sex: 'F' | 'M' | 'X';
+  expiry_date: string;          // YYYY-MM-DD
+  nationality: string;          // ISO 3166-1 alpha-3
+}
+```
+
+MRZ: three lines of 30 characters, alphabet `A–Z`, `0–9`, `<` (ICAO 9303 part 5, TD1).
+
+```
+line 1: pos 1-2 document code ("I" + any), 3-5 issuing state, 6-14 document number,
+        15 check digit, 16-30 optional data (the ID number is expected here)
+line 2: 1-6 birth date YYMMDD, 7 check digit, 8 sex, 9-14 expiry YYMMDD, 15 check digit,
+        16-18 nationality, 19-29 optional data, 30 composite check digit
+line 3: SURNAME<<GIVEN<NAMES, padded with "<"
+```
+
+Check digit: character values `0-9`→0–9, `A-Z`→10–35, `<`→0; weights 7,3,1 repeating; sum mod 10.
+Composite covers line 1 positions 6–30 and line 2 positions 1–7, 9–15, 19–29.
+Two-digit years: birth dates resolve to the past; expiry dates to 2000–2099.
+
+ID number (T.C. kimlik no): 11 digits, first not 0;
+`d10 = ((d1+d3+d5+d7+d9)*7 − (d2+d4+d6+d8)) mod 10` (non-negative), `d11 = (d1+…+d10) mod 10`.
+
+Name comparison between front and MRZ: upper-case with Turkish locale, then map
+`Ç→C, Ğ→G, İ→I, I→I, Ö→O, Ş→S, Ü→U, Â→A, Î→I, Û→U`, replace any other non-`A–Z` with `<`,
+collapse runs of `<`, compare. MRZ names may be truncated at 30 characters: a front name that
+starts with the MRZ name passes.
+
+## 6. Evidence
+
+```ts
+type EvidenceKind =
+  | 'liveness_frame' | 'reference_face' | 'doc_back' | 'doc_front'
+  | 'doc_tilt_a' | 'doc_tilt_b' | 'doc_portrait';
+```
+
+- Upload: `PUT /c/v1/evidence` with `Content-Type: image/jpeg`, headers `X-Evidence-Kind`,
+  `X-Challenge-Id` (liveness frames only). Response `{ evidence_id, sha256 }`.
+- Limits: liveness frames ≤ 200 KB, longest edge 640 px; document images ≤ 600 KB, longest edge
+  1600 px; at most 40 objects per session. The server checks size and the JPEG magic bytes only
+  (it never decodes images on the free plan).
+- R2 key: `t/{tenant_id}/s/{session_id}/{evidence_id}`. Body: `version(1) | iv(12) |
+  AES-256-GCM ciphertext+tag`. Additional authenticated data: `tenant_id|session_id|evidence_id|kind`.
+- Read: only through `GET /v1/sessions/{id}/evidence/{evidence_id}` (scope `kyc.evidence:read`)
+  or the console; both decrypt in the Worker and write an audit event.
+
+## 7. HTTP API
+
+All bodies JSON unless stated. Errors: `application/problem+json`
+`{ type, title, status, code, detail?, request_id }`.
+
+### 7.1 Tenant API (`/v1`, bearer token from login)
+
+| Method and path | Scope | Purpose |
+| --- | --- | --- |
+| `POST /v1/sessions` | `kyc.sessions:write` | Create a session |
+| `GET /v1/sessions/{id}` | `kyc.sessions:read` | State, decision, checks |
+| `GET /v1/sessions?subject_ref=&state=&cursor=` | `kyc.sessions:read` | List |
+| `POST /v1/sessions/{id}/cancel` | `kyc.sessions:write` | Cancel |
+| `GET /v1/sessions/{id}/identity` | `kyc.identity:read` | Extracted identity fields (unsealed) |
+| `GET /v1/sessions/{id}/evidence/{evidence_id}` | `kyc.evidence:read` | One image |
+| `DELETE /v1/sessions/{id}/data` | `kyc.data:delete` | Erase personal data of a session |
+| `DELETE /v1/subjects/{subject_ref}` | `kyc.data:delete` | Erase all sessions of a subject |
+| `GET/POST/PATCH /v1/workflows…` | `kyc.config:write` | Workflows |
+| `GET/POST/DELETE /v1/webhook-endpoints…` | `kyc.config:write` | Webhook endpoints |
+| `GET /v1/usage?month=` | `kyc.usage:read` | Metered usage |
+
+```ts
+// POST /v1/sessions
+interface CreateSessionRequest {
+  workflow_id?: string;                 // default workflow of the tenant if absent
+  subject_ref: string;                  // tenant's id for the person, 1..128 chars, no personal data
+  locale?: 'tr' | 'en';                 // default 'tr'
+  return_url?: string;                  // https, must match an allowed origin of the tenant
+  expect?: { tckn?: string; surname?: string; given_names?: string; birth_date?: string };
+  metadata?: Record<string, string>;    // ≤ 10 keys, ≤ 200 chars each, returned as-is
+}
+interface SessionResource {
+  id: string; mode: 'live' | 'sandbox'; state: SessionState;
+  workflow_id: string; subject_ref: string; locale: 'tr' | 'en';
+  url?: string;                         // only while state is 'created' or 'opened'
+  created_at: string; expires_at: string; completed_at: string | null;
+  decision: Decision | null;
+  assurance_level: AssuranceLevel | null;
+  reviewed: boolean;
+  checks: Check[];
+  attestation: string | null;           // compact JWS, present when approved or declined
+  metadata: Record<string, string>;
+}
+```
+
+### 7.2 Capture API (`/c/v1`, capture token + request signature)
+
+| Method and path | Purpose |
+| --- | --- |
+| `POST /c/v1/open` | Exchange link token + Turnstile token + public key for a capture token |
+| `GET /c/v1/session` | What the app needs to render: state, locale, tenant display name, texts version, next step |
+| `POST /c/v1/consent` | `{ accepted: boolean, notice_version, consent_version }` |
+| `POST /c/v1/device` | Device signals (`{ camera_label, user_agent_hints, webdriver, fps_stats }`) |
+| `PUT /c/v1/evidence` | Upload one image (§6) |
+| `POST /c/v1/challenges/next` | Issue the next challenge |
+| `POST /c/v1/challenges/{id}` | Submit a challenge (§3) |
+| `POST /c/v1/document/back` | `{ evidence_id, mrz: [string, string, string] }` |
+| `POST /c/v1/document/front` | `{ evidence_id, portrait_evidence_id, tilt: [evd, evd], fields: {...} }` |
+| `POST /c/v1/face-match` | `{ similarity, reference_evidence_id }` (claim) |
+| `POST /c/v1/complete` | Ask the server to decide; returns `{ state, return_url }` |
+| `POST /c/v1/cannot` | "I can't do this" for the current step |
+
+Capture token: opaque, 256-bit, bound to `session_id` and the P-256 public key sent at `open`.
+Every later request carries `X-Signature`: ECDSA P-256 over `method|path|sha256(body)|timestamp`,
+and `X-Timestamp`; the server rejects skew over 60 s and reused signatures.
+
+### 7.3 Webhooks
+
+```ts
+interface WebhookEvent {
+  id: string;            // whd_
+  type: 'session.completed' | 'session.review_required' | 'session.expired' | 'session.data_deleted';
+  created_at: string;
+  data: { session: SessionResource };   // without `url`; identity fields are never in webhooks
+}
+```
+
+Header `X-2earl-Signature: t=<unix>,v1=<hex hmac-sha256(secret, t + "." + id + "." + body)>`.
+
+### 7.4 Attestation (JWS, ES256, `typ: kyc-attestation+jwt`)
+
+```ts
+{ iss: 'https://kyc.2earl.com', aud: '<tenant_id>', sub: '<subject_ref>', jti: '<session_id>',
+  iat: number, decision: 'approved' | 'declined', assurance_level: AssuranceLevel, reviewed: boolean,
+  document_type: 'tr_id_card',
+  checks: { kind: CheckKind, status: CheckStatus, source: CheckSource }[],
+  identity_hash: string }   // base64url SHA-256 of "tckn|birth_date|document_number" keyed with a per-tenant salt
+```
+
+## 8. Scopes and roles
+
+Scopes: `kyc.sessions:write`, `kyc.sessions:read`, `kyc.identity:read`, `kyc.evidence:read`,
+`kyc.data:delete`, `kyc.config:write`, `kyc.usage:read`.
+
+| Console role | May |
+| --- | --- |
+| `owner`, `admin` | everything in the tenant, grant staff support access |
+| `reviewer` | review queue, evidence of sessions in review, decide |
+| `developer` | workflows, webhooks, API clients, sandbox sessions; no live evidence |
+| `auditor` | read audit log and decisions; no evidence, no identity fields |
+
+## 9. Database (D1). All tables carry `tenant_id` first in every index.
+
+```sql
+CREATE TABLE tenants (
+  id TEXT PRIMARY KEY, display_name TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('pending','active','suspended')),
+  allowed_origins TEXT NOT NULL DEFAULT '[]', key_version INTEGER NOT NULL DEFAULT 1,
+  dpa_signed_at INTEGER, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+
+CREATE TABLE workflows (
+  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id), name TEXT NOT NULL,
+  is_default INTEGER NOT NULL DEFAULT 0, required_level TEXT NOT NULL DEFAULT 'AL1',
+  review_policy TEXT NOT NULL DEFAULT 'always' CHECK (review_policy IN ('always','auto')),
+  retention TEXT NOT NULL DEFAULT 'standard' CHECK (retention IN ('standard','short','zero')),
+  four_eyes INTEGER NOT NULL DEFAULT 0, min_age INTEGER NOT NULL DEFAULT 18,
+  policy TEXT NOT NULL DEFAULT '{}', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+
+CREATE TABLE sessions (
+  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL REFERENCES tenants(id), workflow_id TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('live','sandbox')), subject_ref TEXT NOT NULL,
+  state TEXT NOT NULL, locale TEXT NOT NULL, return_url TEXT, metadata TEXT NOT NULL DEFAULT '{}',
+  expect_sealed TEXT, identity_sealed TEXT, tckn_hash TEXT,
+  decision TEXT, assurance_level TEXT, reviewed INTEGER NOT NULL DEFAULT 0, attestation TEXT,
+  wrapped_key TEXT, link_token_hash TEXT NOT NULL,
+  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, completed_at INTEGER, purge_at INTEGER, purged_at INTEGER);
+CREATE INDEX sessions_subject ON sessions (tenant_id, subject_ref, created_at);
+CREATE INDEX sessions_state ON sessions (tenant_id, state, created_at);
+CREATE INDEX sessions_person ON sessions (tenant_id, tckn_hash);
+CREATE INDEX sessions_purge ON sessions (purge_at) WHERE purged_at IS NULL;
+
+CREATE TABLE checks (
+  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, session_id TEXT NOT NULL REFERENCES sessions(id),
+  kind TEXT NOT NULL, status TEXT NOT NULL, source TEXT NOT NULL, score REAL,
+  reasons TEXT NOT NULL DEFAULT '[]', created_at INTEGER NOT NULL);
+CREATE INDEX checks_session ON checks (tenant_id, session_id);
+
+CREATE TABLE evidence (
+  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, session_id TEXT NOT NULL REFERENCES sessions(id),
+  kind TEXT NOT NULL, challenge_id TEXT, sha256 TEXT NOT NULL, bytes INTEGER NOT NULL,
+  created_at INTEGER NOT NULL, deleted_at INTEGER);
+CREATE INDEX evidence_session ON evidence (tenant_id, session_id);
+
+CREATE TABLE consents (
+  session_id TEXT PRIMARY KEY REFERENCES sessions(id), tenant_id TEXT NOT NULL,
+  accepted INTEGER NOT NULL, notice_version TEXT NOT NULL, consent_version TEXT NOT NULL, at INTEGER NOT NULL);
+
+CREATE TABLE reviews (
+  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, session_id TEXT NOT NULL REFERENCES sessions(id),
+  reviewer_id TEXT NOT NULL, outcome TEXT NOT NULL CHECK (outcome IN ('approved','declined','retry')),
+  reason TEXT, note_sealed TEXT, created_at INTEGER NOT NULL);
+CREATE INDEX reviews_session ON reviews (tenant_id, session_id);
+
+CREATE TABLE audit_log (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, tenant_id TEXT NOT NULL, at INTEGER NOT NULL,
+  actor TEXT NOT NULL, action TEXT NOT NULL, target TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '{}',
+  prev_hash TEXT NOT NULL, hash TEXT NOT NULL);
+CREATE INDEX audit_tenant ON audit_log (tenant_id, at);
+
+CREATE TABLE webhook_endpoints (
+  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, url TEXT NOT NULL, secret_sealed TEXT NOT NULL,
+  events TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'active', created_at INTEGER NOT NULL);
+CREATE TABLE webhook_deliveries (
+  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, endpoint_id TEXT NOT NULL, session_id TEXT NOT NULL,
+  type TEXT NOT NULL, attempt INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL,
+  response_code INTEGER, next_attempt_at INTEGER, created_at INTEGER NOT NULL);
+CREATE INDEX deliveries_due ON webhook_deliveries (status, next_attempt_at);
+
+CREATE TABLE usage_events (
+  id TEXT PRIMARY KEY, tenant_id TEXT NOT NULL, session_id TEXT NOT NULL, mode TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('session_completed','review_performed')), at INTEGER NOT NULL);
+CREATE INDEX usage_month ON usage_events (tenant_id, at);
+
+CREATE TABLE signing_keys (
+  kid TEXT PRIMARY KEY, public_jwk TEXT NOT NULL, private_sealed TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('active','retiring','retired')), created_at INTEGER NOT NULL);
+
+CREATE TABLE idempotency (
+  tenant_id TEXT NOT NULL, key TEXT NOT NULL, request_hash TEXT NOT NULL, response TEXT NOT NULL,
+  created_at INTEGER NOT NULL, PRIMARY KEY (tenant_id, key));
+```
+
+Audit `detail` and every `action`/`target` contain ids, codes and hashes only.
+`hash = SHA-256(prev_hash | tenant_id | at | actor | action | target | detail)`; the chain is per
+tenant.
+
+## 10. Ports (`src/ports.ts`)
+
+```ts
+interface Clock { now(): number }                       // Unix seconds
+interface Random { bytes(n: number): Uint8Array }
+interface Blobs { put(key: string, body: Uint8Array): Promise<void>; get(key: string): Promise<Uint8Array | null>; delete(keys: string[]): Promise<void> }
+interface Signer { sign(payload: object): Promise<string>; jwks(): Promise<object> }
+interface Notifier { enqueue(delivery: { endpoint_id: string; event: WebhookEvent }): Promise<void> }
+interface Registry { check(p: { tckn: string; given_names: string; surname: string; birth_year: number }): Promise<'match' | 'no_match' | 'unavailable'> }
+interface Verifier {            // AL2+: recompute from stored frames. v1 adapter returns 'not_performed' for all.
+  faceMatch(a: Uint8Array, b: Uint8Array): Promise<{ status: CheckStatus; score: number | null }>;
+  presentationAttack(frames: Uint8Array[]): Promise<{ status: CheckStatus; score: number | null }>;
+  sameFace(frames: Uint8Array[]): Promise<{ status: CheckStatus; score: number | null }>;
+}
+// Store: one method per query the domain needs; defined in WP-03, no generic query method.
+```
+
+## 11. Repository layout
+
+```
+src/index.ts            Worker entry: fetch, queue, scheduled, DO export
+src/app.ts              Hono app, middleware order
+src/contracts.ts        types from this file
+src/ports.ts
+src/domain/             session.ts tckn.ts mrz.ts names.ts document.ts trace.ts challenge.ts decision.ts policy.ts reasons.ts ids.ts
+src/adapters/           d1-store.ts r2-blobs.ts signer.ts queue-notifier.ts null-verifier.ts null-registry.ts
+src/session-do.ts
+src/api/                tenant routes (sessions.ts workflows.ts webhooks.ts usage.ts erasure.ts)
+src/capture/            capture routes (open.ts consent.ts challenges.ts evidence.ts document.ts complete.ts)
+src/console/            pages and routes (review.ts tenant.ts staff.ts)
+src/auth/               login-token.ts oidc.ts capture-token.ts
+src/crypto.ts src/audit.ts src/i18n.ts src/locales/{tr,en}.ts src/security-headers.ts src/ops.ts
+client/                 capture app: main.ts flow.ts camera.ts api.ts i18n.ts
+client/vision/          face.ts gestures.ts card.ts mrz-ocr.ts match.ts
+client/steps/           consent.ts device.ts liveness.ts document.ts done.ts
+models/manifest.json    name, url, sha256, licence of every model file
+migrations/  infra/  test/  test/fixtures/  e2e/  docs/
+```
