@@ -6,6 +6,8 @@ export interface DecisionInput {
   checks: readonly CheckDraft[];
   review_policy: 'always' | 'auto';
   required_level: AssuranceLevel;
+  /** Kinds this workflow adds to the server-required list (supplementary documents). */
+  also_required?: readonly CheckKind[];
 }
 
 export interface DecisionResult {
@@ -94,7 +96,7 @@ export function decide(input: DecisionInput): DecisionResult {
       c.status === 'inconclusive' ||
       (c.status !== 'not_performed' && c.reasons.some(needsReview)),
   );
-  const serverMissing = SERVER_REQUIRED.some(
+  const serverMissing = [...SERVER_REQUIRED, ...(input.also_required ?? [])].some(
     (k) => !checks.some((c) => c.kind === k && c.status === 'pass' && c.source !== 'client'),
   );
   const claimMissing = CLAIM_REQUIRED.some(

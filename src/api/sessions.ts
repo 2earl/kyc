@@ -3,6 +3,9 @@ import { systemClock, systemRandom } from '../adapters/system';
 import { appendAudit, safeId } from '../audit';
 import { requireScope } from '../auth/login-token';
 import { Keyring, b64u, sha256Hex } from '../crypto';
+import { type AssuranceLevel } from '../contracts';
+import { type ReviewMode, notInPlan } from '../domain/billing';
+import { activePlan, liveSessionsStarted } from '../entitlements';
 import { LIMITS, hit, peek, secondsToUtcMidnight } from '../limits';
 import { newId } from '../domain/ids';
 import { resolvePolicy } from '../domain/policy';
@@ -143,12 +146,35 @@ sessions.post('/', requireScope('kyc.sessions:write'), async (c) => {
 
   const wf = await c.env.DB.prepare(
     req.workflow_id === null
-      ? 'SELECT id, policy, review_policy FROM workflows WHERE tenant_id = ? AND is_default = 1'
-      : 'SELECT id, policy, review_policy FROM workflows WHERE tenant_id = ? AND id = ?',
+      ? 'SELECT id, policy, required_level, review_mode, documents FROM workflows WHERE tenant_id = ? AND is_default = 1'
+      : 'SELECT id, policy, required_level, review_mode, documents FROM workflows WHERE tenant_id = ? AND id = ?',
   )
     .bind(...(req.workflow_id === null ? [tenantId] : [tenantId, req.workflow_id]))
-    .first<{ id: string; policy: string; review_policy: string }>();
+    .first<{
+      id: string;
+      policy: string;
+      required_level: string;
+      review_mode: string;
+      documents: string;
+    }>();
   if (!wf) throw new ApiError(422, 'workflow_not_found');
+
+  // Entitlements (docs/ADMIN.md §7). Sandbox is always free and needs no subscription.
+  if (!c.get('sandbox')) {
+    const plan = await activePlan(c.env.DB, tenantId);
+    if (!plan) return problem(c, 402, 'no_subscription');
+    const lacking = notInPlan(plan.features, {
+      required_level: wf.required_level as AssuranceLevel,
+      review_mode: wf.review_mode as ReviewMode,
+      documents: JSON.parse(wf.documents) as string[],
+    });
+    if (lacking) return problem(c, 409, 'workflow_not_in_plan', lacking);
+    if (
+      plan.quota_mode === 'hard' &&
+      (await liveSessionsStarted(c.env.DB, tenantId, now)) >= plan.included_sessions
+    )
+      return problem(c, 402, 'quota_exceeded');
+  }
   const policy = resolvePolicy(JSON.parse(wf.policy));
 
   const recent = await c.env.DB.prepare(

@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { admin, setting } from './api/admin';
 import { capture } from './api/capture';
 import { data } from './api/data';
 import { review } from './api/review';
@@ -21,6 +22,16 @@ app.get('/.well-known/jwks.json', async (c) => {
   const body = await jwks(c.env);
   return c.json(body, 200, { 'cache-control': 'public, max-age=300' });
 });
+app.get('/operator', async (c) => {
+  // Public by nature: who runs the service. Only the name and contact, never the tax numbers.
+  const s = await setting(c.env.DB, 'legal_entity');
+  return c.json(
+    { name: s?.value.name ?? null, email: s?.value.email ?? null, kep: s?.value.kep ?? null },
+    200,
+    { 'cache-control': 'public, max-age=300' },
+  );
+});
+app.route('/admin/v1', admin);
 app.route('/c/v1', capture);
 app.route('/', pages);
 

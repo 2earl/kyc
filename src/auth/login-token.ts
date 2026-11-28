@@ -1,4 +1,4 @@
-import type { MiddlewareHandler } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import type { Scope } from '../contracts';
 import { type AppEnv, problem } from '../http';
 
@@ -19,7 +19,8 @@ interface AuthServer {
  * `tenant_clients` says whose data the client may touch (CCR-1). A client not in the table, or
  * a tenant that is not active, gets 403 and never learns which.
  */
-export const requireToken: MiddlewareHandler<AppEnv> = async (c, next) => {
+/** Validates the bearer token with login. Returns the validated token or the error response. */
+export async function validateBearer(c: Context<AppEnv>): Promise<Validated | Response> {
   const header = c.req.header('authorization') ?? '';
   const m = /^Bearer ([\x21-\x7e]{8,4096})$/.exec(header);
   if (!m) return problem(c, 401, 'missing_token');
@@ -32,7 +33,12 @@ export const requireToken: MiddlewareHandler<AppEnv> = async (c, next) => {
   } catch {
     return problem(c, 503, 'auth_unavailable');
   }
-  if (!v) return problem(c, 401, 'invalid_token');
+  return v ?? problem(c, 401, 'invalid_token');
+}
+
+export const requireToken: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const v = await validateBearer(c);
+  if (v instanceof Response) return v;
   const row = await c.env.DB.prepare(
     `SELECT tc.tenant_id, tc.sandbox, t.status FROM tenant_clients tc
      JOIN tenants t ON t.id = tc.tenant_id WHERE tc.client_id = ?`,

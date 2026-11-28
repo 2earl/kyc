@@ -32,6 +32,9 @@ export const REASON_CLASS: Readonly<Record<ReasonCode, ReasonClass>> = {
   REVIEWER_DECLINED: 'H',
   AUTHENTICITY_NOT_PERFORMED: 'I',
   REGISTRY_NOT_PERFORMED: 'I',
+  SUPP_DOC_PENDING: 'R',
+  SUPP_DOC_MISSING: 'R',
+  SUPP_DOC_REJECTED: 'H',
 };
 
 export const isHard = (r: ReasonCode) => REASON_CLASS[r] === 'H';

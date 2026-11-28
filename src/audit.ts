@@ -23,7 +23,12 @@ export function safeToken(value: string): Safe {
 export const safeCode = (code: ReasonCode | SessionState | Decision | AssuranceLevel): Safe =>
   code as Safe;
 /** Fixed labels for targets that are not a record (the review queue as a whole). */
-export const safeLabel = (label: 'review_queue'): Safe => label as Safe;
+export const safeLabel = (label: 'review_queue' | 'platform'): Safe => label as Safe;
+/** Lower-case configuration keys and codes (a setting key, a plan code, a document type). */
+export function safeKey(value: string): Safe {
+  if (!/^[a-z][a-z0-9_]{0,39}$/.test(value)) throw new Error('not a key');
+  return value as Safe;
+}
 export type AuditDetail = Record<string, Safe | number | boolean>;
 
 export type AuditAction =
@@ -45,7 +50,26 @@ export type AuditAction =
   | 'webhook.created'
   | 'webhook.deleted'
   | 'tenant.activated'
-  | 'tenant.suspended';
+  | 'tenant.suspended'
+  | 'tenant.created'
+  | 'tenant.subscription_set'
+  | 'tenant.sensitive_approved'
+  | 'tenant.client_mapped'
+  | 'tenant.member_set'
+  | 'settings.changed'
+  | 'staff.changed'
+  | 'plan.created'
+  | 'plan.activated'
+  | 'plan.retired'
+  | 'statement.created'
+  | 'statement.finalised'
+  | 'document_type.changed'
+  | 'document.uploaded'
+  | 'document.decided'
+  | 'backoffice.task_claimed'
+  | 'backoffice.identity_viewed'
+  | 'backoffice.file_viewed'
+  | 'backoffice.review_decided';
 
 const GENESIS = '0'.repeat(64);
 

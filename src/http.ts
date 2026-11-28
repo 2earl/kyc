@@ -9,6 +9,7 @@ export interface Vars {
   scopes: readonly string[];
   sessionId: string;
   body: Uint8Array;
+  staffRoles: readonly string[];
 }
 export type AppEnv = { Bindings: Env; Variables: Vars };
 export type Ctx = Context<AppEnv>;
@@ -16,6 +17,7 @@ export type Ctx = Context<AppEnv>;
 const TITLES: Record<number, string> = {
   400: 'Bad request',
   401: 'Unauthorized',
+  402: 'Payment required',
   403: 'Forbidden',
   404: 'Not found',
   409: 'Conflict',

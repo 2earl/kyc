@@ -120,7 +120,7 @@ type CheckKind =
   | 'consent' | 'liveness_protocol' | 'liveness_presentation'
   | 'document_mrz' | 'document_fields' | 'document_expiry' | 'document_authenticity'
   | 'age' | 'expected_identity' | 'face_match' | 'duplicate_person'
-  | 'device_integrity' | 'chip' | 'registry' | 'human_review';
+  | 'device_integrity' | 'chip' | 'registry' | 'human_review' | 'supplementary_documents';
 
 type CheckStatus = 'pass' | 'fail' | 'inconclusive' | 'not_performed';
 type CheckSource = 'server' | 'client' | 'reviewer';
@@ -174,6 +174,9 @@ Reason codes (stable strings; H = hard decline, R = review, I = informational):
 | `REVIEWER_DECLINED` | H | Reviewer declined; carries a second code |
 | `AUTHENTICITY_NOT_PERFORMED` | I | No chip or forgery analysis at this level |
 | `REGISTRY_NOT_PERFORMED` | I | No registry lookup at this level |
+| `SUPP_DOC_PENDING` | R | A supplementary document awaits the back office (ADMIN §6) |
+| `SUPP_DOC_MISSING` | R | A required supplementary document is absent or unusable |
+| `SUPP_DOC_REJECTED` | H | The back office found a supplementary document not genuine or not the person's |
 
 ## 5. Document: T.C. Kimlik Kartı (`tr_id_card`)
 

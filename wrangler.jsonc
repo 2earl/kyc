@@ -59,6 +59,8 @@
 
   "vars": {
     "ORIGIN": "https://kyc.2earl.com",
+    // Login user id of the first platform admin; only used while staff_members is empty.
+    "BOOTSTRAP_STAFF": "",
     "RESOURCE": "https://kyc.2earl.com",
     "TURNSTILE_SITE_KEY": "",
   },

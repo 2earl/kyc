@@ -1,7 +1,21 @@
 import type { Clock, Random } from '../ports';
 
 const CROCKFORD = '0123456789abcdefghjkmnpqrstvwxyz';
-export const ID_PREFIXES = ['ses', 'chk', 'evd', 'chl', 'rev', 'wfl', 'whk', 'whd'] as const;
+export const ID_PREFIXES = [
+  'ses',
+  'chk',
+  'evd',
+  'chl',
+  'rev',
+  'wfl',
+  'whk',
+  'whd',
+  'pln',
+  'sub',
+  'stm',
+  'dcr',
+  'tsk',
+] as const;
 export type IdPrefix = (typeof ID_PREFIXES)[number];
 export type Id<P extends IdPrefix = IdPrefix> = `${P}_${string}`;
 

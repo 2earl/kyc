@@ -85,7 +85,10 @@ export type ReasonCode =
   | 'ACCESSIBILITY_ROUTE'
   | 'REVIEWER_DECLINED'
   | 'AUTHENTICITY_NOT_PERFORMED'
-  | 'REGISTRY_NOT_PERFORMED';
+  | 'REGISTRY_NOT_PERFORMED'
+  | 'SUPP_DOC_PENDING'
+  | 'SUPP_DOC_MISSING'
+  | 'SUPP_DOC_REJECTED';
 
 export type ChallengeOutcome =
   | { status: 'accepted'; next: 'challenge' | 'document' }
@@ -107,7 +110,8 @@ export type CheckKind =
   | 'device_integrity'
   | 'chip'
   | 'registry'
-  | 'human_review';
+  | 'human_review'
+  | 'supplementary_documents';
 
 export type CheckStatus = 'pass' | 'fail' | 'inconclusive' | 'not_performed';
 export type CheckSource = 'server' | 'client' | 'reviewer';
