@@ -281,7 +281,7 @@ not on a phone, not with a real PDF in Chrome's viewer, no screen-reader pass.
   44 px targets, 16 px inputs, one filled vermilion button per view, destructive actions
   outlined (suspend), shadow only on the decision card.
 - Seen in headless Chrome only; locally there is no login, so names come from a stubbed answer
-  in `e2e/admin.e2e.mjs`. Dark mode has not been looked at.
+  in `e2e/admin.e2e.mjs`. Dark mode checked in headless Chrome (queue, identity task, lead page).
 
 ## Process deviation (2026-11-28)
 
