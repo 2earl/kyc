@@ -6,6 +6,8 @@ import { usage, workflows } from './api/workflows';
 import { webhooks } from './api/webhooks';
 import { jwks } from './attestation';
 import { sessions } from './api/sessions';
+import { log } from './ops';
+import { safeToken } from './audit';
 import { pages } from './pages';
 import { requireToken } from './auth/login-token';
 import { ApiError, type AppEnv, problem, requestId, securityHeaders } from './http';
@@ -36,8 +38,9 @@ app.notFound((c) => problem(c, 404, 'not_found'));
 app.onError((err, c) => {
   if (err instanceof ApiError) return problem(c, err.status, err.code, err.detail);
   // Never echo internals; the request id is what support needs.
-  console.error(
-    JSON.stringify({ event: 'unhandled', request_id: c.get('requestId'), name: err.name }),
-  );
+  log('error', 'unhandled', {
+    request_id: safeToken(c.get('requestId')),
+    name: safeToken(err.name),
+  });
   return problem(c, 500, 'internal');
 });

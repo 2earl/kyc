@@ -15,6 +15,10 @@ export function safeId(value: string): Safe {
   if (!ID_PATTERN.test(value)) throw new Error('not an id');
   return value as Safe;
 }
+/** A short token for logs only: a request id or an error class name. Longer or odd input is masked. */
+export function safeToken(value: string): Safe {
+  return (/^[A-Za-z0-9_.-]{1,48}$/.test(value) ? value : 'invalid_token') as Safe;
+}
 /** A code from a closed vocabulary; the compiler, not a pattern, keeps free text out. */
 export const safeCode = (code: ReasonCode | SessionState | Decision | AssuranceLevel): Safe =>
   code as Safe;

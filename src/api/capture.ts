@@ -13,6 +13,7 @@ import { finalize, putCheck } from '../finalize';
 import { ApiError, type AppEnv, isObject, problem } from '../http';
 import { sessionStub } from '../session-do';
 import { emitEvent } from '../webhooks';
+import { log } from '../ops';
 import { LIMITS, hit, ipKey, peek } from '../limits';
 import { sandboxChecks, parseSandboxSubject } from '../sandbox';
 import { systemRandom } from '../adapters/system';
@@ -125,7 +126,7 @@ capture.post('/open', async (c) => {
     ))
   ) {
     if (ip) await hit(c.env.DB, await ipKey('tsfail', ip), LIMITS.turnstileFailPerIp.windowS, nowS);
-    console.warn(JSON.stringify({ event: 'turnstile_failed', session: sessionId }));
+    log('warn', 'turnstile_failed', { session: safeId(sessionId) });
     return problem(c, 403, 'turnstile_failed');
   }
   const now = systemClock.now();
