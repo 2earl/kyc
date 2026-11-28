@@ -102,7 +102,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Notes for the next session
 
-175 tests pass at HEAD. Console sign-in (WP-52) is in. Next: back-office screens (WP-54) because that is where paid work happens; then WP-56.
+181 tests pass at HEAD. Console sign-in (WP-52) and back-office screens (WP-54) are in. Next: capture client document step (WP-56), then admin screens (WP-53) and the customer dashboard (WP-55).
 
 ## Console sign-in (WP-52), added 2026-11-28
 
