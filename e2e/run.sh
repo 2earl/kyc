@@ -21,3 +21,4 @@ node e2e/admin.e2e.mjs
 node e2e/dashboard.e2e.mjs
 node e2e/backoffice.e2e.mjs
 node e2e/onboarding.e2e.mjs
+node e2e/capture.e2e.mjs

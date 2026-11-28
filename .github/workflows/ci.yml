@@ -31,6 +31,8 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm client:build && pnpm console:build
+        env:
+          REQUIRE_MODELS: '1'
       - run: pnpm typecheck
       - run: pnpm lint
       - run: pnpm test
@@ -57,6 +59,7 @@ jobs:
       - run: pnpm e2e
         env:
           CHROME: /usr/bin/google-chrome
+          REQUIRE_MODELS: '1'
       - name: Worker log on failure
         if: failure()
         run: tail -n 100 e2e/.dev.log || true

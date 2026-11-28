@@ -1,225 +1,832 @@
-import type { ChallengeType } from '../src/contracts';
+import {
+  ArrowDown,
+  ArrowLeft,
+  ArrowRight,
+  ArrowUp,
+  Camera,
+  CameraOff,
+  Check,
+  CircleAlert,
+  CircleCheck,
+  CircleX,
+  Clock,
+  Copy,
+  ExternalLink,
+  Eye,
+  FileText,
+  FileUp,
+  Glasses,
+  Grab,
+  Hand,
+  Hourglass,
+  IdCard,
+  type IconNode,
+  Lock,
+  Pointer,
+  ScanFace,
+  Smile,
+  Sun,
+  ThumbsUp,
+  createElement,
+} from 'lucide';
+import type { ChallengeType, ReasonCode } from '../src/contracts';
+import { seal } from '../src/brand';
+import type { Bytes } from './api';
 import {
   Cannot,
+  type CameraProblem,
+  type CardSide,
   type DocumentOffer,
   type DocumentPick,
   type FinalState,
   type PdfProblem,
+  type SessionInfo,
   type Ui,
   checkPdf,
 } from './flow';
-import { DOC_CONSENT_VERSION, locales, type Locale, type Strings } from './i18n';
+import { DOC_CONSENT_VERSION, fill, locales, type Locale, type Strings } from './i18n';
+import type { FaceTick, Facing } from './vision';
 
-/** Plain DOM, textContent only: the page's CSP has no inline script or style and no innerHTML. */
+type Child = Node | string | null | undefined | false;
+const SVG = 'http://www.w3.org/2000/svg';
+
+/** Builds an element. Text only through textContent: the CSP has no inline script or style. */
+function h<K extends keyof HTMLElementTagNameMap>(
+  tag: K,
+  attrs: Record<string, string | boolean> = {},
+  ...children: Child[]
+): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (v === false) continue;
+    e.setAttribute(k, v === true ? '' : v);
+  }
+  for (const c of children) if (c) e.append(c);
+  return e;
+}
+function svg(tag: string, attrs: Record<string, string>): SVGElement {
+  const e = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  return e;
+}
+const icon = (node: IconNode, size = 20, cls = 'icon') =>
+  createElement(node, {
+    width: size,
+    height: size,
+    'stroke-width': 1.75,
+    'aria-hidden': 'true',
+    class: cls,
+  });
+
+const CHALLENGE_ICON: Record<ChallengeType, IconNode> = {
+  turn_left: ArrowLeft,
+  turn_right: ArrowRight,
+  look_up: ArrowUp,
+  look_down: ArrowDown,
+  blink_twice: Eye,
+  smile: Smile,
+  gesture_open_palm: Hand,
+  gesture_victory: Hand,
+  gesture_thumb_up: ThumbsUp,
+  gesture_fist: Grab,
+  gesture_point_up: Pointer,
+};
+
+const LANG_KEY = 'kyc.lang';
+/** The person's own choice of language, kept on this device only. */
+export function storedLocale(): Locale | null {
+  try {
+    const v = localStorage.getItem(LANG_KEY);
+    return v === 'tr' || v === 'en' ? v : null;
+  } catch {
+    return null;
+  }
+}
+function storeLocale(l: Locale) {
+  try {
+    localStorage.setItem(LANG_KEY, l);
+  } catch {
+    // Storage can be off (private mode); the choice then lasts for this page only.
+  }
+}
+
+type Phase = 'consent' | 'face' | 'card' | 'docs' | null;
+const PHASES: Exclude<Phase, null>[] = ['consent', 'face', 'card', 'docs'];
+
+interface Stage {
+  root: HTMLElement;
+  ring: SVGElement | null;
+  chip: HTMLElement;
+  chipText: HTMLElement;
+}
+
+/**
+ * The capture app's screens, on the 2earl theme (Project doc 2EARL_THEME.md): band, the KYC mark,
+ * one filled button per screen, a step bar, and the camera inside a framed stage with live
+ * guidance. Every screen is a builder, so switching language redraws the current one.
+ */
 export class DomUi implements Ui {
-  private readonly t: Strings;
-  private cannotWaiter: ((e: Error) => void) | null = null;
+  private t: Strings;
+  private tenant: string | null = null;
+  private phase: Phase = null;
+  private builder: (() => Child[]) | null = null;
+  private readonly screenEl: HTMLElement;
+  private readonly headerEl: HTMLElement;
+  private readonly stepsEl: HTMLElement;
+  private readonly footerEl: HTMLElement;
+  private stage: Stage | null = null;
+  private abort = new AbortController();
+  /** The text the live chip shows when nothing is wrong (the asked movement, or "hold still"). */
+  private chipIdle = '';
+  private notice: { text: string; kind: 'wait' | 'alert' } | null = null;
+  private docProblem: string | null = null;
+  readonly later: boolean;
 
   constructor(
     private readonly root: HTMLElement,
-    private readonly locale: Locale,
+    private locale: Locale,
     readonly video: HTMLVideoElement,
+    opts: { later?: boolean } = {},
   ) {
     this.t = locales[locale];
+    this.later = opts.later ?? false;
+    this.headerEl = h('header', { class: 'top' });
+    this.stepsEl = h('nav', { class: 'steps', 'aria-label': 'progress' });
+    this.screenEl = h('section', { class: 'screen', 'aria-live': 'polite' });
+    this.footerEl = h('footer', { class: 'foot' });
+    this.root.replaceChildren(this.headerEl, this.stepsEl, this.screenEl, this.footerEl);
+    this.video.setAttribute('playsinline', '');
+    this.video.muted = true;
+    this.chrome();
   }
 
-  /** Lets a vision step be interrupted by the person pressing "I can't do this". */
-  onCannot(handler: (e: Error) => void) {
-    this.cannotWaiter = handler;
+  // ── Frame: header, step bar, footer ──────────────────────────────────────────────────────
+  private setLocale(l: Locale) {
+    this.locale = l;
+    this.t = locales[l];
+    document.documentElement.lang = l;
+    document.title = `${this.t.pageTitle} · 2earl KYC`;
+    this.video.setAttribute('aria-label', this.t.videoLabel);
   }
 
-  private screen(...children: HTMLElement[]) {
-    this.root.replaceChildren(...children);
+  private chrome() {
+    this.setLocale(this.locale);
+    const mark = svg('svg', { viewBox: '0 0 100 100', class: 'mark', 'aria-hidden': 'true' });
+    for (const s of seal(true)) mark.append(svg(s.tag, s.attrs));
+    const other: Locale = this.locale === 'tr' ? 'en' : 'tr';
+    const lang = h(
+      'button',
+      {
+        type: 'button',
+        class: 'lang',
+        lang: other,
+        'aria-label': this.t.switchLang,
+      },
+      other.toUpperCase(),
+    );
+    lang.addEventListener('click', () => {
+      storeLocale(other);
+      this.setLocale(other);
+      this.chrome();
+      this.redraw();
+    });
+    const parts: Node[] = [
+      h('div', { class: 'brand' }, mark, h('span', { class: 'name' }, '2earl ', h('b', {}, 'KYC'))),
+    ];
+    if (this.tenant) parts.push(h('span', { class: 'tenant', title: this.tenant }, this.tenant));
+    this.headerEl.replaceChildren(...parts, lang);
+    this.footerEl.replaceChildren(
+      icon(Lock, 14),
+      h('span', {}, `${this.t.secured} · ${this.t.footer}`),
+    );
+    this.drawSteps();
   }
-  private el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, cls?: string) {
-    const e = document.createElement(tag);
-    if (text !== undefined) e.textContent = text;
-    if (cls) e.className = cls;
-    return e;
+
+  private drawSteps() {
+    this.stepsEl.hidden = this.phase === null || this.later;
+    if (this.stepsEl.hidden) return;
+    const at = PHASES.indexOf(this.phase ?? 'consent');
+    const list = h('ol', {});
+    PHASES.forEach((p, i) => {
+      const state = i < at ? 'done' : i === at ? 'now' : 'todo';
+      list.append(
+        h(
+          'li',
+          { class: state, ...(state === 'now' ? { 'aria-current': 'step' } : {}) },
+          h('span', { class: 'dot' }, state === 'done' ? icon(Check, 14) : String(i + 1)),
+          h('span', { class: 'label' }, this.t.steps[p]),
+        ),
+      );
+    });
+    this.stepsEl.setAttribute('aria-label', fill(this.t.stepOf, { i: at + 1, n: PHASES.length }));
+    this.stepsEl.replaceChildren(list);
   }
-  private cannotButton() {
-    const b = this.el('button', this.t.cannot, 'secondary');
-    b.type = 'button';
-    b.addEventListener('click', () => this.cannotWaiter?.(new Cannot()));
+
+  private show(phase: Phase, builder: () => Child[]) {
+    const changed = phase !== this.phase;
+    this.phase = phase;
+    this.builder = builder;
+    if (changed) this.drawSteps();
+    this.redraw();
+  }
+
+  private redraw() {
+    if (!this.builder) return;
+    this.stage = null;
+    this.screenEl.replaceChildren(...(this.builder().filter(Boolean) as Node[]));
+    this.screenEl.querySelector<HTMLElement>('[data-focus]')?.focus({ preventScroll: true });
+  }
+
+  // ── Small parts ──────────────────────────────────────────────────────────────────────────
+  private button(text: string, kind: 'action' | 'outline' | 'link', onClick: () => void) {
+    const b = h('button', { type: 'button', class: `btn ${kind}` }, text);
+    b.addEventListener('click', onClick);
     return b;
+  }
+  private head(title: string, lede?: string, eyebrow?: string) {
+    return h(
+      'div',
+      { class: 'head' },
+      eyebrow ? h('p', { class: 'eyebrow' }, eyebrow) : null,
+      h('h1', { tabindex: '-1', 'data-focus': true }, title),
+      lede ? h('p', { class: 'lede' }, lede) : null,
+    );
+  }
+  private callout(kind: 'wait' | 'alert' | 'info' | 'good', text: string, ic?: IconNode) {
+    return h(
+      'p',
+      { class: `callout ${kind}`, role: kind === 'alert' ? 'alert' : 'status' },
+      icon(ic ?? (kind === 'alert' ? CircleAlert : kind === 'good' ? CircleCheck : Clock), 18),
+      h('span', {}, text),
+    );
+  }
+  private spinner(text: string) {
+    return h(
+      'div',
+      { class: 'busy', role: 'status' },
+      h('span', { class: 'spin', 'aria-hidden': 'true' }),
+      h('span', {}, text),
+    );
+  }
+  private draftNote(text: string) {
+    return h('p', { class: 'draft' }, text);
+  }
+
+  /** "I can't do this", asked twice: skipping a step sends the application to a person. */
+  private cannotControl(onConfirm: () => void): HTMLElement {
+    const wrap = h('div', { class: 'cannot' });
+    const ask = this.button(this.t.cannot, 'link', () => {
+      const yes = this.button(this.t.cannotYes, 'outline', () => {
+        onConfirm();
+      });
+      const no = this.button(this.t.cannotNo, 'link', () => {
+        wrap.replaceChildren(ask);
+        ask.focus();
+      });
+      wrap.replaceChildren(
+        h(
+          'div',
+          { class: 'confirm', role: 'alertdialog', 'aria-labelledby': 'cannot-q' },
+          h('p', { class: 'q', id: 'cannot-q' }, this.t.cannotTitle),
+          h('p', {}, this.t.cannotText),
+          h('div', { class: 'row' }, yes, no),
+        ),
+      );
+      yes.focus();
+    });
+    wrap.append(ask);
+    return wrap;
+  }
+
+  /** The camera inside a frame: an oval for the face, a card outline for the ID card. */
+  private stageFor(kind: 'face' | 'card', mirror: boolean): HTMLElement {
+    const box = h('div', { class: `stage ${kind}${mirror ? ' mirror' : ''}` });
+    this.video.className = 'feed';
+    // The face stage is always 3:4, so its overlay is drawn in a 75×100 box and scaled evenly
+    // (the progress dashes would not follow pathLength under a non-scaling stroke).
+    const overlay = svg('svg', {
+      class: 'overlay',
+      viewBox: kind === 'face' ? '0 0 75 100' : '0 0 100 100',
+      preserveAspectRatio: kind === 'face' ? 'xMidYMid slice' : 'none',
+      'aria-hidden': 'true',
+    });
+    let ring: SVGElement | null = null;
+    if (kind === 'face') {
+      const oval = 'M37.5 9a27 38 0 1 1 0 76a27 38 0 1 1 0 -76Z';
+      overlay.append(
+        svg('path', { class: 'shade', 'fill-rule': 'evenodd', d: `M0 0H75V100H0Z ${oval}` }),
+        svg('path', { class: 'track', d: oval }),
+      );
+      // Drawn from the top, clockwise, so the progress grows like a clock hand.
+      ring = svg('path', {
+        class: 'ring',
+        d: oval,
+        pathLength: '100',
+        'stroke-dasharray': '0 100',
+      });
+      overlay.append(ring);
+    } else {
+      overlay.append(
+        svg('path', {
+          class: 'shade',
+          'fill-rule': 'evenodd',
+          d: 'M0 0H100V100H0Z M8 15H92V85H8Z',
+        }),
+        svg('rect', { class: 'frame', x: '8', y: '15', width: '84', height: '70', rx: '3' }),
+      );
+    }
+    const chipText = h('span', {});
+    const chip = h('div', { class: 'chip', role: 'status' }, chipText);
+    box.append(this.video, overlay, chip);
+    this.stage = { root: box, ring, chip, chipText };
+    void this.video.play().catch(() => undefined);
+    return box;
+  }
+
+  // ── Ui ───────────────────────────────────────────────────────────────────────────────────
+  /** Before the session is open: Turnstile lives here, mostly invisible. */
+  connecting(): HTMLElement {
+    const holder = h('div', { class: 'turnstile' });
+    this.show(null, () => [h('div', { class: 'center' }, this.spinner(this.t.connecting)), holder]);
+    return holder;
+  }
+
+  context(info: SessionInfo): void {
+    this.tenant = info.tenant;
+    const chosen = storedLocale() ?? info.locale;
+    if (chosen !== this.locale) this.setLocale(chosen);
+    this.chrome();
   }
 
   consent(): Promise<boolean> {
     return new Promise((resolve) => {
-      const box = this.el('input');
-      box.type = 'checkbox';
-      box.id = 'consent';
-      box.checked = false; // never pre-selected
-      const label = this.el('label', this.t.consent);
-      label.htmlFor = 'consent';
-      const go = this.el('button', this.t.accept);
-      go.type = 'button';
-      go.disabled = true;
-      const no = this.el('button', this.t.decline, 'secondary');
-      no.type = 'button';
-      const msg = this.el('p', '', 'hint');
-      msg.setAttribute('role', 'status');
-      box.addEventListener('change', () => {
-        go.disabled = !box.checked;
-        msg.textContent = box.checked ? '' : this.t.needConsent;
+      let ticked = false;
+      this.show('consent', () => {
+        const t = this.t;
+        const box = h('input', { type: 'checkbox', id: 'consent' });
+        box.checked = ticked;
+        const go = this.button(t.accept, 'action', () => {
+          if (!box.checked) {
+            msg.textContent = t.needConsent;
+            box.focus();
+            return;
+          }
+          resolve(true);
+        });
+        const msg = h('p', { class: 'field-msg', role: 'alert' });
+        box.addEventListener('change', () => {
+          ticked = box.checked;
+          if (box.checked) msg.textContent = '';
+        });
+        const plan = (ic: IconNode, title: string, text: string) =>
+          h(
+            'li',
+            {},
+            h('span', { class: 'plan-ic' }, icon(ic, 20)),
+            h('span', {}, h('strong', {}, title), h('span', { class: 'muted' }, text)),
+          );
+        const tip = (ic: IconNode, text: string) => h('li', {}, icon(ic, 18), h('span', {}, text));
+        return [
+          this.head(
+            t.welcomeTitle,
+            this.tenant ? fill(t.requestedBy, { tenant: this.tenant }) : t.requestedByNone,
+          ),
+          h(
+            'div',
+            { class: 'card' },
+            h('h2', {}, t.planTitle),
+            h(
+              'ol',
+              { class: 'plan' },
+              plan(ScanFace, t.planFace, t.planFaceText),
+              plan(IdCard, t.planCard, t.planCardText),
+              plan(FileText, t.planDocs, t.planDocsText),
+            ),
+          ),
+          h(
+            'div',
+            { class: 'card' },
+            h('h2', {}, t.readyTitle),
+            h(
+              'ul',
+              { class: 'tips' },
+              tip(IdCard, t.readyCard),
+              tip(Sun, t.readyLight),
+              tip(Glasses, t.readyFace),
+            ),
+          ),
+          h(
+            'div',
+            { class: 'card consent' },
+            h('h2', {}, t.privacyTitle),
+            this.draftNote(t.noticeDraft),
+            h('label', { class: 'check', for: 'consent' }, box, h('span', {}, t.consent)),
+            msg,
+          ),
+          h(
+            'div',
+            { class: 'actions' },
+            go,
+            this.button(t.decline, 'link', () => {
+              resolve(false);
+            }),
+          ),
+        ];
       });
-      go.addEventListener('click', () => {
-        resolve(box.checked);
-      });
-      no.addEventListener('click', () => {
-        resolve(false);
-      });
-      this.screen(
-        this.el('h1', this.t.title),
-        this.el('p', this.t.intro),
-        this.el('p', this.t.noticeDraft, 'draft'),
-        box,
-        label,
-        msg,
-        go,
-        no,
-      );
     });
+  }
+
+  cameraStarting(): void {
+    this.show('face', () => [
+      this.head(this.t.cameraTitle, this.t.cameraAsk),
+      h('div', { class: 'illus' }, icon(Camera, 40)),
+      this.spinner(this.t.cameraTitle),
+    ]);
+  }
+
+  cameraProblem(kind: CameraProblem): Promise<'retry' | 'cannot'> {
+    return new Promise((resolve) => {
+      this.show('face', () => {
+        const p = this.t.cameraProblem[kind];
+        const retry = this.button(this.t.tryAgain, 'action', () => {
+          resolve('retry');
+        });
+        const skip = this.button(this.t.continueWithout, 'outline', () => {
+          resolve('cannot');
+        });
+        return [
+          h('div', { class: 'illus alert' }, icon(CameraOff, 40)),
+          this.head(p.title, p.text),
+          h('div', { class: 'actions' }, kind === 'none' ? null : retry, skip),
+        ];
+      });
+    });
+  }
+
+  preparing(): void {
+    this.show('face', () => [
+      this.head(this.t.faceTitle),
+      this.stageFor('face', true),
+      this.spinner(this.t.preparing),
+    ]);
+  }
+
+  modelsMissing(): Promise<void> {
+    return new Promise((resolve) => {
+      this.show('face', () => [
+        h('div', { class: 'illus' }, icon(ScanFace, 40)),
+        this.head(this.t.modelsTitle, this.t.modelsText),
+        h(
+          'div',
+          { class: 'actions' },
+          this.button(this.t.continue, 'action', () => {
+            resolve();
+          }),
+        ),
+      ]);
+    });
+  }
+
+  stepSignal(): AbortSignal {
+    this.abort = new AbortController();
+    return this.abort.signal;
+  }
+
+  private faceScreen(title: string, eyebrow: string | null, ic: IconNode | null) {
+    const t = this.t;
+    return [
+      h(
+        'div',
+        { class: 'head compact' },
+        eyebrow ? h('p', { class: 'eyebrow' }, eyebrow) : null,
+        h(
+          'h1',
+          { class: 'instruction', tabindex: '-1', 'data-focus': true },
+          ic ? h('span', { class: 'cue' }, icon(ic, 26)) : null,
+          h('span', {}, title),
+        ),
+      ),
+      this.stageFor('face', true),
+      this.notice ? this.callout(this.notice.kind, this.notice.text) : null,
+      this.cannotControl(() => {
+        this.abort.abort();
+      }),
+    ];
+  }
+
+  align(): void {
+    this.chipIdle = this.t.face.hold;
+    this.show('face', () => this.faceScreen(this.t.alignTitle, this.t.faceTitle, null));
+    this.tick({ issue: 'no_face', progress: 0 });
+  }
+
+  instruct(type: ChallengeType, index: number, total: number): void {
+    this.notice = null;
+    this.chipIdle = this.t.challenge[type];
+    this.show('face', () =>
+      this.faceScreen(
+        this.t.challenge[type],
+        fill(this.t.movementOf, { i: index + 1, n: total }),
+        CHALLENGE_ICON[type],
+      ),
+    );
+    this.stage?.root.classList.add('acting');
+    this.tick({ issue: null, progress: 0 });
+  }
+
+  tick(tk: FaceTick): void {
+    const s = this.stage;
+    if (!s) return;
+    const ok = tk.issue === null;
+    s.root.classList.toggle('ok', ok);
+    s.root.classList.toggle('warn', !ok);
+    const text = ok ? this.chipIdle : this.t.face[tk.issue ?? 'no_face'];
+    if (s.chipText.textContent !== text) s.chipText.textContent = text;
+    s.ring?.setAttribute('stroke-dasharray', `${Math.round(tk.progress * 100)} 100`);
+  }
+
+  checking(): void {
+    const s = this.stage;
+    if (!s) return;
+    s.root.classList.add('ok', 'checking');
+    s.chipText.textContent = this.t.checking;
+    s.ring?.setAttribute('stroke-dasharray', '100 100');
+  }
+
+  stepDone(): Promise<void> {
+    const s = this.stage;
+    if (s) {
+      s.root.classList.remove('checking');
+      s.root.classList.add('done');
+      s.chipText.textContent = this.t.stepDone;
+      s.root.append(h('span', { class: 'tick', 'aria-hidden': 'true' }, icon(Check, 44)));
+    }
+    return new Promise((r) => setTimeout(r, 650));
+  }
+
+  retry(reason: ReasonCode | null): void {
+    const text = (reason && this.t.retry[reason]) || this.t.retry.other;
+    this.notice = { text, kind: 'wait' };
+  }
+
+  scan(side: CardSide): void {
+    this.show('card', () => [
+      this.head(this.t.cardTitle[side], this.t.cardHint),
+      this.stageFor('card', false),
+      this.cannotControl(() => {
+        this.abort.abort();
+      }),
+    ]);
+  }
+
+  cardPhoto(side: CardSide, take: () => Promise<Bytes>, facing: Facing): Promise<Bytes> {
+    return new Promise((resolve, reject) => {
+      const t = () => this.t;
+      let photo: Bytes | null = null;
+      let url: string | null = null;
+      let failed = false;
+      const retryNote = this.notice;
+      this.notice = null;
+      const capture = () => {
+        this.show('card', () => [
+          this.head(
+            t().cardTitle[side],
+            facing === 'user' ? t().cardHintSelfie : t().cardHint,
+            fill(t().stepOf, { i: side === 'front' ? 1 : 2, n: 2 }),
+          ),
+          // Never mirrored: the card's text must read the right way round.
+          this.stageFor('card', false),
+          failed ? this.callout('alert', t().photoFailed) : null,
+          retryNote ? this.callout('wait', t().cardRetry) : null,
+          h(
+            'div',
+            { class: 'actions' },
+            this.button(t().shutter, 'action', () => {
+              void take()
+                .then((b) => {
+                  photo = b;
+                  if (url) URL.revokeObjectURL(url);
+                  url = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' }));
+                  review();
+                })
+                .catch(() => {
+                  failed = true;
+                  capture();
+                });
+            }),
+          ),
+          this.cannotControl(() => {
+            if (url) URL.revokeObjectURL(url);
+            reject(new Cannot());
+          }),
+        ]);
+        this.stage?.chipText.replaceChildren(icon(Camera, 16), ' ', t().cardChip);
+      };
+      const review = () => {
+        this.show('card', () => [
+          this.head(t().reviewTitle, t().reviewText),
+          h(
+            'div',
+            { class: 'stage card still' },
+            h('img', { src: url ?? '', alt: t().cardTitle[side], class: 'feed' }),
+          ),
+          h(
+            'div',
+            { class: 'actions' },
+            this.button(t().usePhoto, 'action', () => {
+              if (url) URL.revokeObjectURL(url);
+              if (photo) resolve(photo);
+            }),
+            this.button(t().retake, 'outline', () => {
+              failed = false;
+              capture();
+            }),
+          ),
+        ]);
+      };
+      capture();
+    });
+  }
+
+  working(): void {
+    this.show(this.phase, () => [h('div', { class: 'center' }, this.spinner(this.t.working))]);
   }
 
   documentStep(offer: DocumentOffer, index: number, total: number): Promise<DocumentPick | null> {
     return new Promise((resolve) => {
-      const name = this.locale === 'en' ? offer.name_en : offer.name_tr;
-      const fill = (text: string) =>
-        text
-          .replace('{i}', String(index + 1))
-          .replace('{n}', String(total))
-          .replace('{name}', name)
-          .replace('{days}', String(offer.max_age_days));
-      const file = this.el('input');
-      file.type = 'file';
-      file.accept = 'application/pdf';
-      file.id = 'doc-file';
-      const fileLabel = this.el('label', this.t.docPick);
-      fileLabel.htmlFor = 'doc-file';
-      const msg = this.el('p', '', 'hint');
-      msg.setAttribute('role', 'alert');
-      const go = this.el('button', this.t.docUpload);
-      go.type = 'button';
-      go.disabled = true;
-      const skip = this.el('button', this.t.docSkip, 'secondary');
-      skip.type = 'button';
-      let consent: HTMLInputElement | null = null;
-      const refresh = () => {
-        go.disabled = !file.files?.length || (consent !== null && !consent.checked);
-      };
-      file.addEventListener('change', refresh);
-      const nodes: HTMLElement[] = [
-        this.el('h1', fill(this.t.docStep)),
-        this.el('p', fill(this.t.docHow)),
-      ];
-      if (offer.source_url.startsWith('https://')) {
-        const a = this.el('a', this.t.docOpen, 'button');
-        a.href = offer.source_url;
-        a.target = '_blank';
-        a.rel = 'noopener noreferrer';
-        nodes.push(a);
-      }
-      if (offer.sensitive) {
-        // Its own box, never ticked for the person, never bundled with the general consent.
-        consent = this.el('input');
-        consent.type = 'checkbox';
-        consent.id = 'doc-consent';
-        consent.checked = false;
-        consent.addEventListener('change', refresh);
-        const label = this.el('label', this.t.docSensitiveConsent);
-        label.htmlFor = 'doc-consent';
-        nodes.push(this.el('p', this.t.docSensitiveDraft, 'draft'), consent, label);
-      }
-      nodes.push(fileLabel, file, msg, go, this.el('p', this.t.docSkipNote, 'hint'), skip);
-      this.screen(...nodes);
-      go.addEventListener('click', () => {
-        const f = file.files?.[0];
-        if (!f) return;
-        void f.arrayBuffer().then((buf) => {
-          const pdf = new Uint8Array(buf);
-          const problem = checkPdf(pdf);
-          if (problem !== 'ok') {
-            msg.textContent = problem === 'too_big' ? this.t.docTooBig : this.t.docNotPdf;
+      let chosen: File | null = null;
+      let ticked = false;
+      let problem: string | null = this.docProblem;
+      this.docProblem = null;
+      this.show('docs', () => {
+        const t = this.t;
+        const name = this.locale === 'en' ? offer.name_en : offer.name_tr;
+        const file = h('input', {
+          type: 'file',
+          accept: 'application/pdf,.pdf',
+          id: 'doc-file',
+          class: 'visually-hidden',
+        });
+        const pickLabel = h(
+          'label',
+          { for: 'doc-file', class: 'drop' },
+          icon(FileUp, 28),
+          h('strong', {}, chosen ? fill(t.docChosen, { name: chosen.name }) : t.docPick),
+          h('span', { class: 'muted' }, t.docPickHint),
+        );
+        const msg = h('p', { class: 'field-msg', role: 'alert' }, problem ?? '');
+        let consent: HTMLInputElement | null = null;
+        const go = this.button(t.docUpload, 'action', () => {
+          if (!chosen) {
+            msg.textContent = t.docPick;
             return;
           }
-          resolve({ pdf, consent: offer.sensitive ? DOC_CONSENT_VERSION : null });
+          if (consent && !consent.checked) {
+            msg.textContent = t.needConsent;
+            consent.focus();
+            return;
+          }
+          void chosen.arrayBuffer().then((buf) => {
+            const pdf = new Uint8Array(buf);
+            const bad = checkPdf(pdf);
+            if (bad !== 'ok') {
+              problem = bad === 'too_big' ? t.docTooBig : t.docNotPdf;
+              msg.textContent = problem;
+              return;
+            }
+            resolve({ pdf, consent: offer.sensitive ? DOC_CONSENT_VERSION : null });
+          });
         });
-      });
-      skip.addEventListener('click', () => {
-        resolve(null);
+        file.addEventListener('change', () => {
+          chosen = file.files?.[0] ?? null;
+          problem = null;
+          this.redraw();
+        });
+        const nodes: Child[] = [
+          this.head(
+            name,
+            fill(t.docHow, { days: offer.max_age_days }),
+            fill(t.docStep, { i: index + 1, n: total }),
+          ),
+        ];
+        if (offer.source_url.startsWith('https://')) {
+          nodes.push(
+            h(
+              'a',
+              {
+                class: 'btn outline',
+                href: offer.source_url,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+              },
+              t.docOpen,
+              icon(ExternalLink, 16),
+            ),
+          );
+        }
+        if (offer.sensitive) {
+          // Its own box, never ticked for the person, never bundled with the general consent.
+          consent = h('input', { type: 'checkbox', id: 'doc-consent' });
+          consent.checked = ticked;
+          consent.addEventListener('change', () => {
+            ticked = consent?.checked ?? false;
+          });
+          nodes.push(
+            h(
+              'div',
+              { class: 'card consent' },
+              this.draftNote(t.docSensitiveDraft),
+              h(
+                'label',
+                { class: 'check', for: 'doc-consent' },
+                consent,
+                h('span', {}, t.docSensitiveConsent),
+              ),
+            ),
+          );
+        }
+        nodes.push(
+          file,
+          pickLabel,
+          msg,
+          h(
+            'div',
+            { class: 'actions' },
+            go,
+            this.button(t.docSkip, 'link', () => {
+              resolve(null);
+            }),
+          ),
+          h('p', { class: 'muted small' }, t.docSkipNote),
+        );
+        return nodes;
       });
     });
   }
+
   documentProblem(kind: PdfProblem): void {
-    const text =
+    // The flow asks for the same document again next; that screen shows the reason.
+    this.docProblem =
       kind === 'too_big'
         ? this.t.docTooBig
         : kind === 'not_pdf'
           ? this.t.docNotPdf
           : this.t.docRejected;
-    const p = this.el('p', text, 'hint');
-    p.setAttribute('role', 'alert');
-    this.root.append(p);
   }
 
-  instruct(type: ChallengeType, index: number, total: number): void {
-    const p = this.el('p', this.t.challenge[type], 'instruction');
-    p.setAttribute('role', 'status');
-    this.screen(
-      this.el('p', `${index + 1} / ${total}`, 'hint'),
-      this.video,
-      p,
-      this.cannotButton(),
-    );
-  }
-  scan(side: 'back' | 'front'): void {
-    this.screen(
-      this.video,
-      this.el('p', side === 'back' ? this.t.backOfCard : this.t.frontOfCard, 'instruction'),
-      this.cannotButton(),
-    );
-  }
-  retry(): void {
-    const p = this.el('p', this.t.retry, 'hint');
-    p.setAttribute('role', 'status');
-    this.root.append(p);
-  }
-  working(): void {
-    const p = this.el('p', this.t.working, 'hint');
-    p.setAttribute('role', 'status');
-    this.screen(p);
-  }
-  cameraProblem(kind: 'denied' | 'none' | 'busy' | 'models'): void {
-    const text =
-      kind === 'models' ? this.t.modelsMissing : kind === 'none' ? this.t.noCamera : this.t.camera;
-    const p = this.el('p', text, 'hint');
-    p.setAttribute('role', 'alert');
-    this.root.append(p);
-  }
   finish(state: FinalState, returnUrl: string | null, documentsUrl?: string | null): void {
-    const text =
-      state === 'expired' ? this.t.expired : state === 'error' ? this.t.error : this.t.done[state];
-    const nodes: HTMLElement[] = [this.el('h1', this.t.title), this.el('p', text)];
-    if (documentsUrl && state === 'review') {
-      // The person's own way back for the missing document; shown, never sent anywhere by us.
-      const link = this.el('a', documentsUrl);
-      link.href = documentsUrl;
-      link.rel = 'noopener noreferrer';
-      const copy = this.el('button', this.t.laterCopy, 'button');
-      copy.addEventListener('click', () => {
-        void navigator.clipboard?.writeText(documentsUrl).then(() => {
-          copy.textContent = this.t.laterCopied;
+    this.video.srcObject = null;
+    const kind =
+      state === 'approved' || state === 'sent'
+        ? 'good'
+        : state === 'review' || state === 'incomplete'
+          ? 'wait'
+          : 'alert';
+    const ic = kind === 'good' ? CircleCheck : kind === 'wait' ? Hourglass : CircleX;
+    this.phase = null;
+    this.drawSteps();
+    this.show(null, () => {
+      const t = this.t;
+      const d = t.done[state];
+      const nodes: Child[] = [
+        h('div', { class: `illus big ${kind}` }, icon(ic, 48)),
+        this.head(d.title, d.text),
+      ];
+      if (documentsUrl && state === 'review') {
+        // The person's own way back for the missing document; shown, never sent anywhere by us.
+        const copy = this.button(t.laterCopy, 'outline', () => {
+          void navigator.clipboard?.writeText(documentsUrl).then(() => {
+            copy.replaceChildren(icon(Check, 16), ' ', t.laterCopied);
+          });
         });
-      });
-      nodes.push(this.el('p', this.t.laterNote, 'hint'), link, copy);
-    }
-    if (returnUrl && state !== 'error' && state !== 'expired') {
-      const a = this.el('a', 'OK', 'button');
-      a.href = returnUrl;
-      a.rel = 'noopener noreferrer';
-      nodes.push(a);
-    }
-    this.screen(...nodes);
+        copy.prepend(icon(Copy, 16), ' ');
+        nodes.push(
+          h(
+            'div',
+            { class: 'card' },
+            h('h2', {}, t.laterTitle),
+            h('p', { class: 'muted' }, t.laterNote),
+            h('a', { class: 'url', href: documentsUrl, rel: 'noopener noreferrer' }, documentsUrl),
+            copy,
+          ),
+        );
+      }
+      if (returnUrl && state !== 'error' && state !== 'expired') {
+        nodes.push(
+          h(
+            'div',
+            { class: 'actions' },
+            h(
+              'a',
+              { class: 'btn action', href: returnUrl, rel: 'noopener noreferrer' },
+              this.tenant ? fill(t.returnTo, { tenant: this.tenant }) : t.returnPlain,
+            ),
+          ),
+        );
+      } else if (state !== 'error') {
+        nodes.push(h('p', { class: 'muted center' }, t.closeHint));
+      }
+      return nodes;
+    });
   }
 }

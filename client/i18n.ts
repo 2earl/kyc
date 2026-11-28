@@ -1,59 +1,140 @@
 // Every string the person sees. Placeholders marked DRAFT are legal texts that counsel replaces
 // (docs/COMPLIANCE.md); their version ids are what the server stores with the consent.
+// Turkish is the default; the company chooses the language per session and the person can switch.
+import type { ChallengeType, ReasonCode } from '../src/contracts';
+
 export const NOTICE_VERSION = 'notice-2026-11-draft';
 export const CONSENT_VERSION = 'consent-2026-11-draft';
 /** Separate consent for a special-category document (criminal record), COMPLIANCE §6a. */
 export const DOC_CONSENT_VERSION = 'docconsent-2026-11-draft';
 
 const tr = {
-  title: 'Kimlik doğrulama',
-  intro: 'Kimliğinizi doğrulamak için kısa bir yüz kontrolü yapılacak ve kimlik kartınız okunacak.',
+  lang: 'tr',
+  langName: 'Türkçe',
+  otherLang: 'English',
+  switchLang: 'Switch to English',
+  pageTitle: 'Kimlik doğrulama',
+  connecting: 'Güvenli bağlantı kuruluyor…',
+  secured: 'Şifreli bağlantı',
+  steps: { consent: 'Onay', face: 'Yüz', card: 'Kimlik kartı', docs: 'Belgeler' },
+  stepOf: 'Adım {i} / {n}',
+
+  welcomeTitle: 'Kimliğinizi doğrulayalım',
+  requestedBy: '{tenant} sizden kimlik doğrulaması istiyor. Yaklaşık 3 dakika sürer.',
+  requestedByNone: 'Sizden kimlik doğrulaması istendi. Yaklaşık 3 dakika sürer.',
+  planTitle: 'Neler yapacağız',
+  planFace: 'Yüz kontrolü',
+  planFaceText: 'Kameraya bakıp birkaç basit hareket yapacaksınız.',
+  planCard: 'Kimlik kartı',
+  planCardText: 'T.C. kimlik kartınızın iki yüzünün fotoğrafını çekeceksiniz.',
+  planDocs: 'Belgeler',
+  planDocsText: 'İstenirse e-Devlet’ten aldığınız belgeleri yükleyeceksiniz.',
+  readyTitle: 'Başlamadan önce',
+  readyCard: 'T.C. kimlik kartınızı yanınıza alın.',
+  readyLight: 'Aydınlık bir yerde olun; ışık arkanızda olmasın.',
+  readyFace: 'Gözlük, şapka veya maske varsa çıkarın.',
+  privacyTitle: 'Kişisel verileriniz',
   noticeDraft: 'TASLAK: Aydınlatma metni (KVKK m.10) hukuk danışmanı tarafından yazılacaktır.',
   consent:
     'Yüzümün ve kimlik kartımın görüntülerinin, kimlik doğrulama amacıyla işlenmesine açık rıza veriyorum.',
-  accept: 'Devam et',
-  decline: 'Vazgeç',
-  needConsent: 'Devam etmek için açık rıza gerekir.',
-  camera: 'Kamera izni gerekiyor. Tarayıcı ayarlarından kameraya izin verin.',
-  noCamera: 'Kamera bulunamadı.',
-  working: 'Lütfen bekleyin…',
+  accept: 'Onaylıyorum, başla',
+  decline: 'Şimdi değil',
+  needConsent: 'Devam etmek için kutuyu işaretleyin.',
+
+  cameraTitle: 'Kamerayı açıyoruz',
+  cameraAsk: 'Tarayıcınız kamera izni isteyecek. Devam etmek için “İzin ver”i seçin.',
+  cameraProblem: {
+    denied: {
+      title: 'Kamera izni verilmedi',
+      text: 'Adres çubuğundaki kamera simgesine dokunup izin verin, sonra “Tekrar dene”ye basın.',
+    },
+    none: {
+      title: 'Kamera bulunamadı',
+      text: 'Bu cihazda kullanılabilir bir kamera yok. Kamerasız devam ederseniz başvurunuzu bir yetkili inceler.',
+    },
+    busy: {
+      title: 'Kamera kullanımda',
+      text: 'Kamerayı kullanan başka bir uygulama veya sekme varsa kapatıp tekrar deneyin.',
+    },
+    insecure: {
+      title: 'Bu tarayıcı kameraya izin vermiyor',
+      text: 'Bağlantıyı Chrome, Safari veya Firefox’un güncel sürümünde açın.',
+    },
+  },
+  tryAgain: 'Tekrar dene',
+  continueWithout: 'Kamerasız devam et',
+
+  preparing: 'Yüz kontrolü hazırlanıyor…',
+  modelsTitle: 'Yüz kontrolü bu cihazda çalışmıyor',
+  modelsText:
+    'Sorun değil: kimlik kartınızın fotoğraflarını çekeceğiz ve başvurunuzu bir yetkili inceleyecek.',
+  continue: 'Devam et',
+
+  faceTitle: 'Yüz kontrolü',
+  alignTitle: 'Doğrudan kameraya bakın',
+  face: {
+    no_face: 'Yüzünüzü çerçevenin içine getirin',
+    many_faces: 'Görüntüde yalnızca siz olun',
+    too_far: 'Biraz yaklaşın',
+    too_close: 'Biraz uzaklaşın',
+    off_centre: 'Yüzünüzü ortalayın',
+    not_straight: 'Başınızı düz tutun, kameraya bakın',
+    hold: 'Böyle kalın…',
+  },
+  movementOf: 'Hareket {i} / {n}',
   challenge: {
     turn_left: 'Başınızı yavaşça sola çevirin',
     turn_right: 'Başınızı yavaşça sağa çevirin',
-    look_up: 'Yukarı bakın',
-    look_down: 'Aşağı bakın',
+    look_up: 'Yavaşça yukarı bakın',
+    look_down: 'Yavaşça aşağı bakın',
     blink_twice: 'İki kez göz kırpın',
     smile: 'Gülümseyin',
-    gesture_open_palm: 'Açık avucunuzu gösterin',
-    gesture_victory: 'Zafer işareti yapın (V)',
-    gesture_thumb_up: 'Başparmağınızı yukarı kaldırın',
-    gesture_fist: 'Yumruk yapın',
-    gesture_point_up: 'İşaret parmağınızı yukarı kaldırın',
-  },
-  retry: 'Tekrar deneyelim.',
-  backOfCard: 'Kimlik kartının arka yüzünü gösterin',
-  frontOfCard: 'Kimlik kartının ön yüzünü gösterin',
+    gesture_open_palm: 'Açık avucunuzu yüzünüzün yanında gösterin',
+    gesture_victory: 'Yüzünüzün yanında zafer işareti (V) yapın',
+    gesture_thumb_up: 'Yüzünüzün yanında başparmağınızı kaldırın',
+    gesture_fist: 'Yüzünüzün yanında yumruk yapın',
+    gesture_point_up: 'Yüzünüzün yanında işaret parmağınızı kaldırın',
+  } satisfies Record<ChallengeType, string>,
+  checking: 'Kontrol ediliyor…',
+  stepDone: 'Tamam',
+  retry: {
+    LIVENESS_WRONG_ACTION: 'Hareketi göremedik. Bir kez daha, biraz daha belirgin yapın.',
+    LIVENESS_TIMEOUT: 'Süre doldu. Bir kez daha deneyelim.',
+    LIVENESS_MULTIPLE_FACES: 'Görüntüde birden fazla yüz vardı. Yalnız olduğunuzda tekrar deneyin.',
+    LIVENESS_DISCONTINUOUS:
+      'Görüntü kesildi. Yüzünüz çerçevede kalsın, hareketi yavaş ve kesintisiz yapın.',
+    other: 'Olmadı, bir kez daha deneyelim.',
+  } as Partial<Record<ReasonCode, string>> & { other: string },
+
   cannot: 'Bunu yapamıyorum',
-  cannotHelp: 'Bir yetkili görüntülerinizi inceleyecek.',
-  modelsMissing:
-    'Bu cihazda görüntü analizi başlatılamadı. "Bunu yapamıyorum" ile devam edebilirsiniz.',
-  done: {
-    approved: 'Doğrulama tamamlandı.',
-    declined: 'Doğrulama tamamlanamadı.',
-    review: 'Bilgileriniz incelenecek. Sonuç size bildirilecektir.',
-    sent: 'Belgeleriniz alındı. İncelendikten sonra sonuç size bildirilecektir.',
-    incomplete: 'Bazı belgeler hâlâ eksik. Aynı bağlantıyla daha sonra yükleyebilirsiniz.',
-  },
-  laterNote:
-    'Eksik belgeyi daha sonra yükleyebilirsiniz. Bu bağlantıyı saklayın; kamera adımlarını tekrarlamanız gerekmez. 7 gün geçerlidir.',
-  laterCopy: 'Bağlantıyı kopyala',
-  laterCopied: 'Kopyalandı',
-  docStep: 'Belge {i} / {n}: {name}',
+  cannotTitle: 'Bu adımı atlamak istiyor musunuz?',
+  cannotText: 'Başvurunuzu bir yetkili inceler; sonuç biraz daha geç gelebilir.',
+  cannotYes: 'Evet, atla',
+  cannotNo: 'Hayır, devam et',
+
+  cardTitle: { front: 'Kimlik kartının ön yüzü', back: 'Kimlik kartının arka yüzü' },
+  cardHint:
+    'Kartı düz ve koyu bir zemine koyun, çerçeveyi doldursun. Yazılar net olmalı, parlama olmamalı.',
+  cardHintSelfie: 'Kartı kameraya doğru, çerçeveyi dolduracak şekilde tutun.',
+  cardChip: 'Kartı çerçeveye yerleştirin',
+  shutter: 'Fotoğrafı çek',
+  reviewTitle: 'Fotoğraf okunaklı mı?',
+  reviewText: 'Tüm yazılar okunuyor, parlama ve bulanıklık yok mu?',
+  usePhoto: 'Bu fotoğrafı kullan',
+  retake: 'Yeniden çek',
+  photoFailed: 'Fotoğraf çekilemedi. Tekrar deneyin.',
+  cardRetry: 'Fotoğraf kabul edilmedi. Lütfen yeniden çekin.',
+
+  working: 'Gönderiliyor…',
+
+  docStep: 'Belge {i} / {n}',
   docHow:
     'Belgeyi e-Devlet’ten PDF olarak indirin. En fazla {days} gün önce alınmış olmalıdır. İndirmek için e-Devlet şifrenize ihtiyacınız olur.',
   docOpen: 'e-Devlet’i aç',
   docPick: 'PDF dosyasını seçin',
-  docUpload: 'Yükle',
+  docPickHint: 'En fazla 650 KB',
+  docChosen: 'Seçilen dosya: {name}',
+  docUpload: 'Belgeyi gönder',
   docSkip: 'Şimdi yükleyemiyorum',
   docSkipNote: 'Atlarsanız başvurunuz eksik belgeyle incelemeye gider.',
   docTooBig: 'Dosya çok büyük (en fazla 650 KB).',
@@ -62,60 +143,177 @@ const tr = {
   docSensitiveDraft: 'TASLAK: Bu rıza metni hukuk danışmanı tarafından yazılacaktır.',
   docSensitiveConsent:
     'Bu belge özel nitelikli kişisel veri içerir. Yalnızca bu doğrulama için ve yalnızca kayıt olup olmadığı bilgisiyle sınırlı olarak işlenmesine ayrıca açık rıza veriyorum.',
-  expired: 'Bağlantının süresi doldu.',
-  error: 'Bir sorun oluştu. Lütfen tekrar deneyin.',
+
+  done: {
+    approved: {
+      title: 'Kimliğiniz doğrulandı',
+      text: 'Teşekkürler, her şey tamam.',
+    },
+    declined: {
+      title: 'Doğrulama tamamlanamadı',
+      text: 'Bu sefer kimliğinizi doğrulayamadık. Ne yapabileceğinizi sizi yönlendiren kurum söyleyecektir.',
+    },
+    review: {
+      title: 'Başvurunuz alındı',
+      text: 'Bilgilerinizi bir yetkili inceleyecek. Sonuç size sizi yönlendiren kurum tarafından bildirilecek.',
+    },
+    sent: {
+      title: 'Belgeleriniz alındı',
+      text: 'İncelendikten sonra sonuç size bildirilecek.',
+    },
+    incomplete: {
+      title: 'Bazı belgeler hâlâ eksik',
+      text: 'Aynı bağlantıyla daha sonra yükleyebilirsiniz.',
+    },
+    expired: {
+      title: 'Bu bağlantı artık geçerli değil',
+      text: 'Süresi dolmuş ya da zaten kullanılmış. Sizi yönlendiren kurumdan yeni bir bağlantı isteyin.',
+    },
+    error: {
+      title: 'Bir sorun oluştu',
+      text: 'Bağlantınızı kontrol edip sayfayı yenileyin. Sorun sürerse sizi yönlendiren kurumdan yeni bir bağlantı isteyin.',
+    },
+  },
+  returnTo: '{tenant} sayfasına dön',
+  returnPlain: 'Geri dön',
+  closeHint: 'Bu sayfayı kapatabilirsiniz.',
+  laterTitle: 'Eksik belgeyi sonra getirin',
+  laterNote: 'Bu bağlantıyı saklayın; kamera adımlarını tekrarlamanız gerekmez. 7 gün geçerlidir.',
+  laterCopy: 'Bağlantıyı kopyala',
+  laterCopied: 'Kopyalandı',
+  laterPageTitle: 'Eksik belgeler',
+  footer: 'Kimlik doğrulama hizmeti: 2earl KYC',
+  videoLabel: 'Kamera görüntüsü',
 };
 export type Strings = typeof tr;
 
 const en: Strings = {
-  title: 'Identity verification',
-  intro: 'We will run a short face check and read your ID card.',
+  lang: 'en',
+  langName: 'English',
+  otherLang: 'Türkçe',
+  switchLang: 'Türkçeye geç',
+  pageTitle: 'Identity verification',
+  connecting: 'Securing the connection…',
+  secured: 'Encrypted connection',
+  steps: { consent: 'Consent', face: 'Face', card: 'ID card', docs: 'Documents' },
+  stepOf: 'Step {i} of {n}',
+
+  welcomeTitle: "Let's verify your identity",
+  requestedBy: '{tenant} has asked you to verify your identity. It takes about 3 minutes.',
+  requestedByNone: 'You have been asked to verify your identity. It takes about 3 minutes.',
+  planTitle: 'What happens',
+  planFace: 'Face check',
+  planFaceText: 'You look at the camera and make a few simple movements.',
+  planCard: 'ID card',
+  planCardText: 'You take a photo of both sides of your Turkish ID card.',
+  planDocs: 'Documents',
+  planDocsText: 'If asked, you upload documents from e-Devlet.',
+  readyTitle: 'Before you start',
+  readyCard: 'Have your Turkish ID card with you.',
+  readyLight: 'Find a bright place, without light behind you.',
+  readyFace: 'Take off glasses, hat or mask.',
+  privacyTitle: 'Your personal data',
   noticeDraft: 'DRAFT: The privacy notice (KVKK art. 10) is to be written by counsel.',
   consent:
     'I explicitly consent to the processing of images of my face and ID card for identity verification.',
-  accept: 'Continue',
-  decline: 'Decline',
-  needConsent: 'Explicit consent is required to continue.',
-  camera: 'Camera permission is needed. Allow the camera in your browser settings.',
-  noCamera: 'No camera found.',
-  working: 'Please wait…',
+  accept: 'I agree, start',
+  decline: 'Not now',
+  needConsent: 'Tick the box to continue.',
+
+  cameraTitle: 'Turning on the camera',
+  cameraAsk: 'Your browser will ask to use the camera. Choose “Allow” to continue.',
+  cameraProblem: {
+    denied: {
+      title: 'Camera access was not allowed',
+      text: 'Tap the camera icon in the address bar, allow access, then press “Try again”.',
+    },
+    none: {
+      title: 'No camera found',
+      text: 'This device has no camera we can use. If you continue without one, a person will review your application.',
+    },
+    busy: {
+      title: 'The camera is in use',
+      text: 'Close any other app or tab using the camera and try again.',
+    },
+    insecure: {
+      title: 'This browser does not allow the camera',
+      text: 'Open the link in a recent version of Chrome, Safari or Firefox.',
+    },
+  },
+  tryAgain: 'Try again',
+  continueWithout: 'Continue without camera',
+
+  preparing: 'Preparing the face check…',
+  modelsTitle: 'The face check does not work on this device',
+  modelsText:
+    'No problem: we will take photos of your ID card and a person will review your application.',
+  continue: 'Continue',
+
+  faceTitle: 'Face check',
+  alignTitle: 'Look straight at the camera',
+  face: {
+    no_face: 'Bring your face into the frame',
+    many_faces: 'Make sure only you are in view',
+    too_far: 'Move a little closer',
+    too_close: 'Move back a little',
+    off_centre: 'Centre your face',
+    not_straight: 'Keep your head straight and look at the camera',
+    hold: 'Hold still…',
+  },
+  movementOf: 'Movement {i} of {n}',
   challenge: {
     turn_left: 'Slowly turn your head to the left',
     turn_right: 'Slowly turn your head to the right',
-    look_up: 'Look up',
-    look_down: 'Look down',
+    look_up: 'Slowly look up',
+    look_down: 'Slowly look down',
     blink_twice: 'Blink twice',
     smile: 'Smile',
-    gesture_open_palm: 'Show your open palm',
-    gesture_victory: 'Make a victory sign (V)',
-    gesture_thumb_up: 'Give a thumbs up',
-    gesture_fist: 'Make a fist',
-    gesture_point_up: 'Point your finger up',
+    gesture_open_palm: 'Show your open palm next to your face',
+    gesture_victory: 'Make a victory sign (V) next to your face',
+    gesture_thumb_up: 'Give a thumbs up next to your face',
+    gesture_fist: 'Make a fist next to your face',
+    gesture_point_up: 'Point your finger up next to your face',
   },
-  retry: "Let's try again.",
-  backOfCard: 'Show the back of your ID card',
-  frontOfCard: 'Show the front of your ID card',
+  checking: 'Checking…',
+  stepDone: 'Done',
+  retry: {
+    LIVENESS_WRONG_ACTION: 'We could not see the movement. Once more, a little more clearly.',
+    LIVENESS_TIMEOUT: 'Time ran out. Let’s try once more.',
+    LIVENESS_MULTIPLE_FACES: 'More than one face was in view. Try again when you are alone.',
+    LIVENESS_DISCONTINUOUS:
+      'The picture broke up. Keep your face in the frame and move slowly and smoothly.',
+    other: 'That did not work. Let’s try once more.',
+  },
+
   cannot: "I can't do this",
-  cannotHelp: 'A person will look at your images.',
-  modelsMissing:
-    'Image analysis could not start on this device. You can continue with "I can\'t do this".',
-  done: {
-    approved: 'Verification complete.',
-    declined: 'Verification could not be completed.',
-    review: 'Your details will be reviewed. You will be told the result.',
-    sent: 'Your documents have arrived. You will be told the result after they are checked.',
-    incomplete: 'Some documents are still missing. You can upload them later with the same link.',
-  },
-  laterNote:
-    'You can upload the missing document later. Keep this link; you will not need to repeat the camera steps. It is valid for 7 days.',
-  laterCopy: 'Copy link',
-  laterCopied: 'Copied',
-  docStep: 'Document {i} / {n}: {name}',
+  cannotTitle: 'Skip this step?',
+  cannotText: 'A person will review your application; the result may take a little longer.',
+  cannotYes: 'Yes, skip',
+  cannotNo: 'No, carry on',
+
+  cardTitle: { front: 'Front of your ID card', back: 'Back of your ID card' },
+  cardHint:
+    'Lay the card on a flat, dark surface and fill the frame. The text must be sharp, with no glare.',
+  cardHintSelfie: 'Hold the card towards the camera so that it fills the frame.',
+  cardChip: 'Place the card inside the frame',
+  shutter: 'Take photo',
+  reviewTitle: 'Is the photo readable?',
+  reviewText: 'Can you read all the text, with no glare or blur?',
+  usePhoto: 'Use this photo',
+  retake: 'Retake',
+  photoFailed: 'The photo could not be taken. Try again.',
+  cardRetry: 'The photo was not accepted. Please take it again.',
+
+  working: 'Sending…',
+
+  docStep: 'Document {i} of {n}',
   docHow:
     'Download the document from e-Devlet as a PDF. It must be at most {days} days old. You need your e-Devlet password to download it.',
   docOpen: 'Open e-Devlet',
   docPick: 'Choose the PDF file',
-  docUpload: 'Upload',
+  docPickHint: 'At most 650 KB',
+  docChosen: 'Chosen file: {name}',
+  docUpload: 'Send the document',
   docSkip: "I can't upload it now",
   docSkipNote: 'If you skip, your application goes to review with a missing document.',
   docTooBig: 'The file is too large (at most 650 KB).',
@@ -124,9 +322,49 @@ const en: Strings = {
   docSensitiveDraft: 'DRAFT: This consent text is to be written by counsel.',
   docSensitiveConsent:
     'This document contains special-category personal data. I give separate explicit consent to its processing for this verification only, limited to whether a record exists.',
-  expired: 'This link has expired.',
-  error: 'Something went wrong. Please try again.',
+
+  done: {
+    approved: { title: 'Your identity is verified', text: 'Thank you, all done.' },
+    declined: {
+      title: 'Verification could not be completed',
+      text: 'We could not verify your identity this time. The organisation that sent you will tell you what you can do.',
+    },
+    review: {
+      title: 'Your application is in',
+      text: 'A person will review your details. The organisation that sent you will tell you the result.',
+    },
+    sent: {
+      title: 'Your documents have arrived',
+      text: 'You will be told the result after they are checked.',
+    },
+    incomplete: {
+      title: 'Some documents are still missing',
+      text: 'You can upload them later with the same link.',
+    },
+    expired: {
+      title: 'This link is no longer valid',
+      text: 'It has expired or was already used. Ask the organisation that sent you for a new link.',
+    },
+    error: {
+      title: 'Something went wrong',
+      text: 'Check your connection and reload the page. If it keeps happening, ask the organisation that sent you for a new link.',
+    },
+  },
+  returnTo: 'Back to {tenant}',
+  returnPlain: 'Go back',
+  closeHint: 'You can close this page.',
+  laterTitle: 'Bring the missing document later',
+  laterNote:
+    'Keep this link; you will not need to repeat the camera steps. It is valid for 7 days.',
+  laterCopy: 'Copy link',
+  laterCopied: 'Copied',
+  laterPageTitle: 'Missing documents',
+  footer: 'Identity verification by 2earl KYC',
+  videoLabel: 'Camera view',
 };
 
 export const locales = { tr, en } as const;
 export type Locale = keyof typeof locales;
+
+export const fill = (text: string, vars: Record<string, string | number>) =>
+  text.replace(/\{(\w+)\}/g, (m, k: string) => (k in vars ? String(vars[k]) : m));

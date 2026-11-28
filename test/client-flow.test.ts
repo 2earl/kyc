@@ -8,8 +8,12 @@ import {
   type DocumentOffer,
   type DocumentPick,
   type FinalState,
+  type CameraProblem,
+  type CardSide,
   type PdfProblem,
+  type SessionInfo,
   type Ui,
+  watchWindow,
 } from '../client/flow';
 import { DOC_CONSENT_VERSION } from '../client/i18n';
 import { CameraError, ModelsMissing, type Vision } from '../client/vision';
@@ -40,10 +44,36 @@ class FakeVision implements Vision {
       who?: ReturnType<typeof person>;
       similarity?: number;
       startError?: Error;
+      /** Fails only the first start: the person fixes the permission and tries again. */
+      startErrorOnce?: Error;
       failChallenge?: Error;
+      /** false: no card reader, the card is photographed for a reviewer (the live build today). */
+      cardReader?: boolean;
     } = {},
   ) {}
+  starts = 0;
+  stills = 0;
+  preload() {}
+  ready() {
+    return Promise.resolve();
+  }
+  align() {
+    return Promise.resolve();
+  }
+  cardReader() {
+    return this.opts.cardReader ?? true;
+  }
+  useCamera(): Promise<'user'> {
+    return Promise.resolve('user');
+  }
+  still() {
+    this.stills++;
+    return Promise.resolve(new Uint8Array(JPEG));
+  }
   start() {
+    this.starts++;
+    if (this.opts.startErrorOnce && this.starts === 1)
+      return Promise.reject(this.opts.startErrorOnce);
     return this.opts.startError ? Promise.reject(this.opts.startError) : Promise.resolve();
   }
   stop() {}
@@ -105,9 +135,32 @@ class FakeUi implements Ui {
     this.log.push(`docproblem:${kind}`);
   }
   final: { state: FinalState; url: string | null } | null = null;
+  info: SessionInfo | null = null;
+  /** What the person answers when the camera fails, consumed in order; then 'cannot'. */
+  cameraAnswers: ('retry' | 'cannot')[] = [];
+  /** Card sides the person refuses to photograph ("I can't do this"). */
+  refuseCard = false;
   constructor(private readonly consent_ = true) {}
+  context(info: SessionInfo) {
+    this.info = info;
+  }
   consent() {
     return Promise.resolve(this.consent_);
+  }
+  cameraStarting() {}
+  preparing() {}
+  modelsMissing() {
+    this.log.push('camera:models');
+    return Promise.resolve();
+  }
+  stepSignal() {
+    return new AbortController().signal;
+  }
+  align() {}
+  tick() {}
+  checking() {}
+  stepDone() {
+    return Promise.resolve();
   }
   instruct(type: ChallengeType, i: number, n: number) {
     this.log.push(`instruct:${type}:${i + 1}/${n}`);
@@ -115,12 +168,17 @@ class FakeUi implements Ui {
   scan(side: 'back' | 'front') {
     this.log.push(`scan:${side}`);
   }
+  cardPhoto(side: CardSide, take: () => Promise<Uint8Array<ArrayBuffer>>) {
+    this.log.push(`photo:${side}`);
+    return this.refuseCard ? Promise.reject(new Cannot()) : take();
+  }
   retry() {
     this.log.push('retry');
   }
   working() {}
-  cameraProblem(kind: string) {
+  cameraProblem(kind: CameraProblem) {
     this.log.push(`camera:${kind}`);
+    return Promise.resolve(this.cameraAnswers.shift() ?? 'cannot');
   }
   documentsUrl: string | null = null;
   finish(state: FinalState, url: string | null, documentsUrl?: string | null) {
@@ -396,5 +454,69 @@ describe('capture client flow against the real Worker', () => {
       expect(ui.log.some((l) => l.startsWith('document:'))).toBe(false);
       expect(ui.final?.state).toBe('approved');
     });
+  });
+});
+
+// The capture app as it ships today (2026-11-28): no card reader, so the card is photographed for a
+// reviewer. Before this, the camera step failed for everyone (model files 404) and the card step
+// ended in a "image analysis could not start" message without any card image for the reviewer.
+describe('capture without a card reader (live build)', () => {
+  const kinds = async (id: string) =>
+    (
+      await env.DB.prepare('SELECT kind FROM evidence WHERE session_id = ? ORDER BY created_at')
+        .bind(id)
+        .all<{ kind: string }>()
+    ).results.map((r) => r.kind);
+
+  it('takes the company’s language and name from the session', async () => {
+    const { link } = await session(false, { locale: 'en' });
+    const ui = new FakeUi();
+    await runCapture(api(), new FakeVision({ cardReader: false }), ui, link, 'good');
+    expect(ui.info?.locale).toBe('en');
+    expect(ui.info?.tenant).toEqual(expect.any(String));
+  });
+
+  it('photographs both sides after the face check and sends the session to review with the images', async () => {
+    const { t, id, link } = await session(true);
+    const ui = new FakeUi();
+    const vision = new FakeVision({ cardReader: false });
+    await runCapture(api(), vision, ui, link, 'good');
+    expect(ui.log.filter((l) => l.startsWith('photo:'))).toEqual(['photo:front', 'photo:back']);
+    expect(ui.log).not.toContain('camera:models');
+    expect(ui.final?.state).toBe('review');
+    const ev = await kinds(id);
+    expect(ev).toContain('reference_face');
+    expect(ev).toContain('doc_front');
+    expect(ev).toContain('doc_back');
+    const r = await read(t, id);
+    expect(r.decision).toBe('review');
+  });
+
+  it('a person who cannot photograph the card still ends in review, never in an error', async () => {
+    const { id, link } = await session(true);
+    const ui = new FakeUi();
+    ui.refuseCard = true;
+    await runCapture(api(), new FakeVision({ cardReader: false }), ui, link, 'good');
+    expect(ui.final?.state).toBe('review');
+    expect(await kinds(id)).not.toContain('doc_front');
+  });
+
+  it('a refused camera can be allowed and tried again without losing the session', async () => {
+    const { link } = await session(true);
+    const ui = new FakeUi();
+    ui.cameraAnswers = ['retry'];
+    const vision = new FakeVision({ cardReader: false, startErrorOnce: new CameraError('denied') });
+    await runCapture(api(), vision, ui, link, 'good');
+    expect(ui.log).toContain('camera:denied');
+    expect(vision.starts).toBe(2);
+    expect(ui.log.some((l) => l.startsWith('instruct:'))).toBe(true);
+    expect(ui.final?.state).toBe('review');
+  });
+
+  it('gives the person the server’s window minus room for the upload', () => {
+    const at = '2026-11-28T10:00:00.000Z';
+    expect(watchWindow({ issued_at: at, deadline: '2026-11-28T10:00:08.000Z' })).toBe(6500);
+    expect(watchWindow({ issued_at: at, deadline: '2026-11-28T10:00:02.000Z' })).toBe(3000);
+    expect(watchWindow({ issued_at: at, deadline: 'nonsense' })).toBe(8000);
   });
 });

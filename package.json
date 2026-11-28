@@ -18,7 +18,7 @@
     "format": "prettier --write .",
     "test": "vitest run",
     "test:watch": "vitest",
-    "client:build": "vite build --config client/vite.config.ts",
+    "client:build": "node scripts/fetch-models.mjs && vite build --config client/vite.config.ts",
     "console:build": "vite build --config console/vite.config.ts",
     "e2e": "bash e2e/run.sh"
   },

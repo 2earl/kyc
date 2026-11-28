@@ -1,10 +1,21 @@
-import type { ChallengeOutcome, ChallengeType, IssuedChallenge } from '../src/contracts';
+import type {
+  ChallengeOutcome,
+  ChallengeType,
+  IssuedChallenge,
+  ReasonCode,
+} from '../src/contracts';
 import { ApiError, type Bytes, type CaptureApi, type LaterApi } from './api';
-import { CONSENT_VERSION, NOTICE_VERSION } from './i18n';
-import { CameraError, ModelsMissing, type Vision } from './vision';
+import { CONSENT_VERSION, NOTICE_VERSION, type Locale } from './i18n';
+import {
+  CameraError,
+  Cannot,
+  ModelsMissing,
+  type Facing,
+  type FaceTick,
+  type Vision,
+} from './vision';
 
-/** Raised by the UI or a vision step when the person presses "I can't do this". */
-export class Cannot extends Error {}
+export { Cannot } from './vision';
 
 export type FinalState =
   | 'approved'
@@ -17,13 +28,51 @@ export type FinalState =
   /** Follow-up link: something is still missing; the same link works again. */
   | 'incomplete';
 
+export type CameraProblem = 'denied' | 'none' | 'busy' | 'insecure';
+export type CardSide = 'front' | 'back';
+
+export interface SessionInfo {
+  /** The language the company chose for this person; the person can switch. */
+  locale: Locale;
+  /** The company's display name, shown so the person knows who is asking. */
+  tenant: string | null;
+}
+
 export interface Ui {
+  /** Once the session is open: the company's language and name. */
+  context(info: SessionInfo): void;
   consent(): Promise<boolean>;
+  /** The browser is asking for the camera. */
+  cameraStarting(): void;
+  /** The camera did not open: ask the browser again, or go on without it. */
+  cameraProblem(kind: CameraProblem): Promise<'retry' | 'cannot'>;
+  /** The face models are loading. */
+  preparing(): void;
+  /** The face check cannot run on this device; resolves when the person has read why. */
+  modelsMissing(): Promise<void>;
+  /**
+   * Aborted when the person confirms "I can't do this" on the current step. A fresh signal for
+   * each step.
+   */
+  stepSignal(): AbortSignal;
+  /** Face in the oval, looking straight. */
+  align(): void;
   instruct(type: ChallengeType, index: number, total: number): void;
-  scan(side: 'back' | 'front'): void;
-  retry(): void;
+  /** Live feedback for `align` and `instruct`. */
+  tick(t: FaceTick): void;
+  /** The server is judging the movement. */
+  checking(): void;
+  /** One movement accepted. */
+  stepDone(): Promise<void>;
+  retry(reason: ReasonCode | null): void;
+  /** Card reader present: the camera reads a side on its own. */
+  scan(side: CardSide): void;
+  /**
+   * No card reader: the person photographs a side. `take` captures the current frame; the
+   * promise resolves with the photo the person kept, or rejects with `Cannot`.
+   */
+  cardPhoto(side: CardSide, take: () => Promise<Bytes>, facing: Facing): Promise<Bytes>;
   working(): void;
-  cameraProblem(kind: 'denied' | 'none' | 'busy' | 'models'): void;
   /** Asks for one e-Devlet PDF. Resolves with the file, or null when the person skips it. */
   documentStep(offer: DocumentOffer, index: number, total: number): Promise<DocumentPick | null>;
   documentProblem(kind: PdfProblem): void;
@@ -60,6 +109,17 @@ export function checkPdf(bytes: Uint8Array): 'ok' | 'too_big' | 'not_pdf' {
 }
 
 const CHALLENGE_MS = 8000;
+/** Room left before the server's deadline for the frame upload and the submission. */
+const UPLOAD_MARGIN_MS = 1500;
+/** The server's limit for a card photo (KIND_LIMITS in src/api/capture.ts), with room to spare. */
+export const CARD_MAX_BYTES = 580 * 1024;
+
+/** How long the person may move: the server's window minus room for the upload. */
+export function watchWindow(c: Pick<IssuedChallenge, 'issued_at' | 'deadline'>): number {
+  const ms = Date.parse(c.deadline) - Date.parse(c.issued_at);
+  if (!Number.isFinite(ms) || ms <= 0) return CHALLENGE_MS;
+  return Math.max(3000, Math.min(15000, ms - UPLOAD_MARGIN_MS));
+}
 
 /** Runs one whole capture. Never throws: whatever happens ends in `ui.finish`. */
 export async function runCapture(
@@ -69,8 +129,11 @@ export async function runCapture(
   link: string,
   turnstile: string,
 ): Promise<void> {
+  // Model files are public and hold no personal data: fetch them while the person reads.
+  vision.preload();
   try {
     await api.open(link, turnstile);
+    ui.context(await sessionInfo(api));
     const accepted = await ui.consent();
     await api.json('POST', '/c/v1/consent', {
       accepted,
@@ -79,13 +142,7 @@ export async function runCapture(
     });
     if (!accepted) return ui.finish('declined', null);
 
-    let cameraOk = true;
-    try {
-      await vision.start();
-    } catch (e) {
-      cameraOk = false;
-      ui.cameraProblem(e instanceof CameraError ? e.kind : 'models');
-    }
+    const cameraOk = await openCamera(vision, ui);
     if (cameraOk) await api.json('POST', '/c/v1/device', vision.signals());
 
     let state = await liveness(api, vision, ui, cameraOk);
@@ -97,6 +154,38 @@ export async function runCapture(
     if (e instanceof ApiError && e.status === 410) return ui.finish('expired', null);
     return ui.finish('error', null);
   }
+}
+
+/** The company's language and name. A failure here is not worth stopping for. */
+async function sessionInfo(api: CaptureApi): Promise<SessionInfo> {
+  try {
+    const s = await api.json<{ locale?: string; tenant_name?: string | null }>(
+      'GET',
+      '/c/v1/session',
+    );
+    return {
+      locale: s.locale === 'en' ? 'en' : 'tr',
+      tenant: typeof s.tenant_name === 'string' && s.tenant_name.trim() ? s.tenant_name : null,
+    };
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 410) throw e;
+    return { locale: 'tr', tenant: null };
+  }
+}
+
+/** Asks the browser for the camera; the person may fix a refusal and ask again. */
+async function openCamera(vision: Vision, ui: Ui): Promise<boolean> {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    ui.cameraStarting();
+    try {
+      await vision.start();
+      return true;
+    } catch (e) {
+      const kind = e instanceof CameraError ? e.kind : 'busy';
+      if ((await ui.cameraProblem(kind)) === 'cannot') return false;
+    }
+  }
+  return false;
 }
 
 function end(api: CaptureApi, ui: Ui, state: string) {
@@ -143,45 +232,59 @@ async function liveness(
 ): Promise<string> {
   if (!cameraOk) return (await cannot(api)).state;
   let referenceSent = false;
-  for (let guard = 0; guard < 40; guard++) {
-    const { challenge } = await api.json<{ challenge: IssuedChallenge | null }>(
-      'POST',
-      '/c/v1/challenges/next',
-      {},
-    );
-    if (!challenge) return 'document';
-    ui.instruct(challenge.type, challenge.index, challenge.total);
-    let seen;
-    try {
-      seen = await vision.challenge(challenge.type, CHALLENGE_MS);
+  try {
+    ui.preparing();
+    await vision.ready();
+    for (let guard = 0; guard < 40; guard++) {
+      const signal = ui.stepSignal();
+      const onTick = (t: FaceTick) => {
+        ui.tick(t);
+      };
+      // The server's clock starts at `next`, so the person settles first.
+      ui.align();
+      await vision.align({ signal, onTick });
+      const { challenge } = await api.json<{ challenge: IssuedChallenge | null }>(
+        'POST',
+        '/c/v1/challenges/next',
+        {},
+      );
+      if (!challenge) return 'document';
+      ui.instruct(challenge.type, challenge.index, challenge.total);
+      const seen = await vision.challenge(challenge.type, watchWindow(challenge), {
+        signal,
+        onTick,
+      });
+      ui.checking();
       if (!referenceSent) {
         const ref = await api.putImage('reference_face', await vision.referenceFace());
         mem(api).reference = ref.evidence_id;
         referenceSent = true;
       }
-    } catch (e) {
-      if (e instanceof Cannot || e instanceof ModelsMissing) {
-        if (e instanceof ModelsMissing) ui.cameraProblem('models');
-        return (await cannot(api)).state;
+      const frame = await api.putImage('liveness_frame', seen.frame, challenge.id);
+      const r = await api.json<{
+        outcome: ChallengeOutcome;
+        state?: string;
+        return_url?: string | null;
+      }>('POST', `/c/v1/challenges/${challenge.id}`, {
+        nonce: challenge.nonce,
+        trace: seen.trace,
+        frames: [{ role: 'mid', evidence_id: frame.evidence_id }],
+        claims: seen.claims,
+      });
+      remember(api, r);
+      if (r.outcome.status === 'failed') return r.state ?? 'declined';
+      if (r.outcome.status === 'retry') ui.retry(r.outcome.reason);
+      else {
+        await ui.stepDone();
+        if (r.outcome.next === 'document') return 'document';
       }
-      throw e;
     }
-    ui.working();
-    const frame = await api.putImage('liveness_frame', seen.frame, challenge.id);
-    const r = await api.json<{
-      outcome: ChallengeOutcome;
-      state?: string;
-      return_url?: string | null;
-    }>('POST', `/c/v1/challenges/${challenge.id}`, {
-      nonce: challenge.nonce,
-      trace: seen.trace,
-      frames: [{ role: 'mid', evidence_id: frame.evidence_id }],
-      claims: seen.claims,
-    });
-    remember(api, r);
-    if (r.outcome.status === 'failed') return r.state ?? 'declined';
-    if (r.outcome.status === 'retry') ui.retry();
-    else if (r.outcome.next === 'document') return 'document';
+  } catch (e) {
+    if (e instanceof Cannot || e instanceof ModelsMissing) {
+      if (e instanceof ModelsMissing) await ui.modelsMissing();
+      return (await cannot(api)).state;
+    }
+    throw e;
   }
   return 'error';
 }
@@ -192,8 +295,8 @@ async function document(
   ui: Ui,
   cameraOk: boolean,
 ): Promise<string> {
+  if (!cameraOk || !vision.cardReader()) return photographCard(api, vision, ui, cameraOk);
   try {
-    if (!cameraOk) throw new Cannot();
     // Back of the card: the MRZ. The server says how many tries are left.
     for (let guard = 0; guard < 12; guard++) {
       ui.scan('back');
@@ -211,7 +314,7 @@ async function document(
       remember(api, r);
       if (r.status === 'failed') return r.state ?? 'declined';
       if (r.status === 'accepted') break;
-      ui.retry();
+      ui.retry(null);
       if (guard === 11) throw new Cannot();
     }
     ui.scan('front');
@@ -240,7 +343,7 @@ async function document(
     });
   } catch (e) {
     if (e instanceof Cannot || e instanceof ModelsMissing) {
-      if (e instanceof ModelsMissing) ui.cameraProblem('models');
+      if (e instanceof ModelsMissing) await ui.modelsMissing();
       return (await cannot(api)).state;
     }
     throw e;
@@ -250,6 +353,47 @@ async function document(
   await documents(api, ui);
   const done = await api.json<Finished>('POST', '/c/v1/complete', {});
   return remember(api, done).state;
+}
+
+/**
+ * Without a card reader (none is installed yet, docs/STATUS.md) the person photographs both
+ * sides and a reviewer reads them: the session takes the "cannot" route to review, with the
+ * card images in the evidence. The documents step still comes first, so nothing is asked later
+ * that could have been asked now.
+ */
+async function photographCard(
+  api: CaptureApi,
+  vision: Vision,
+  ui: Ui,
+  cameraOk: boolean,
+): Promise<string> {
+  if (cameraOk) {
+    try {
+      const facing = await vision.useCamera('environment');
+      for (const side of ['front', 'back'] as const) {
+        for (let attempt = 0; ; attempt++) {
+          const photo = await ui.cardPhoto(side, () => vision.still(CARD_MAX_BYTES), facing);
+          ui.working();
+          try {
+            await api.putImage(`doc_${side}`, photo);
+            break;
+          } catch (e) {
+            // Too large or not an image: take it again; anything else is not the person's to fix.
+            if (attempt < 3 && e instanceof ApiError && [413, 422].includes(e.status)) {
+              ui.retry(null);
+              continue;
+            }
+            throw e;
+          }
+        }
+      }
+    } catch (e) {
+      if (!(e instanceof Cannot || e instanceof CameraError)) throw e;
+    }
+  }
+  vision.stop();
+  await documents(api, ui);
+  return (await cannot(api)).state;
 }
 
 /**
