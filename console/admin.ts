@@ -69,6 +69,8 @@ interface Tenant {
   sensitive_documents_approved_at: number | null;
   plan_code: string | null;
   plan_version: number | null;
+  /** Login's view (DESIGN §4.35): not a customer there means its people have no KYC role. */
+  login_status?: 'active' | 'suspended' | 'not_enrolled' | 'unknown';
 }
 interface Plan {
   id: string;
@@ -504,7 +506,15 @@ async function tenantsTab(ctx: AdminCtx): Promise<Node[]> {
     tenants.data.map((x) => [
       twoLine(x.display_name, x.id),
       x.kind === 'internal' ? t('a_kind_internal') : t('a_kind_external'),
-      pill(x.status, t(`st_t_${x.status}`)),
+      x.login_status === 'not_enrolled' || x.login_status === 'suspended'
+        ? h(
+            'span',
+            {},
+            pill(x.status, t(`st_t_${x.status}`)),
+            ' ',
+            pill('suspended', t(`a_login_${x.login_status}`)),
+          )
+        : pill(x.status, t(`st_t_${x.status}`)),
       x.plan_code === null
         ? h('span', { class: 'muted' }, t('a_no_plan'))
         : h('span', { class: 'mono' }, `${x.plan_code} v${x.plan_version ?? ''}`),

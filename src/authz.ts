@@ -45,6 +45,14 @@ interface AuthzBinding {
     orgId?: string | null;
     context?: { aal2At?: number | null; scopes?: string[] };
   }): Promise<Answer>;
+  customer(q: {
+    orgId: string;
+  }): Promise<{ status: 'active' | 'suspended'; name: string; since: number } | null>;
+  customers(): Promise<{ orgId: string; name: string; status: 'active' | 'suspended' }[]>;
+  enrol(q: {
+    orgId: string;
+    by: string;
+  }): Promise<{ status: 'active' | 'suspended'; enrolled: boolean }>;
 }
 interface OrgsBinding {
   membershipsOf(userId: string): Promise<{ orgId: string; name: string; role: string }[]>;
@@ -71,6 +79,51 @@ export async function permissionsOf(
     return { permissions: new Set(a.permissions), roles: a.roles };
   } catch {
     throw new AuthzUnavailable();
+  }
+}
+
+function binding(env: Env): AuthzBinding {
+  const authz = (env as unknown as { AUTHZ?: AuthzBinding }).AUTHZ;
+  if (!authz) throw new AuthzUnavailable();
+  return authz;
+}
+
+/** Login refused to make the organization a KYC customer: it is an app's team (DESIGN §4.35). */
+export class NotACustomer extends Error {
+  constructor() {
+    super('not_a_customer');
+  }
+}
+
+/**
+ * Makes the organization a KYC customer on login (DESIGN §4.35), as `by`, who must hold
+ * `kyc:tenants.manage` there. Without it login gives the organization's people no KYC role, so a
+ * tenant here would stand empty. Already a customer: its state on login is returned unchanged.
+ */
+export async function enrolOnLogin(
+  env: Env,
+  orgId: string,
+  by: string,
+): Promise<'active' | 'suspended'> {
+  try {
+    return (await binding(env).enrol({ orgId, by })).status;
+  } catch (e) {
+    if (e instanceof Error && e.message.includes('not a customer organization')) {
+      throw new NotACustomer();
+    }
+    throw new AuthzUnavailable();
+  }
+}
+
+/** Login's KYC customers and their state there, by organization id; null when login can't say. */
+export async function loginCustomers(
+  env: Env,
+): Promise<Map<string, 'active' | 'suspended'> | null> {
+  try {
+    const list = await binding(env).customers();
+    return new Map(list.map((c) => [c.orgId, c.status]));
+  } catch {
+    return null;
   }
 }
 

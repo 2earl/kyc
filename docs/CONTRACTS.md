@@ -572,7 +572,7 @@ so thresholds stay in the workflow policy), `src/face-verifier.ts`.
 
 | Surface | Auth | Change |
 | --- | --- | --- |
-| Admin `/admin/v1` | `platform_admin` | `POST tenants/:id/activate` takes optional `plan_id`, `quota_mode`; answers `{ id, status, subscription }` (`subscription` is `null` when no plan was given); `409 invalid_state` when already active. All conditions are checked before anything is written |
+| Admin `/admin/v1` | `platform_admin` | `POST tenants/:id/activate` takes optional `plan_id`, `quota_mode`; answers `{ id, status, subscription }` (`subscription` is `null` when no plan was given); `409 invalid_state` when already active; `409 suspended_on_login` when login has KYC suspended for the organization; `409 not_a_customer` for an app's team. Activation also makes the organization a KYC customer on login (`Authorization.enrol`, login DESIGN §4.35) if it isn't one. `POST tenants` does the same first, so a tenant is never one login gives no roles for; `GET tenants` rows carry `login_status` (`active`, `suspended`, `not_enrolled`, `unknown` when login can't say). All conditions are checked before anything is written |
 | Admin `/admin/v1` | `finance` | `POST plans`: `code` matches `^[a-z][a-z0-9_-]{1,39}$` |
 | Admin `/admin/v1` | any staff | `GET settings/support` answers the defaults with `version: 0, default: true` until set |
 | Public | none | `GET /operator` gains `support: { email, hours }` |

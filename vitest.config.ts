@@ -27,6 +27,8 @@ const loginStandIn = {
     const orgs = new Map();     // orgId -> { name, members: Map(userId -> role) }
     const saOrg = new Map();    // client -> orgId
     const created = [];         // provisioning calls, for assertions
+    const enrolled = new Map(); // orgId -> 'active' | 'suspended' (login's org_services for kyc)
+    const teams = new Set();    // internal (team) organizations: never customers
     const SCOPE_GRANTS = {
       'kyc:sessions.write': ['kyc:sessions.create'], 'kyc:sessions.read': ['kyc:sessions.read'],
       'kyc:identity.read': ['kyc:identity.read'], 'kyc:evidence.read': ['kyc:evidence.read'],
@@ -53,6 +55,26 @@ const loginStandIn = {
           orgs.get(orgId).members.set(subjectId, roles.includes('kyc:owner') ? 'owner' : 'member');
         }
       }
+      async customer({ orgId }) {
+        if (globalThis.__authzDown) throw new Error('down');
+        const st = enrolled.get(orgId);
+        return st ? { status: st, name: orgs.get(orgId)?.name ?? orgId, since: 1 } : null;
+      }
+      async customers() {
+        if (globalThis.__authzDown) throw new Error('down');
+        return [...enrolled.entries()].map(([orgId, status]) => ({ orgId, name: orgs.get(orgId)?.name ?? orgId, status }));
+      }
+      async enrol({ orgId, by }) {
+        if (globalThis.__authzDown) throw new Error('down');
+        const g = grants.get(by + '|');
+        if (!g || !g.permissions.includes('kyc:tenants.manage')) throw new Error('by doesn’t hold kyc:tenants.manage');
+        if (teams.has(orgId) || !orgs.has(orgId)) throw new Error('not a customer organization');
+        if (enrolled.has(orgId)) return { status: enrolled.get(orgId), enrolled: false };
+        enrolled.set(orgId, 'active');
+        return { status: 'active', enrolled: true };
+      }
+      async testEnrolled(orgId, status) { if (status) enrolled.set(orgId, status); else enrolled.delete(orgId); }
+      async testTeam(orgId) { teams.add(orgId); if (!orgs.has(orgId)) orgs.set(orgId, { name: 'Team ' + orgId, members: new Map() }); }
       async testOrg(orgId, name) { if (!orgs.has(orgId)) orgs.set(orgId, { name, members: new Map() }); }
       async testBind(client, orgId) { saOrg.set(client, orgId); }
       async testDown(down) { globalThis.__authzDown = down; }

@@ -121,6 +121,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   The §10 `Verifier` port becomes one `compare(reference, probes)` with raw similarities (the old
   verdict methods had no policy to judge by and were never implemented). No new reason code,
   route or column. CONTRACTS.md §10, §17.
+- Owner report 2026-11-28 (implemented): an organization created by KYC sign-up was not a KYC customer on login, so its people had no KYC role. Login now enrols organizations an app creates (2earl/login#111, migration 0035 backfills). Here, `POST /admin/v1/tenants` and `.../activate` call login's `Authorization.enrol` as the staff member, an app's team is refused (`not_a_customer`), a suspension on login stops activation (`suspended_on_login`), and the tenants list shows login's state.
 - CCR-11 (owner report 2026-11-28, implemented): `POST /admin/v1/tenants/:id/activate` also takes
   `plan_id` and `quota_mode` and writes subscription and activation together (nothing is written
   when a condition fails; `409 invalid_state` for a customer already live); plan codes may

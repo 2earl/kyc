@@ -331,6 +331,11 @@ const tr = {
     'Önce İşletmeci sayfasında şirket bilgilerini girin; sözleşmenin bir tarafı olmadan müşteri canlıya alınamaz.',
   pe_dpa_required: 'Dış müşteri için veri işleme sözleşmesinin imza tarihini girin.',
   pe_subscription_required: 'Müşterinin etkin bir aboneliği yok. Bir plan seçin.',
+  pe_not_a_customer: 'Bu kurum bir uygulamanın ekibi; müşteri olamaz.',
+  pe_suspended_on_login:
+    'Kurum login’de KYC için askıya alınmış. Önce login yönetiminden devam ettirin.',
+  a_login_not_enrolled: 'login’de müşteri değil',
+  a_login_suspended: 'login’de askıda',
   pe_plan_not_active: 'Seçilen plan etkin değil. Önce Planlar sayfasında etkinleştirin.',
   pe_billing_follows_tenant_kind: 'Faturalama müşteri türünden gelir; değiştirilemez.',
   pe_already_exists: 'Bu kimlikle bir kayıt zaten var.',
@@ -1053,6 +1058,11 @@ const en: Record<Key, string> = {
     'Enter the company details on the Operator page first; a customer cannot go live without a counterparty to the agreement.',
   pe_dpa_required: 'Enter the date the data processing agreement was signed (external customers).',
   pe_subscription_required: 'The customer has no active subscription. Choose a plan.',
+  pe_not_a_customer: 'This organization is an app’s team; it can’t be a customer.',
+  pe_suspended_on_login:
+    'Login has KYC suspended for this organization. Resume it in login’s admin first.',
+  a_login_not_enrolled: 'Not a customer on login',
+  a_login_suspended: 'Suspended on login',
   pe_plan_not_active: 'That plan is not active. Activate it on the Plans page first.',
   pe_billing_follows_tenant_kind: 'Billing follows the customer type and cannot be changed.',
   pe_already_exists: 'A record with this ID already exists.',

@@ -17,7 +17,7 @@ import {
 } from '../payments';
 import { PAYPAL_CURRENCIES, WEBHOOK_EVENTS, checkPayPal, paypalCreds } from '../payments/paypal';
 import { requireStaff } from '../auth/staff';
-import { orgPeople, orgs } from '../authz';
+import { NotACustomer, enrolOnLogin, loginCustomers, orgPeople, orgs } from '../authz';
 import {
   parseFeatures,
   parsePrices,
@@ -612,8 +612,15 @@ admin.get('/tenants', requireStaff('kyc:tenants.read', 'kyc:tenants.manage'), as
             p.code AS plan_code, p.version AS plan_version, s.billing, s.quota_mode
      FROM tenants t LEFT JOIN subscriptions s ON s.tenant_id = t.id AND s.status = 'active'
      LEFT JOIN plans p ON p.id = s.plan_id ORDER BY t.created_at`,
-  ).all();
-  return c.json({ data: rows.results });
+  ).all<{ id: string }>();
+  // Whether login has the organization as a KYC customer: without it its people have no role.
+  const onLogin = await loginCustomers(c.env);
+  return c.json({
+    data: rows.results.map((r) => ({
+      ...r,
+      login_status: onLogin ? (onLogin.get(r.id) ?? 'not_enrolled') : 'unknown',
+    })),
+  });
 });
 
 /**
@@ -641,6 +648,13 @@ admin.post('/tenants', requireStaff('kyc:tenants.manage'), async (c) => {
     !origins.every((o) => typeof o === 'string' && /^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(o))
   )
     throw new ApiError(422, 'invalid_field', 'allowed_origins');
+  // Login first: an app's team can't be a customer, and a customer login doesn't know has no roles.
+  try {
+    await enrolOnLogin(c.env, id, c.get('userId'));
+  } catch (e) {
+    if (e instanceof NotACustomer) return problem(c, 409, 'not_a_customer');
+    return problem(c, 503, 'auth_unavailable');
+  }
   const now = systemClock.now();
   const r = await c.env.DB.prepare(
     `INSERT INTO tenants (id, display_name, status, allowed_origins, kind, created_at, updated_at)
@@ -725,6 +739,15 @@ admin.post('/tenants/:id/activate', requireStaff('kyc:tenants.manage'), async (c
       ? await subscriptionStatements(c.env.DB, { id, kind: t.kind }, b, now)
       : null;
   if (!sub && !(await activePlan(c.env.DB, id))) return problem(c, 409, 'subscription_required');
+  // Live only for a customer login knows, and not one login has suspended (DESIGN §4.35).
+  let onLogin: 'active' | 'suspended';
+  try {
+    onLogin = await enrolOnLogin(c.env, id, c.get('userId'));
+  } catch (e) {
+    if (e instanceof NotACustomer) return problem(c, 409, 'not_a_customer');
+    return problem(c, 503, 'auth_unavailable');
+  }
+  if (onLogin === 'suspended') return problem(c, 409, 'suspended_on_login');
   await c.env.DB.batch([
     ...(sub?.statements ?? []),
     c.env.DB.prepare(
