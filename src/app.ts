@@ -1,4 +1,6 @@
 import { Hono } from 'hono';
+import { capture } from './api/capture';
+import { jwks } from './attestation';
 import { sessions } from './api/sessions';
 import { requireToken } from './auth/login-token';
 import { ApiError, type AppEnv, problem, requestId, securityHeaders } from './http';
@@ -8,6 +10,11 @@ export const app = new Hono<AppEnv>();
 app.use('*', requestId, securityHeaders);
 
 app.get('/healthz', (c) => c.json({ ok: true }));
+app.get('/.well-known/jwks.json', async (c) => {
+  const body = await jwks(c.env);
+  return c.json(body, 200, { 'cache-control': 'public, max-age=300' });
+});
+app.route('/c/v1', capture);
 
 const v1 = new Hono<AppEnv>();
 v1.use('*', requireToken);

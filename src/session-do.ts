@@ -377,6 +377,17 @@ export class SessionDO extends DurableObject<Env> {
     return { ok: true, state: d.state };
   }
 
+  /** A hard failure ends the walk: move on to `processing` through the allowed states. */
+  async finishEarly(now: number): Promise<{ ok: true; state: SessionState } | Fail> {
+    const d = this.load();
+    if (!d) return fail(404, 'not_found');
+    d.issued = null;
+    if (d.state === 'consented') await this.move(d, 'liveness', now);
+    if (d.state === 'liveness') await this.move(d, 'document', now);
+    if (d.state === 'document') await this.move(d, 'processing', now);
+    return d.state === 'processing' ? { ok: true, state: d.state } : fail(409, 'invalid_state');
+  }
+
   /** A reviewer asked for another try. Once only. */
   async reopen(now: number): Promise<{ ok: true } | Fail> {
     const d = this.load();

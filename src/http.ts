@@ -7,6 +7,8 @@ export interface Vars {
   userId: string;
   sandbox: boolean;
   scopes: readonly string[];
+  sessionId: string;
+  body: Uint8Array;
 }
 export type AppEnv = { Bindings: Env; Variables: Vars };
 export type Ctx = Context<AppEnv>;
