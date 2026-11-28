@@ -1,27 +1,136 @@
 name: infra
+
+# Terraform for infra/, run here; HCP Terraform keeps only the state (workspace `kyc` in local
+# execution mode, created by the first run). The plan is written to the run summary and applied
+# only after the owner approves, twice: once to plan, once to apply what the plan showed.
+
 on:
   pull_request:
-    paths: [infra/**]
+    paths:
+      - 'infra/**'
+      - '.github/workflows/infra.yml'
   push:
     branches: [main]
-    paths: [infra/**]
+    paths:
+      - 'infra/**'
+      - '.github/workflows/infra.yml'
+  workflow_dispatch:
+
 permissions:
   contents: read
-  pull-requests: write
+
+concurrency:
+  group: infra
+  cancel-in-progress: false
+
+env:
+  TF_IN_AUTOMATION: '1'
+  TF_INPUT: '0'
+
+defaults:
+  run:
+    working-directory: infra
+
 jobs:
-  terraform:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: infra
+  # Any branch, no secrets: formatting and validation.
+  check:
+    name: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: hashicorp/setup-terraform@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          cli_config_credentials_token: ${{ secrets.TF_API_TOKEN }}
-      - run: terraform fmt -check
-      - run: terraform init
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+      - run: terraform fmt -check -recursive
+      - run: terraform init -backend=false
       - run: terraform validate
-      - run: terraform plan -input=false
-      - if: github.ref == 'refs/heads/main'
-        run: terraform apply -input=false -auto-approve
+
+  plan:
+    name: plan
+    if: github.event_name != 'pull_request'
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: production
+    env:
+      TF_TOKEN_app_terraform_io: ${{ secrets.TF_API_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INFRA_API_TOKEN }}
+    outputs:
+      changes: ${{ steps.plan.outputs.changes }}
+      digest: ${{ steps.plan.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+      # Creates the workspace in local execution mode if it is missing, or switches it to local.
+      # Terraform would otherwise create it in remote mode, where runs need credentials stored in HCP.
+      - name: Workspace in local execution mode
+        run: |
+          set -euo pipefail
+          api=https://app.terraform.io/api/v2
+          auth="Authorization: Bearer $TF_TOKEN_app_terraform_io"
+          ct='Content-Type: application/vnd.api+json'
+          code=$(curl -sS -o /dev/null -w '%{http_code}' -H "$auth" "$api/organizations/2earl/workspaces/kyc")
+          body='{"data":{"type":"workspaces","attributes":{"name":"kyc","execution-mode":"local"}}}'
+          if [ "$code" = 404 ]; then
+            curl -sS --fail-with-body -X POST -H "$auth" -H "$ct" -d "$body" "$api/organizations/2earl/workspaces" -o /dev/null
+          elif [ "$code" = 200 ]; then
+            curl -sS --fail-with-body -X PATCH -H "$auth" -H "$ct" -d "$body" "$api/organizations/2earl/workspaces/kyc" -o /dev/null
+          else
+            echo "::error::HCP Terraform answered HTTP $code (is TF_API_TOKEN valid for organization 2earl?)"; exit 1
+          fi
+      - run: terraform init
+      - id: plan
+        run: |
+          set +e
+          terraform plan -out=tfplan -detailed-exitcode
+          code=$?
+          set -e
+          [ "$code" -eq 1 ] && exit 1
+          {
+            echo '### Terraform plan'
+            echo '```'
+            terraform show -no-color tfplan | tail -c 60000
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "changes=$([ "$code" -eq 2 ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+          echo "digest=$(terraform show -json tfplan | jq -cS '[.resource_changes[]? | select(.change.actions != ["no-op"]) | {address, actions: .change.actions, after: .change.after}]' | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
+  apply:
+    name: apply
+    needs: plan
+    if: needs.plan.outputs.changes == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment: production
+    env:
+      TF_TOKEN_app_terraform_io: ${{ secrets.TF_API_TOKEN }}
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_INFRA_API_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
+        with:
+          terraform_version: 1.17.2
+          terraform_wrapper: false
+      - run: terraform init
+      - run: terraform plan -out=tfplan
+      - name: Same plan as reviewed
+        env:
+          REVIEWED: ${{ needs.plan.outputs.digest }}
+        run: |
+          now=$(terraform show -json tfplan | jq -cS '[.resource_changes[]? | select(.change.actions != ["no-op"]) | {address, actions: .change.actions, after: .change.after}]' | sha256sum | cut -d' ' -f1)
+          if [ "$now" != "$REVIEWED" ]; then
+            echo "::error::The plan changed since it was reviewed. Run the workflow again."
+            exit 1
+          fi
+      - run: terraform apply tfplan

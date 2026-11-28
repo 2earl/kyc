@@ -1,6 +1,6 @@
 # kyc.2earl.com: everything the Worker binds to. Free plan only (see README.md).
-# NOT validated in the session that wrote it (no terraform binary there): CI's `infra` workflow
-# runs `terraform validate` and `plan` and is the first real check.
+# The Worker's hostname (kyc.2earl.com) is attached by `wrangler deploy` (custom domain), not here.
+# NOT validated locally (no terraform binary): CI's `infra` workflow is the first real check.
 terraform {
   required_version = ">= 1.9"
   required_providers {
@@ -12,22 +12,18 @@ terraform {
   }
 }
 
-provider "cloudflare" {} # CLOUDFLARE_API_TOKEN from the HCP Terraform workspace
+provider "cloudflare" {} # CLOUDFLARE_API_TOKEN from the environment (infra.yml)
 
 variable "account_id" {
   type    = string
   default = "304c2b77d734c688c8309d5a535f561a"
 }
-variable "zone_id" {
-  type        = string
-  description = "Zone id of 2earl.com"
-}
 
 resource "cloudflare_d1_database" "kyc" {
-  account_id            = var.account_id
-  name                  = "kyc"
-  jurisdiction          = "eu"
-  read_replication      = { mode = "disabled" }
+  account_id       = var.account_id
+  name             = "kyc"
+  jurisdiction     = "eu"
+  read_replication = { mode = "disabled" }
 }
 
 resource "cloudflare_r2_bucket" "evidence" {
@@ -58,12 +54,6 @@ resource "cloudflare_turnstile_widget" "capture" {
   domains    = ["kyc.2earl.com"]
   mode       = "managed"
   region     = "world"
-}
-
-resource "cloudflare_workers_route" "kyc" {
-  zone_id = var.zone_id
-  pattern = "kyc.2earl.com/*"
-  script  = "kyc"
 }
 
 output "d1_database_id" { value = cloudflare_d1_database.kyc.id }

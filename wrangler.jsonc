@@ -7,6 +7,8 @@
   "compatibility_date": "2026-11-01",
   "compatibility_flags": ["nodejs_compat"],
   "workers_dev": false,
+  // Creates the DNS record and route for the hostname on deploy.
+  "routes": [{ "pattern": "kyc.2earl.com", "custom_domain": true }],
   "preview_urls": false,
 
   "observability": {
