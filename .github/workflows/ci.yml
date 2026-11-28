@@ -27,3 +27,28 @@ jobs:
       - run: pnpm lint
       - run: pnpm test
       - run: pnpm build
+  # The console end to end (WP-29): the real Worker on local state and headless Chrome.
+  # Test-only secrets, the same values as vitest.config.ts; nothing here reaches production.
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Test-only Worker secrets
+        run: |
+          printf 'MASTER_KEY=%s\nTURNSTILE_SECRET=%s\n' \
+            dGVzdC1tYXN0ZXIta2V5LXRlc3QtbWFzdGVyLWtleS0wMQ 1x0000000000000000000000000000000AA > .dev.vars
+      - run: pnpm e2e
+        env:
+          CHROME: /usr/bin/google-chrome
+      - name: Worker log on failure
+        if: failure()
+        run: tail -n 100 e2e/.dev.log || true

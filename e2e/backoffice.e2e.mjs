@@ -214,6 +214,19 @@ await p.locator('.menu-toggle').click();
 await p.waitForTimeout(300);
 await shot('b6-menu-mobile');
 
+// Dark theme (2earl tokens follow the device): the same screens with a dark colour scheme.
+await p.setViewportSize({ width: 1360, height: 900 });
+await p.emulateMedia({ colorScheme: 'dark' });
+await p.goto(`${BASE}/backoffice`);
+await p.waitForSelector('tbody tr');
+await shot('b7-queue-dark');
+await p.locator('tr', { hasText: 'Kimlik' }).getByRole('button', { name: 'Üstlen' }).click();
+await p.waitForSelector('.evidence-grid img');
+await shot('b8-identity-dark');
+await p.goto(`${BASE}/backoffice#/quality`);
+await p.waitForSelector('.kpi');
+await shot('b9-quality-dark');
+
 console.log('\nPROBLEMS:\n' + (problems.length ? problems.join('\n') : 'none'));
 await browser.close();
 const expected = [
