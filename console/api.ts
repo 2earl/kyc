@@ -4,8 +4,12 @@ export interface Me {
   email: string | null;
   name: string | null;
   area: 'staff' | 'tenant';
+  /** Readings of login permissions for display (CCR-12); the API checks permissions. */
   staff_roles: string[];
-  tenants: { id: string; role: string; status: string }[];
+  permissions: string[];
+  tenants: { id: string; name: string; role: string; status: string }[];
+  /** login.2earl.com: where people, roles and organizations are managed. */
+  login_origin: string;
   csrf: string;
 }
 

@@ -10,6 +10,10 @@ export interface Vars {
   sessionId: string;
   body: Uint8Array;
   staffRoles: readonly string[];
+  /** Login's permissions for the signed-in person (CCR-12). */
+  permissions: ReadonlySet<string>;
+  /** login's KYC roles of a customer member in the tenant (`kyc:owner`, …). */
+  memberRoles: readonly string[];
 }
 export type AppEnv = { Bindings: Env; Variables: Vars };
 export type Ctx = Context<AppEnv>;

@@ -73,7 +73,19 @@ export type AuditAction =
   | 'account.deleted'
   | 'document.link_issued'
   | 'backoffice.sample_checked'
-  | 'people.searched';
+  | 'people.searched'
+  | 'invitation.created'
+  | 'invitation.resent'
+  | 'invitation.revoked'
+  | 'invitation.accepted'
+  | 'tenant.signed_up'
+  | 'payment.checkout_started'
+  | 'payment.succeeded'
+  | 'payment.failed'
+  | 'payment.renewed'
+  | 'payment.past_due'
+  | 'payment.cancelled'
+  | 'plan.visibility_changed';
 
 const GENESIS = '0'.repeat(64);
 

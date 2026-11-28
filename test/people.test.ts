@@ -2,7 +2,7 @@ import { createExecutionContext } from 'cloudflare:test';
 import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { app } from '../src/app';
-import { seedStaff } from './helpers';
+import { seedMember, seedStaff, seedTenant } from './helpers';
 
 /** People from login (CCR-9): addresses beside account IDs, search for platform admins only. */
 const HOST = 'https://kyc.2earl.com';
@@ -63,23 +63,30 @@ describe('people search (CCR-9)', () => {
 });
 
 describe('addresses beside account IDs (CCR-9)', () => {
-  it('names staff by address, and falls back to the ID when login does not know them', async () => {
+  it('names a customer’s people by address, and falls back to the ID when login does not know them', async () => {
     const admin = await seedStaff(`adm${rnd()}`, ['platform_admin']);
-    await seedStaff(`gone${rnd()}`, ['support']);
+    const { tenant } = await seedTenant();
+    await seedMember(tenant, `user_own${rnd()}`, 'owner');
+    await seedMember(tenant, `user_gone${rnd()}`, 'auditor');
     const { data } = await j<{ data: { user_id: string; email: string | null }[] }>(
-      await call('/admin/v1/staff', admin),
+      await call(`/admin/v1/tenants/${tenant}/members`, admin),
     );
+    expect(data.length).toBe(2);
     for (const s of data)
       expect(s.email).toBe(
         s.user_id.includes('gone') ? null : `${s.user_id.slice(5)}@example.test`,
       );
   });
 
-  it('still answers the staff list when login is down', async () => {
+  it('still lists the people when login’s directory is down', async () => {
     const name = `adm${rnd()}`;
     await seedStaff(name, ['platform_admin']);
+    const { tenant } = await seedTenant();
+    await seedMember(tenant, `user_x${rnd()}`, 'owner');
     const r = await app.fetch(
-      new Request(`${HOST}/admin/v1/staff`, { headers: { authorization: `Bearer t:${name}:` } }),
+      new Request(`${HOST}/admin/v1/tenants/${tenant}/members`, {
+        headers: { authorization: `Bearer t:${name}:` },
+      }),
       { ...env, PEOPLE: undefined } as unknown as Env,
       createExecutionContext(),
     );

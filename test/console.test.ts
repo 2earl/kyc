@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { app } from '../src/app';
 import { b64u, sha256 } from '../src/crypto';
 import { safeNext } from '../src/auth/console';
-import { seedStaff, seedTenant } from './helpers';
+import { authz, seedMember, seedStaff, seedTenant } from './helpers';
 
 const HOST = 'https://kyc.2earl.com';
 const ISS = 'https://login.2earl.com';
@@ -60,7 +60,7 @@ describe('console sign-in (WP-52)', () => {
   });
 
   it('sends the browser to login with PKCE S256, the resource and a bound state', async () => {
-    const r = await call('/console/login?area=staff&next=/admin/v1/staff');
+    const r = await call('/console/login?area=staff&next=/admin/v1/tenants');
     expect(r.status).toBe(302);
     const loc = new URL(r.headers.get('location') ?? '');
     expect(loc.origin).toBe(ISS);
@@ -103,9 +103,9 @@ describe('console sign-in (WP-52)', () => {
   it('signs staff in with a second factor and lets the cookie reach staff routes', async () => {
     const name = `s${rnd()}`;
     await seedStaff(name, ['platform_admin']);
-    const s = await signIn(name, 'staff', 'kyc:console,aal2', '/admin/v1/staff');
+    const s = await signIn(name, 'staff', 'kyc:console,aal2', '/admin/v1/tenants');
     expect(s.r2.status).toBe(302);
-    expect(s.r2.headers.get('location')).toBe('/admin/v1/staff');
+    expect(s.r2.headers.get('location')).toBe('/admin/v1/tenants');
     const set = s.r2.headers.getSetCookie().join('\n');
     expect(set).toContain('__Host-kyc_session=');
     expect(set).toMatch(/HttpOnly/i);
@@ -113,7 +113,7 @@ describe('console sign-in (WP-52)', () => {
     // The login cookie is spent.
     expect(set).toMatch(/__Host-kyc_login=;|__Host-kyc_login=.*Max-Age=0/i);
 
-    expect((await call('/admin/v1/staff', { headers: { cookie: s.cookie } })).status).toBe(200);
+    expect((await call('/admin/v1/tenants', { headers: { cookie: s.cookie } })).status).toBe(200);
     // The session id is stored only as a hash.
     const rows = await env.DB.prepare('SELECT id_hash FROM console_sessions WHERE user_id = ?')
       .bind(`user_${name}`)
@@ -164,11 +164,7 @@ describe('console sign-in (WP-52)', () => {
   it('gives tenant members a tenant session that cannot reach staff routes', async () => {
     const name = `m${rnd()}`;
     const { tenant } = await seedTenant();
-    await env.DB.prepare(
-      "INSERT INTO tenant_members (tenant_id, user_id, role, created_at) VALUES (?, ?, 'admin', 1)",
-    )
-      .bind(tenant, `user_${name}`)
-      .run();
+    await seedMember(tenant, `user_${name}`, 'admin');
     const s = await signIn(name, 'tenant', 'kyc:console');
     expect(s.r2.status).toBe(302);
     const me = (await (await call('/console/me', { headers: { cookie: s.cookie } })).json()) as {
@@ -182,7 +178,7 @@ describe('console sign-in (WP-52)', () => {
     expect(me.email).toBe(`${name}@example.test`);
     expect(me.staff_roles).toEqual([]);
     expect(me.tenants.map((t) => t.id)).toEqual([tenant]);
-    const r = await call('/admin/v1/staff', { headers: { cookie: s.cookie } });
+    const r = await call('/admin/v1/tenants', { headers: { cookie: s.cookie } });
     expect(r.status).toBe(403);
     expect(await typeOf(r)).toBe('not_staff');
   });
@@ -221,7 +217,7 @@ describe('console sign-in (WP-52)', () => {
   it('ends sessions: idle, absolute and logout', async () => {
     const name = `s${rnd()}`;
     await seedStaff(name, ['platform_admin']);
-    const ok = (cookie: string) => call('/admin/v1/staff', { headers: { cookie } });
+    const ok = (cookie: string) => call('/admin/v1/tenants', { headers: { cookie } });
 
     const idle = await signIn(name, 'staff');
     expect((await ok(idle.cookie)).status).toBe(200);
@@ -259,10 +255,9 @@ describe('console sign-in (WP-52)', () => {
     const name = `s${rnd()}`;
     await seedStaff(name, ['platform_admin']);
     const s = await signIn(name, 'staff');
-    await env.DB.prepare("UPDATE staff_members SET status = 'disabled' WHERE user_id = ?")
-      .bind(`user_${name}`)
-      .run();
-    const r = await call('/admin/v1/staff', { headers: { cookie: s.cookie } });
+    // Taken away on login's /admin/team: the next request already knows.
+    await authz().testGive(`user_${name}`, null, []);
+    const r = await call('/admin/v1/tenants', { headers: { cookie: s.cookie } });
     expect(r.status).toBe(403);
   });
 });

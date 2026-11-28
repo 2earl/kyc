@@ -5,7 +5,8 @@ import { systemClock } from '../adapters/system';
 import { b64u, safeEqual, sha256 } from '../crypto';
 import { type AppEnv, problem } from '../http';
 import { LIMITS, hit, ipKey } from '../limits';
-import { staffRolesOf } from './staff';
+import { memberRole, orgs, permissionsOf, staffLabels } from '../authz';
+import { staffPermissionsOf } from './staff';
 import { type Area, createSession, csrfOk, destroySession, isUnsafe, readSession } from './session';
 
 /**
@@ -21,7 +22,7 @@ export const CONSOLE_SCOPE = 'kyc:console';
 /** A staff sign-in must show a second factor verified this recently. */
 export const AAL2_FRESH_S = 300;
 const LOGIN_COOKIE = 'kyc_login'; // __Host-kyc_login: state + PKCE verifier, ten minutes
-const SAFE_NEXT = /^\/(console|admin|backoffice)(\/[A-Za-z0-9._~/-]*)?$/;
+const SAFE_NEXT = /^\/(console|admin|backoffice|join|signup)(\/[A-Za-z0-9._~/-]*)?$/;
 const DEFAULT_NEXT = '/console/me';
 
 export const consoleAuth = new Hono<AppEnv>();
@@ -182,7 +183,11 @@ consoleAuth.get('/callback', async (c) => {
 
   const aal2At = toSeconds(v.props?.aal2At);
   if (pending.a === 'staff') {
-    if (!(await staffRolesOf(c.env, v.userId))) return fail('not_staff');
+    try {
+      if (!(await staffPermissionsOf(c.env, v.userId, aal2At))) return fail('not_staff');
+    } catch {
+      return fail('auth_unavailable');
+    }
     if (aal2At === null || now - aal2At > AAL2_FRESH_S) return fail('second_factor_required');
   }
   await createSession(c, v.userId, pending.a, aal2At, now);
@@ -205,20 +210,23 @@ async function validate(env: Env, token: string): Promise<Validated | null> {
 consoleAuth.get('/me', async (c) => {
   const s = await readSession(c, systemClock.now());
   if (!s) return problem(c, 401, 'missing_token');
-  const staff = s.area === 'staff' ? await staffRolesOf(c.env, s.userId) : null;
-  const tenants = await c.env.DB.prepare(
-    `SELECT m.tenant_id AS id, m.role, t.status FROM tenant_members m
-     JOIN tenants t ON t.id = m.tenant_id WHERE m.user_id = ? ORDER BY m.tenant_id`,
-  )
-    .bind(s.userId)
-    .all<{ id: string; role: string; status: string }>();
+  let staff: Set<string> | null = null;
+  let tenants: { id: string; name: string; role: string; status: string }[] = [];
+  try {
+    if (s.area === 'staff') staff = await staffPermissionsOf(c.env, s.userId, s.aal2At);
+    else tenants = await memberTenants(c.env, s.userId, s.aal2At);
+  } catch {
+    return problem(c, 503, 'auth_unavailable');
+  }
   const people = await profilesOf(c.env, [s.userId]);
   return c.json({
     user_id: s.userId,
     ...personFields(people, s.userId),
     area: s.area,
-    staff_roles: staff ?? [],
-    tenants: tenants.results,
+    staff_roles: staff ? staffLabels(staff) : [],
+    permissions: staff ? [...staff].sort() : [],
+    tenants,
+    login_origin: c.env.LOGIN_ORIGIN,
     csrf: s.csrf,
   });
 });
@@ -229,3 +237,34 @@ consoleAuth.post('/logout', async (c) => {
   await destroySession(c);
   return c.json({ ok: true });
 });
+
+/**
+ * The KYC customers a person belongs to, from login's memberships (CCR-12): organizations that
+ * are KYC tenants and where the person holds a KYC role. Role is for display only.
+ */
+async function memberTenants(
+  env: Env,
+  userId: string,
+  aal2At: number | null,
+): Promise<{ id: string; name: string; role: string; status: string }[]> {
+  const mine = await orgs(env).membershipsOf(userId);
+  if (mine.length === 0) return [];
+  const known = await env.DB.prepare(
+    `SELECT id, status FROM tenants WHERE id IN (${mine.map(() => '?').join(',')})`,
+  )
+    .bind(...mine.map((m) => m.orgId))
+    .all<{ id: string; status: string }>();
+  const out: { id: string; name: string; role: string; status: string }[] = [];
+  for (const t of known.results) {
+    const p = await permissionsOf(env, { type: 'user', id: userId }, t.id, { aal2At });
+    if (![...p.permissions].some((x) => x.startsWith('kyc:'))) continue;
+    const role = memberRole(p.roles) ?? 'member';
+    out.push({
+      id: t.id,
+      name: mine.find((m) => m.orgId === t.id)?.name ?? t.id,
+      role,
+      status: t.status,
+    });
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name));
+}

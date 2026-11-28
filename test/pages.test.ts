@@ -60,6 +60,6 @@ describe('capture pages', () => {
     if (res.status === 503) return;
     expect(res.status).toBe(200);
     expect(res.headers.get('content-security-policy')).toContain("script-src 'self'");
-    expect((await get('/admin/v1/staff')).status).toBe(401);
+    expect((await get('/admin/v1/tenants')).status).toBe(401);
   });
 });

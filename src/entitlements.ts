@@ -16,7 +16,7 @@ export interface ActivePlan {
   monthly_fee_minor: number;
   included_sessions: number;
   quota_mode: 'hard' | 'overage';
-  billing: 'invoice' | 'internal';
+  billing: 'invoice' | 'internal' | 'free' | 'self';
   features: PlanFeatures;
   prices: PlanPrices;
 }

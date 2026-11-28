@@ -105,6 +105,9 @@ pages.get('/', consoleIndex);
 pages.get('/console', consoleIndex);
 pages.get('/console/', consoleIndex);
 pages.get('/admin', consoleIndex);
+// Becoming a customer (CCR-13): the same console app, in its invitation and sign-up screens.
+pages.get('/join/:token', consoleIndex);
+pages.get('/signup', consoleIndex);
 pages.get('/admin/', consoleIndex);
 
 pages.get('/console-app/*', async (c) => {

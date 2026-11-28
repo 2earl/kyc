@@ -76,9 +76,13 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - A lawyer's view on criminal-record checks per customer type (COMPLIANCE §6a).
 - After WP-02: `MASTER_KEY` and `TURNSTILE_SECRET` secrets; first `terraform apply`.
 - Register the KYC resource server, scope `kyc:console` and the console client in login (its Apps page cannot fetch the client document until the Worker is deployed).
-- WP-40: the account must be on Workers Paid (Containers need it), and the `CLOUDFLARE_API_TOKEN`
-  of the `production` environment probably needs the Containers permission (edit) to push the
-  verifier image [Tahmin]. Without either, the deploy fails and the live version stays.
+- Done 2026-11-28: Workers Paid and the token's Containers permission (owner).
+- CCR-13: for PayPal, the Worker secrets `PAYPAL_SANDBOX_CLIENT_ID`, `PAYPAL_SANDBOX_CLIENT_SECRET`,
+  `PAYPAL_SANDBOX_WEBHOOK_ID` (and `PAYPAL_LIVE_*` later), and webhooks at PayPal pointing to
+  `https://kyc.2earl.com/payments/paypal/{sandbox,live}/webhook`. Without them development mode
+  uses the built-in test checkout.
+- CCR-13: the legal text of the service and processing agreement (WP-31); sign-up records version
+  `2026-11-28-draft`.
 
 ## Contract change requests
 
@@ -122,6 +126,15 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   `information@2earl.com` and weekdays 09:00–18:00 Istanbul time until the operator sets them.
   CONTRACTS.md §18.
 
+- CCR-12 (KYC_ON_LOGIN K1–K4, implemented 2026-11-28): customers are login organizations; staff
+  and customer roles are login's permissions; customers' servers use login service accounts;
+  `staff_members`, `tenant_members`, `tenant_clients` and `BOOTSTRAP_STAFF` are no longer read
+  (tables kept until a later migration drops them). CONTRACTS.md §19. K5 (organization deletion)
+  not done.
+- CCR-13 (owner request 2026-11-28, implemented): invitations by email, self-service sign-up with
+  plan choice (needs 2earl/login#101), public plans with currency and description, payments with
+  development mode (test checkout or PayPal sandbox) and PayPal live. CONTRACTS.md §20.
+
 ## Deviations from the design
 
 - WP-57 AC2 says a full queue refuses "document workflows only"; the limit also applies to
@@ -154,10 +167,11 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Notes for the next session
 
-251 tests pass; e2e passes. WP-40 code is in with `VERIFIER: "off"`: deploying it builds and pushes the
-verifier image but runs nothing. To turn it on: set `VERIFIER` to `on` after AC2 passes on synthetic
-faces (generated, never real) and a cold start is measured. The server never writes a presentation
-pass, so AL2 waits for a commercially licensed anti-spoofing model. Next: WP-28, WP-31, WP-32.
+CCR-12/13 are in (customers on login, invitations, sign-up, payments). Deploy login#101 before
+this; KYC needs login's `Authorization`, `OrganizationDirectory`, `OrganizationProvisioning`. The
+agreement customers accept is `2026-11-28-draft` linking 2earl.com/dpa: WP-31 must replace it.
+PayPal does not process payments for Turkish merchants or in TRY; decide the merchant entity before
+turning development mode off. WP-40 verifier still off. Next: K5, WP-31, WP-28.
 
 ## Console sign-in (WP-52), added 2026-11-28
 

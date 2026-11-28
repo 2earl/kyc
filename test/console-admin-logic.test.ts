@@ -24,7 +24,7 @@ describe('admin forms', () => {
 
   it('builds tenants the API accepts and refuses what it would refuse', () => {
     const ok = tenantBody({
-      id: ' emanet ',
+      id: ' org_emanet0001 ',
       displayName: 'Emanet',
       kind: 'internal',
       origins: 'https://emanet.example\nhttps://app.emanet.example:8443',
@@ -32,14 +32,15 @@ describe('admin forms', () => {
     expect(ok).toEqual({
       ok: true,
       body: {
-        id: 'emanet',
+        id: 'org_emanet0001',
         display_name: 'Emanet',
         kind: 'internal',
         allowed_origins: ['https://emanet.example', 'https://app.emanet.example:8443'],
       },
     });
-    const f = { id: 'emanet', displayName: 'E', kind: 'external', origins: '' };
-    expect(tenantBody({ ...f, id: 'Ab' })).toEqual({ ok: false, error: 'id' });
+    const f = { id: 'org_emanet0001', displayName: 'E', kind: 'external', origins: '' };
+    // A login organization only (CCR-12).
+    expect(tenantBody({ ...f, id: 'emanet' })).toEqual({ ok: false, error: 'id' });
     expect(tenantBody({ ...f, displayName: ' ' })).toEqual({ ok: false, error: 'display_name' });
     expect(tenantBody({ ...f, kind: 'free' })).toEqual({ ok: false, error: 'kind' });
     expect(tenantBody({ ...f, origins: 'http://plain.example' })).toEqual({

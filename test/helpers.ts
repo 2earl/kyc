@@ -43,17 +43,79 @@ export async function seedPlan(p: PlanSeed = {}) {
   return id;
 }
 
+/** login's permissions for KYC's staff roles (login services.ts KYC_AUTHZ, CCR-12). */
+export const STAFF_PERMISSIONS: Record<string, string[]> = {
+  platform_admin: [
+    'kyc:operator.read',
+    'kyc:operator.settings',
+    'kyc:people.search',
+    'kyc:tenants.read',
+    'kyc:tenants.manage',
+    'kyc:subscriptions.write',
+    'kyc:plans.read',
+  ],
+  finance: [
+    'kyc:operator.read',
+    'kyc:tenants.read',
+    'kyc:subscriptions.write',
+    'kyc:plans.read',
+    'kyc:plans.manage',
+    'kyc:statements.manage',
+  ],
+  compliance: ['kyc:operator.read', 'kyc:tenants.read', 'kyc:sensitive.approve'],
+  backoffice_reviewer: ['kyc:operator.read', 'kyc:tasks.review'],
+  sensitive_reviewer: ['kyc:operator.read', 'kyc:tasks.sensitive'],
+  backoffice_lead: ['kyc:operator.read', 'kyc:tasks.review', 'kyc:tasks.lead'],
+  support: ['kyc:operator.read', 'kyc:tenants.read'],
+};
+/** login's KYC organization roles (CCR-12). */
+export const MEMBER_PERMISSIONS: Record<string, string[]> = {
+  owner: [
+    'kyc:sessions.read',
+    'kyc:reviews.decide',
+    'kyc:config.write',
+    'kyc:usage.read',
+    'kyc:data.delete',
+  ],
+  admin: [
+    'kyc:sessions.read',
+    'kyc:reviews.decide',
+    'kyc:config.write',
+    'kyc:usage.read',
+    'kyc:data.delete',
+  ],
+  developer: ['kyc:sessions.read', 'kyc:config.write', 'kyc:usage.read'],
+  reviewer: ['kyc:sessions.read', 'kyc:reviews.decide'],
+  auditor: ['kyc:sessions.read', 'kyc:usage.read'],
+};
+
+interface AuthzStandIn {
+  testGive(
+    subject: string,
+    org: string | null,
+    permissions: string[],
+    roles?: string[],
+  ): Promise<void>;
+  testBind(client: string, org: string): Promise<void>;
+  testOrg(org: string, name: string): Promise<void>;
+  testDown(down: boolean): Promise<void>;
+  testCreated(): Promise<Record<string, unknown>[]>;
+}
+export const authz = () => (env as unknown as { AUTHZ: AuthzStandIn }).AUTHZ;
+
 /** Staff bearer: the test login stub turns `t:<x>:` into user id `user_<x>`. */
 export async function seedStaff(name: string, roles: string[]) {
-  await env.DB.prepare(
-    "INSERT INTO staff_members (user_id, roles, status, created_at, updated_at) VALUES (?, ?, 'active', ?, ?) ON CONFLICT (user_id) DO UPDATE SET roles = excluded.roles",
-  )
-    .bind(`user_${name}`, JSON.stringify(roles), now(), now())
-    .run();
+  const permissions = [...new Set(roles.flatMap((r) => STAFF_PERMISSIONS[r] ?? []))];
+  await authz().testGive(`user_${name}`, null, permissions);
   return { authorization: `Bearer t:${name}:` };
 }
 
-/** A tenant with a default workflow and one OAuth client mapped to it. */
+/** A person with a KYC role in the customer's organization. */
+export async function seedMember(tenant: string, userId: string, role: string) {
+  await authz().testGive(userId, tenant, MEMBER_PERMISSIONS[role] ?? [], [`kyc:${role}`]);
+}
+
+/** A tenant (a login organization) with a default workflow and one service account. */
 export async function seedTenant(
   opts: {
     client?: string;
@@ -75,10 +137,16 @@ export async function seedTenant(
     env.DB.prepare(
       "INSERT INTO workflows (id, tenant_id, name, is_default, policy, created_at, updated_at) VALUES (?, ?, 'default', 1, ?, ?, ?)",
     ).bind(wfl, tenant, JSON.stringify(opts.policy ?? {}), now(), now()),
-    env.DB.prepare(
-      'INSERT INTO tenant_clients (client_id, tenant_id, sandbox, created_at) VALUES (?, ?, ?, ?)',
-    ).bind(client, tenant, opts.sandbox ? 1 : 0, now()),
   ]);
+  // The client is a service account of the organization (CCR-12).
+  await authz().testBind(client, tenant);
+  await authz().testOrg(tenant, 'Test Bank');
+  if (opts.sandbox)
+    await env.DB.prepare(
+      'INSERT INTO sandbox_service_accounts (service_account_id, tenant_id, created_at) VALUES (?, ?, ?)',
+    )
+      .bind(`sa_${client}`, tenant, now())
+      .run();
   // Entitlements: every seeded tenant has an internal, effectively unlimited plan unless asked not to.
   if (opts.plan !== null) {
     const plan = await seedPlan(opts.plan ?? {});
@@ -110,3 +178,67 @@ export const ALL_SCOPES = [
 export const bearer = (client: string, scopes: string[] = ALL_SCOPES) => ({
   authorization: `Bearer t:${client}:${scopes.join(',')}`,
 });
+
+// ── Console sessions (the customer dashboard, CCR-12) ───────────────────────────────────────
+const HOST = 'https://kyc.2earl.com';
+const ISS = 'https://login.2earl.com';
+function jar(res: Response): string {
+  return res.headers
+    .getSetCookie()
+    .filter((c) => !/Max-Age=0/i.test(c) && !/=;/.test(c))
+    .map((c) => c.split(';')[0])
+    .join('; ');
+}
+/** Signs in through the console's code flow against the login stand-in (`user_<name>`). */
+export async function consoleSignIn(name: string, area: 'staff' | 'tenant') {
+  const { app } = await import('../src/app');
+  const call = (path: string, init: RequestInit = {}) => app.request(`${HOST}${path}`, init, env);
+  const r1 = await call(`/console/login?area=${area}&next=/console`);
+  const state = new URL(r1.headers.get('location') ?? '').searchParams.get('state') ?? '';
+  const code = encodeURIComponent(`c:${name}:kyc:console,aal2`);
+  const r2 = await call(
+    `/console/callback?code=${code}&state=${state}&iss=${encodeURIComponent(ISS)}`,
+    { headers: { cookie: jar(r1) } },
+  );
+  const cookie = jar(r2);
+  const me = (await (await call('/console/me', { headers: { cookie } })).json()) as {
+    csrf: string;
+  };
+  return { cookie, csrf: me.csrf };
+}
+/** A member of the customer with this KYC role, signed in to the dashboard. */
+export async function memberSession(tenant: string, role: string) {
+  const name = `${role}_${Math.random().toString(36).slice(2, 8)}`;
+  await seedMember(tenant, `user_${name}`, role);
+  const s = await consoleSignIn(name, 'tenant');
+  return {
+    ...s,
+    user: `user_${name}`,
+    /** Headers for a state-changing JSON request with this session. */
+    write: {
+      cookie: s.cookie,
+      origin: HOST,
+      'x-csrf-token': s.csrf,
+      'content-type': 'application/json',
+    },
+  };
+}
+/** The customer's review API through the dashboard (people review, not servers). */
+export async function reviewCall(
+  tenant: string,
+  s: { cookie: string; write: Record<string, string> },
+  path: string,
+  method = 'GET',
+  body?: unknown,
+) {
+  const { app } = await import('../src/app');
+  return app.request(
+    `${HOST}/console/v1/t/${tenant}/reviews${path}`,
+    {
+      method,
+      headers: method === 'GET' ? { cookie: s.cookie } : s.write,
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    },
+    env,
+  );
+}

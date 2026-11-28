@@ -14,6 +14,7 @@ import {
   Workflow,
 } from 'lucide';
 import { type Api, ApiProblem, type Me } from './api';
+import { devBanner, money, planPicker, type PublicInfo } from './onboarding';
 import { h } from './dom';
 import type { T } from './i18n';
 import {
@@ -720,7 +721,7 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
 async function teamTab(ctx: DashCtx, base: string): Promise<Node[]> {
   const { t } = ctx;
   const r = await ctx.api.get<{
-    data: (PersonView & { role: string; created_at: number })[];
+    data: (PersonView & { role: string; created_at: number | null })[];
   }>(`${base}/members`);
   return [
     pageHeader({ title: t('d_team'), subtitle: t('d_lead_team') }),
@@ -736,12 +737,26 @@ async function teamTab(ctx: DashCtx, base: string): Promise<Node[]> {
         h(
           'span',
           { class: 'mono muted' },
-          new Date(m.created_at * 1000).toISOString().slice(0, 10),
+          m.created_at ? new Date(m.created_at * 1000).toISOString().slice(0, 10) : '–',
         ),
       ]),
       emptyState({ icon: Users, title: t('a_none') }),
     ),
-    h('p', { class: 'muted note' }, t('d_teamNote')),
+    h(
+      'p',
+      { class: 'muted note' },
+      t('d_teamNote'),
+      ' ',
+      h(
+        'a',
+        {
+          href: `${ctx.me.login_origin}/orgs/${encodeURIComponent(ctx.route[0] ?? '')}`,
+          target: '_blank',
+          rel: 'noopener',
+        },
+        t('d_team_on_login'),
+      ),
+    ),
   ];
 }
 
@@ -797,6 +812,7 @@ async function planTab(ctx: DashCtx, base: string): Promise<Node[]> {
   };
   return [
     pageHeader({ title: t('d_plan'), subtitle: t('d_lead_plan') }),
+    ...(await billingSection(ctx, base)),
     plan
       ? h(
           'div',
@@ -846,6 +862,184 @@ async function planTab(ctx: DashCtx, base: string): Promise<Node[]> {
   ];
 }
 
+// ── Billing: the customer's own plan and payments (CCR-13) ───────────────────────────────
+interface Billing {
+  tenant: { status: string; kind: string; source: string } | null;
+  active: BillingSub | null;
+  pending: BillingSub | null;
+  open_checkout: { id: string; provider: string; amount_minor: number; currency: string } | null;
+  may_change: boolean;
+  payments: PublicInfo['payments'];
+}
+interface BillingSub {
+  plan_id: string;
+  name: string;
+  billing: string;
+  payment_provider: string | null;
+  payment_status: string;
+  current_period_end: number | null;
+  monthly_fee_minor: number;
+  currency: string;
+}
+async function billingSection(ctx: DashCtx, base: string): Promise<Node[]> {
+  const { t, api } = ctx;
+  const [b, info] = await Promise.all([
+    api.get<Billing>(`${base}/billing`),
+    api.get<PublicInfo>('/console/v1/plans'),
+  ]);
+  const outcome = /[?&]checkout=([a-z]+)/.exec(location.hash)?.[1];
+  const notice =
+    outcome === 'paid'
+      ? h('div', { class: 'alert success', role: 'status' }, t('b_paid'))
+      : outcome === 'cancelled' || outcome === 'failed'
+        ? h('div', { class: 'alert warning', role: 'status' }, t('b_not_paid'))
+        : outcome === 'open'
+          ? h('div', { class: 'alert info', role: 'status' }, t('b_waiting'))
+          : null;
+  const sub = b.active;
+  const status = sub
+    ? sub.billing === 'self'
+      ? t(`b_pay_${sub.payment_status}`)
+      : t(`b_billing_${sub.billing}`)
+    : t('b_none');
+  const rows: [string, Node | string][] = sub
+    ? [
+        [t('a_plan'), sub.name],
+        [
+          t('d_fee'),
+          sub.monthly_fee_minor === 0 ? t('o_free') : money(sub.monthly_fee_minor, sub.currency),
+        ],
+        [t('b_status'), status],
+        ...(sub.current_period_end
+          ? ([
+              [
+                t('b_period_end'),
+                new Date(sub.current_period_end * 1000).toISOString().slice(0, 10),
+              ],
+            ] as [string, string][])
+          : []),
+      ]
+    : [[t('b_status'), status]];
+  const continueBtn =
+    b.open_checkout && b.open_checkout.provider === 'dev'
+      ? linkButton(
+          t('b_continue_payment'),
+          `#/${ctx.route[0] ?? ''}/checkout/${b.open_checkout.id}`,
+        )
+      : null;
+  let choice: string | null = null;
+  const out = h('p', { class: 'form-error', role: 'alert', hidden: true });
+  const change = button(t('b_change_plan'), { kind: 'secondary' });
+  change.addEventListener('click', () => {
+    if (choice === null) return;
+    change.disabled = true;
+    api.post<{ checkout_url: string | null }>(`${base}/billing/plan`, { plan_id: choice }).then(
+      (r) => {
+        if (r.checkout_url) location.assign(r.checkout_url);
+        else {
+          toast(t('a_saved'));
+          ctx.go(location.hash.replace(/\?.*$/, ''));
+        }
+      },
+      (e: unknown) => {
+        change.disabled = false;
+        out.textContent = fail(t, e);
+        out.hidden = false;
+      },
+    );
+  });
+  const others = info.data.filter((p) => p.id !== sub?.plan_id);
+  const nodes: (Node | null)[] = [
+    notice,
+    devBanner(t, b.payments),
+    b.tenant?.status === 'pending'
+      ? h('div', { class: 'alert info' }, t(b.pending ? 'b_pending_pay' : 'b_pending_setup'))
+      : null,
+    h(
+      'div',
+      { class: 'grid-cards' },
+      card(
+        t('b_subscription'),
+        [
+          facts(rows),
+          b.pending
+            ? h('p', { class: 'muted' }, t('b_pending_plan').replace('{plan}', b.pending.name))
+            : '',
+        ],
+        continueBtn ? [continueBtn] : [],
+      ),
+    ),
+    b.may_change && others.length > 0
+      ? h(
+          'section',
+          { class: 'card' },
+          h('header', { class: 'card-head' }, h('h2', {}, t('b_other_plans'))),
+          h(
+            'div',
+            { class: 'card-body' },
+            planPicker(t, others, null, (id) => (choice = id)),
+            h('div', { class: 'form-foot' }, out, change),
+          ),
+        )
+      : null,
+  ];
+  return nodes.filter((n): n is Node => n !== null);
+}
+
+/** The test checkout of development mode: no money moves; the owner picks the answer. */
+async function checkoutPage(ctx: DashCtx, base: string, id: string): Promise<Node[]> {
+  const { t, api } = ctx;
+  const co = await api.get<{
+    id: string;
+    status: string;
+    provider: string;
+    amount_minor: number;
+    currency: string;
+    plan_name: string;
+  }>(`${base}/checkouts/${encodeURIComponent(id)}`);
+  const back = `#/${ctx.route[0] ?? ''}/plan`;
+  if (co.provider !== 'dev' || co.status !== 'open')
+    return [
+      pageHeader({ title: t('b_checkout') }),
+      h('div', { class: 'alert info' }, t(`b_checkout_${co.status}`)),
+      linkButton(t('b_back_to_plan'), back, { kind: 'secondary' }),
+    ];
+  const out = h('p', { class: 'form-error', role: 'alert', hidden: true });
+  const answer = (outcome: 'paid' | 'failed') => () => {
+    api.post(`${base}/checkouts/${encodeURIComponent(id)}/complete`, { outcome }).then(
+      () => {
+        // A new page: the organization may have just gone live, so who-am-I is read again.
+        location.replace(`/console?r=${String(Date.now())}${back}?checkout=${outcome}`);
+      },
+      (e: unknown) => {
+        out.textContent = fail(t, e);
+        out.hidden = false;
+      },
+    );
+  };
+  const pay = button(t('b_test_pay'), { kind: 'primary' });
+  pay.addEventListener('click', answer('paid'));
+  const decline = button(t('b_test_fail'), { kind: 'secondary' });
+  decline.addEventListener('click', answer('failed'));
+  return [
+    pageHeader({ title: t('b_checkout'), subtitle: t('b_checkout_lead') }),
+    h(
+      'div',
+      { class: 'alert warning', role: 'note' },
+      h('strong', {}, t('o_dev_title')),
+      ' ',
+      t('o_dev_test'),
+    ),
+    card(null, [
+      facts([
+        [t('a_plan'), co.plan_name],
+        [t('b_amount'), `${money(co.amount_minor, co.currency)} / ${t('o_month')}`],
+      ]),
+      h('div', { class: 'form-foot' }, out, decline, pay),
+    ]),
+  ];
+}
+
 // ── Router ───────────────────────────────────────────────────────────────────────────────────
 export async function renderDashboard(ctx: DashCtx): Promise<void> {
   const { t, me } = ctx;
@@ -878,7 +1072,7 @@ export async function renderDashboard(ctx: DashCtx): Promise<void> {
                 h(
                   'span',
                   { class: 'area-text' },
-                  h('strong', {}, x.id),
+                  h('strong', {}, x.name),
                   h('span', {}, t(`d_role_${x.role}`)),
                 ),
               )
@@ -889,7 +1083,7 @@ export async function renderDashboard(ctx: DashCtx): Promise<void> {
                 h(
                   'span',
                   { class: 'area-text' },
-                  h('strong', {}, x.id),
+                  h('strong', {}, x.name),
                   h('span', {}, t('d_tenantInactive')),
                 ),
               ),
@@ -898,13 +1092,27 @@ export async function renderDashboard(ctx: DashCtx): Promise<void> {
     );
     return;
   }
-  if (tenant.status !== 'active') {
+  const base = `/console/v1/t/${encodeURIComponent(tenant.id)}`;
+  if (tabWanted === 'checkout' && id) {
+    ctx.root.replaceChildren(
+      ...(await checkoutPage(ctx, base, id).catch((e: unknown) => [
+        h('div', { class: 'alert danger', role: 'alert' }, fail(t, e)),
+      ])),
+    );
+    return;
+  }
+  if (tenant.status === 'suspended') {
     ctx.root.replaceChildren(h('div', { class: 'alert danger' }, t('d_tenantInactive')));
     return;
   }
   const tabs = dashTabs(tenant.role);
-  const tab = tabs.includes(tabWanted ?? '') ? (tabWanted ?? 'overview') : 'overview';
-  const base = `/console/v1/t/${encodeURIComponent(tenant.id)}`;
+  // A customer that is not live yet sets up its plan first; the rest opens once it is live.
+  const tab =
+    tenant.status !== 'active'
+      ? 'plan'
+      : tabs.includes(tabWanted ?? '')
+        ? (tabWanted ?? 'overview')
+        : 'overview';
   const redraw = () => void renderDashboard(ctx);
   let body: Node[];
   try {

@@ -25,19 +25,24 @@ import { type DashCtx, renderDashboard } from './dashboard';
 import { h } from './dom';
 import { type Lang, pickLang, strings } from './i18n';
 import { dashTabs } from './logic';
+import { renderJoin, renderSignup } from './onboarding';
 import { icon, initialsOf, mark } from './ui';
 
 /** One app, three areas: the customer dashboard, staff administration and the back office. */
-type Area = 'home' | 'dashboard' | 'admin' | 'backoffice';
-type Place = Exclude<Area, 'home'>;
+type Area = 'home' | 'dashboard' | 'admin' | 'backoffice' | 'join' | 'signup';
+type Place = Exclude<Area, 'home' | 'join' | 'signup'>;
 const AREA: Area =
   location.pathname === '/'
     ? 'home'
-    : location.pathname.startsWith('/admin')
-      ? 'admin'
-      : location.pathname.startsWith('/backoffice')
-        ? 'backoffice'
-        : 'dashboard';
+    : location.pathname.startsWith('/join/')
+      ? 'join'
+      : location.pathname === '/signup'
+        ? 'signup'
+        : location.pathname.startsWith('/admin')
+          ? 'admin'
+          : location.pathname.startsWith('/backoffice')
+            ? 'backoffice'
+            : 'dashboard';
 const BACKOFFICE_ROLES = ['backoffice_reviewer', 'sensitive_reviewer', 'backoffice_lead'];
 const AREA_PATH: Record<Place, string> = {
   dashboard: '/console',
@@ -86,7 +91,12 @@ const api = new Api();
 const appEl = document.getElementById('app');
 if (!appEl) throw new Error('no root');
 const app: HTMLElement = appEl;
-document.title = AREA === 'home' ? '2earl KYC' : `${t(AREA_LABEL[AREA])} · 2earl KYC`;
+document.title =
+  AREA === 'home'
+    ? '2earl KYC'
+    : AREA === 'join' || AREA === 'signup'
+      ? `${t(AREA === 'join' ? 'o_join_title_plain' : 'o_signup_title')} · 2earl KYC`
+      : `${t(AREA_LABEL[AREA])} · 2earl KYC`;
 
 const go = (hash: string) => {
   if (location.hash === hash) void route();
@@ -161,6 +171,8 @@ const sidebar = h('aside', { class: 'sidebar' });
 const hashParts = () =>
   location.hash
     .replace(/^#\/?/, '')
+    // `?checkout=…` after the path is a message for the page, not part of the route.
+    .replace(/\?.*$/, '')
     .split('/')
     .filter((x) => x !== '');
 
@@ -390,7 +402,11 @@ function gateFrame(wide: boolean, ...body: (Node | null)[]): void {
 function gate(title: string, lead: string, ...body: (Node | null)[]): void {
   gateFrame(
     false,
-    h('div', { class: 'gate-icon' }, icon(AREA_ICON[AREA as Place], 20)),
+    h(
+      'div',
+      { class: 'gate-icon' },
+      icon(AREA_ICON[(AREA in AREA_ICON ? AREA : 'dashboard') as Place], 20),
+    ),
     h('h1', {}, title),
     h('p', { class: 'gate-lead' }, lead),
     errorLine(),
@@ -428,15 +444,60 @@ function home(): void {
   );
 }
 
+/** Invitation (`/join/<link>`) and sign-up (`/signup`): one page each, outside the shell. */
+async function onboard(): Promise<void> {
+  const here = location.pathname;
+  const title = t(AREA === 'join' ? 'o_join_title_plain' : 'o_signup_title');
+  const primary = (href: string, label: string) =>
+    h('a', { class: 'btn primary block', href }, label);
+  if (!me) {
+    gate(
+      title,
+      t(AREA === 'join' ? 'o_join_sign_in' : 'o_signup_sign_in'),
+      primary(signInHref('tenant', here), t('o_sign_in_continue')),
+    );
+    return;
+  }
+  if (me.area !== 'tenant') {
+    gate(
+      title,
+      t('g_staff_in_console'),
+      primary(signInHref('tenant', here), t('g_sign_in_member')),
+    );
+    return;
+  }
+  const page = h('div', { class: 'onboard' }, h('div', { class: 'loading' }, t('s_loading')));
+  gateFrame(true, page);
+  try {
+    if (AREA === 'join') {
+      const token = here.slice('/join/'.length);
+      await renderJoin(page, api, t, token, signOutButton);
+    } else await renderSignup(page, api, t);
+  } catch (e) {
+    page.replaceChildren(
+      h(
+        'div',
+        { class: 'alert danger', role: 'alert' },
+        `${t('failed')}: ${e instanceof ApiProblem ? e.code : 'error'}`,
+      ),
+    );
+  }
+}
+
 async function boot(): Promise<void> {
   me = await api.me().catch(() => null);
   if (AREA === 'home') {
     home();
     return;
   }
-  const title = t(AREA_LABEL[AREA]);
-  const wantStaff = AREA !== 'dashboard';
-  const next = AREA_PATH[AREA];
+  if (AREA === 'join' || AREA === 'signup') {
+    await onboard();
+    return;
+  }
+  const place: Place = AREA;
+  const title = t(AREA_LABEL[place]);
+  const wantStaff = place !== 'dashboard';
+  const next = AREA_PATH[place];
   const primary = (href: string, label: string) =>
     h('a', { class: 'btn primary block', href }, label);
   if (!me) {

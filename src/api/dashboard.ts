@@ -2,8 +2,10 @@ import { Hono, type MiddlewareHandler } from 'hono';
 import { personFields, profilesOf } from '../people';
 import { systemClock } from '../adapters/system';
 import { csrfOk, isUnsafe, readSession } from '../auth/session';
-import type { Role, Scope } from '../contracts';
+import { AuthzUnavailable, browserScopes, orgPeople, permissionsOf } from '../authz';
+import { TENANT_ID } from './admin';
 import { type AppEnv, problem } from '../http';
+import { billing } from './billing';
 import { data } from './data';
 import { review } from './review';
 import { sessions } from './sessions';
@@ -12,20 +14,11 @@ import { usage, workflows } from './workflows';
 
 /**
  * The customer dashboard's API (WP-55): the same handlers as `/v1`, reached with the console
- * cookie instead of a bearer token. The member's role decides the scopes. A browser session never
- * gets identity, evidence or session-creation scopes: people see those through the review screen
- * (which checks the role itself) or through their own integration, not through lists.
+ * cookie instead of a bearer token. The person's KYC permissions in the organization, from login
+ * (CCR-12), decide the scopes. A browser session never gets identity, evidence or
+ * session-creation scopes: people see those through the review screen (which checks
+ * `kyc:reviews.decide` itself) or through their own integration, not through lists.
  */
-export const ROLE_SCOPES: Record<Role, readonly Scope[]> = {
-  owner: ['kyc:sessions.read', 'kyc:config.write', 'kyc:usage.read', 'kyc:data.delete'],
-  admin: ['kyc:sessions.read', 'kyc:config.write', 'kyc:usage.read', 'kyc:data.delete'],
-  developer: ['kyc:sessions.read', 'kyc:config.write', 'kyc:usage.read'],
-  reviewer: ['kyc:sessions.read'],
-  auditor: ['kyc:sessions.read', 'kyc:usage.read'],
-};
-
-const TENANT = /^[a-z0-9][a-z0-9_-]{2,63}$/;
-
 export const requireMember: MiddlewareHandler<AppEnv> = async (c, next) => {
   const s = await readSession(c, systemClock.now());
   if (!s) return problem(c, 401, 'missing_token');
@@ -33,22 +26,35 @@ export const requireMember: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (s.area !== 'tenant') return problem(c, 403, 'not_member');
   if (isUnsafe(c.req.method) && !csrfOk(c, s)) return problem(c, 403, 'csrf');
   const tenantId = c.req.param('tenant') ?? '';
-  if (!TENANT.test(tenantId)) return problem(c, 403, 'not_member');
-  const m = await c.env.DB.prepare(
-    `SELECT m.role, t.status FROM tenant_members m JOIN tenants t ON t.id = m.tenant_id
-     WHERE m.tenant_id = ? AND m.user_id = ?`,
-  )
-    .bind(tenantId, s.userId)
-    .first<{ role: Role; status: string }>();
+  if (!TENANT_ID.test(tenantId)) return problem(c, 403, 'not_member');
+  const t = await c.env.DB.prepare('SELECT status FROM tenants WHERE id = ?')
+    .bind(tenantId)
+    .first<{ status: string }>();
   // Same answer for "no such tenant" and "not yours".
-  if (!m) return problem(c, 403, 'not_member');
-  if (m.status !== 'active') return problem(c, 403, 'tenant_not_active');
+  if (!t) return problem(c, 403, 'not_member');
+  let p: ReadonlySet<string>;
+  let roles: string[];
+  try {
+    const a = await permissionsOf(c.env, { type: 'user', id: s.userId }, tenantId, {
+      aal2At: s.aal2At,
+    });
+    p = a.permissions;
+    roles = a.roles;
+  } catch (e) {
+    if (e instanceof AuthzUnavailable) return problem(c, 503, 'auth_unavailable');
+    throw e;
+  }
+  if (![...p].some((x) => x.startsWith('kyc:'))) return problem(c, 403, 'not_member');
+  // A pending customer may set up and pay; only live use needs an active tenant (sessions).
+  if (t.status === 'suspended') return problem(c, 403, 'tenant_not_active');
   c.set('tenantId', tenantId);
   c.set('userId', s.userId);
   // Audit lines from shared handlers read `client:<clientId>`; this keeps the person visible.
   c.set('clientId', `console:${s.userId}`);
   c.set('sandbox', false);
-  c.set('scopes', ROLE_SCOPES[m.role]);
+  c.set('scopes', browserScopes(p));
+  c.set('permissions', p);
+  c.set('memberRoles', roles);
   await next();
 };
 
@@ -98,20 +104,29 @@ dashboard.get('/overview', async (c) => {
   });
 });
 
-/** The team as the operator set it up. Changes go through the operator in v1 (ADMIN §9). */
+/** The organization's people as login has them. Changes happen on login (CCR-12). */
 dashboard.get('/members', async (c) => {
-  const rows = await c.env.DB.prepare(
-    'SELECT user_id, role, created_at FROM tenant_members WHERE tenant_id = ? ORDER BY created_at',
-  )
-    .bind(c.get('tenantId'))
-    .all<{ user_id: string; role: string; created_at: number }>();
+  let list: { userId: string; role: string }[] | null;
+  try {
+    list = await orgPeople(c.env, c.get('tenantId'));
+  } catch {
+    return problem(c, 503, 'auth_unavailable');
+  }
   const people = await profilesOf(
     c.env,
-    rows.results.map((r) => r.user_id),
+    (list ?? []).map((m) => m.userId),
   );
-  return c.json({ data: rows.results.map((r) => ({ ...r, ...personFields(people, r.user_id) })) });
+  return c.json({
+    data: (list ?? []).map((m) => ({
+      user_id: m.userId,
+      role: m.role,
+      created_at: null,
+      ...personFields(people, m.userId),
+    })),
+  });
 });
 
+dashboard.route('/', billing);
 dashboard.route('/sessions', sessions);
 dashboard.route('/reviews', review);
 dashboard.route('/workflows', workflows);

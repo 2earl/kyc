@@ -25,6 +25,9 @@
     // MASTER_KEY: base64url 32 bytes, or JSON {"1":"...","2":"..."}; the highest version seals.
     // TURNSTILE_SECRET: Cloudflare Turnstile secret key for the capture app.
     "required": ["MASTER_KEY", "TURNSTILE_SECRET"],
+    // Optional (CCR-13), entered by the owner when PayPal is used:
+    // PAYPAL_SANDBOX_CLIENT_ID, PAYPAL_SANDBOX_CLIENT_SECRET, PAYPAL_SANDBOX_WEBHOOK_ID,
+    // PAYPAL_LIVE_CLIENT_ID, PAYPAL_LIVE_CLIENT_SECRET, PAYPAL_LIVE_WEBHOOK_ID.
   },
 
   // The IDs are set after the first terraform apply (infra/README.md). EU jurisdiction.
@@ -83,12 +86,24 @@
   "services": [
     { "binding": "AUTH_SERVER", "service": "login" },
     { "binding": "PEOPLE", "service": "login", "entrypoint": "KycDirectory" },
+    // Who may do what (CCR-12): customers are login organizations; staff and customer roles
+    // live there. ORGS lists a person's organizations; PROVISION creates one for an invited or
+    // self-registering customer.
+    {
+      "binding": "AUTHZ",
+      "service": "login",
+      "entrypoint": "Authorization",
+      "props": { "service": "kyc" },
+    },
+    { "binding": "ORGS", "service": "login", "entrypoint": "OrganizationDirectory" },
+    { "binding": "PROVISION", "service": "login", "entrypoint": "OrganizationProvisioning" },
   ],
+
+  // Invitations to become a customer (CCR-13), from the address login also sends from.
+  "send_email": [{ "name": "MAILER", "allowed_sender_addresses": ["noreply@2earl.com"] }],
 
   "vars": {
     "ORIGIN": "https://kyc.2earl.com",
-    // Login user id of the first platform admin; only used while staff_members is empty.
-    "BOOTSTRAP_STAFF": "",
     "RESOURCE": "https://kyc.2earl.com",
     // Where console sign-in sends the browser (login is the authorization server).
     "LOGIN_ORIGIN": "https://login.2earl.com",

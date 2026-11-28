@@ -188,15 +188,17 @@ export function drawer(p: {
   title: string;
   description?: string;
   body: Child[];
-  submitLabel: string;
+  /** Without a submit label and handler the drawer only shows something (no filled button). */
+  submitLabel?: string;
   cancelLabel: string;
   /** `danger` for an action that cannot be undone: outlined, never filled (theme principle 5). */
   submitKind?: 'primary' | 'danger';
   /** Resolves to an error text to show, or null when done. */
-  onSubmit: () => Promise<string | null>;
+  onSubmit?: () => Promise<string | null>;
 }): () => void {
   const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
-  const submit = button(p.submitLabel, { kind: p.submitKind ?? 'primary', type: 'submit' });
+  const onSubmit = p.onSubmit;
+  const submit = button(p.submitLabel ?? '', { kind: p.submitKind ?? 'primary', type: 'submit' });
   const dialog = h('dialog', { class: 'drawer', 'aria-label': p.title });
   const close = () => {
     dialog.close();
@@ -208,8 +210,9 @@ export function drawer(p: {
       class: 'drawer-form',
       onsubmit: (e) => {
         e.preventDefault();
+        if (!onSubmit) return;
         submit.disabled = true;
-        void p.onSubmit().then(
+        void onSubmit().then(
           (err) => {
             submit.disabled = false;
             if (err === null) close();
@@ -240,7 +243,12 @@ export function drawer(p: {
       ),
     ),
     h('div', { class: 'drawer-body' }, ...p.body, error),
-    h('footer', { class: 'drawer-foot' }, button(p.cancelLabel, { onClick: close }), submit),
+    h(
+      'footer',
+      { class: 'drawer-foot' },
+      button(p.cancelLabel, { onClick: close }),
+      onSubmit ? submit : null,
+    ),
   );
   dialog.append(form);
   dialog.addEventListener('close', () => dialog.remove());

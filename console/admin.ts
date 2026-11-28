@@ -14,6 +14,7 @@ import {
 } from 'lucide';
 import { type Api, ApiProblem, type Me } from './api';
 import { h } from './dom';
+import { money as formatMoney } from './onboarding';
 import type { T } from './i18n';
 import {
   LEGAL_FIELDS,
@@ -34,6 +35,8 @@ import {
   type Tone,
   badge,
   button,
+  card,
+  facts,
   dataTable,
   drawer,
   emptyState,
@@ -72,6 +75,8 @@ interface Plan {
   code: string;
   version: number;
   name: string;
+  currency: string;
+  public: boolean;
   monthly_fee_minor: number;
   included_sessions: number;
   status: string;
@@ -316,39 +321,37 @@ async function tenantsTab(ctx: AdminCtx): Promise<Node[]> {
         ),
     );
   };
+  /** One of the customer's login service accounts, for sandbox sessions only (CCR-12). */
   const client = (x: Tenant) => {
-    const cid = text('client_id', '', { spellcheck: 'false' });
+    const sa = text('service_account_id', '', { spellcheck: 'false', placeholder: 'sa_…' });
     openDrawer(
       ctx,
-      `${t('a_client')}: ${x.display_name}`,
-      t('a_client_hint'),
-      [field('client_id', cid)],
+      `${t('a_sandbox_sa')}: ${x.display_name}`,
+      t('a_sandbox_sa_hint'),
+      [field(t('a_service_account'), sa)],
       t('a_save'),
       () => {
-        const v = cid.value.trim();
+        const v = sa.value.trim();
         return run(
           ctx,
-          v === '' ? { ok: false, error: 'client_id' } : { ok: true, body: { client_id: v } },
-          (b) => api.post(`/admin/v1/tenants/${x.id}/clients`, b),
+          /^sa_[A-Za-z0-9_-]{8,40}$/.test(v)
+            ? { ok: true, body: {} }
+            : { ok: false, error: 'service_account_id' },
+          () => api.put(`/admin/v1/tenants/${x.id}/sandbox-accounts/${encodeURIComponent(v)}`, {}),
           t('a_saved'),
         );
       },
     );
   };
 
+  /** The organization's people as login has them; changes happen on login (CCR-12). */
   const members = async (x: Tenant) => {
     const list = await api.get<{ data: Member[] }>(`/admin/v1/tenants/${x.id}/members`);
-    const picker = personPicker(searchPeople(api), t);
-    const role = select(
-      'role',
-      MEMBER_ROLES.map((r) => [r, t(`d_role_${r}`)]),
-      'admin',
-    );
-    openDrawer(
-      ctx,
-      `${t('a_members')}: ${x.display_name}`,
-      t('a_members_hint'),
-      [
+    const href = `${me.login_origin}/orgs/${encodeURIComponent(x.id)}`;
+    drawer({
+      title: `${t('a_members')}: ${x.display_name}`,
+      description: t('a_members_login_hint'),
+      body: [
         list.data.length === 0
           ? h('p', { class: 'muted' }, t('a_no_members'))
           : h(
@@ -359,37 +362,29 @@ async function tenantsTab(ctx: AdminCtx): Promise<Node[]> {
                   'li',
                   {},
                   personCell(m, t('p_unknown')),
-                  h('span', { class: 'tag' }, t(`d_role_${m.role}`)),
+                  h(
+                    'span',
+                    { class: 'tag' },
+                    t(`d_role_${m.role}`) === `d_role_${m.role}` ? m.role : t(`d_role_${m.role}`),
+                  ),
                 ),
               ),
             ),
-        h(
-          'fieldset',
-          { class: 'group' },
-          h('legend', {}, t('a_member_add')),
-          field(t('a_person'), picker.el),
-          field(t('d_role'), role),
-        ),
+        x.id.startsWith('org_')
+          ? h(
+              'a',
+              { class: 'btn secondary', href, target: '_blank', rel: 'noopener' },
+              t('a_open_on_login'),
+            )
+          : h('p', { class: 'muted' }, t('a_legacy_tenant')),
       ],
-      t('a_member_add'),
-      () => {
-        const p = picker.value();
-        return run(
-          ctx,
-          p ? { ok: true, body: { role: role.value } } : { ok: false, error: 'person' },
-          (b) =>
-            api.put(`/admin/v1/tenants/${x.id}/members/${encodeURIComponent(p?.user_id ?? '')}`, b),
-          t('a_saved'),
-        );
-      },
-    );
+      cancelLabel: t('close'),
+    });
   };
 
   const actions = (x: Tenant) =>
     menu(t('a_actions'), [
-      ...(has(me, 'platform_admin')
-        ? [{ label: t('a_members'), icon: Users, onSelect: () => void members(x) }]
-        : []),
+      { label: t('a_members'), icon: Users, onSelect: () => void members(x) },
       ...(has(me, 'platform_admin') && x.status !== 'active'
         ? [{ label: t('a_activate'), icon: Power, onSelect: () => activate(x) }]
         : []),
@@ -400,15 +395,71 @@ async function tenantsTab(ctx: AdminCtx): Promise<Node[]> {
         ? [{ label: t('a_sensitiveApprove'), icon: FileCheck2, onSelect: () => approve(x) }]
         : []),
       ...(has(me, 'platform_admin')
-        ? [{ label: t('a_client'), icon: KeyRound, onSelect: () => client(x) }]
+        ? [{ label: t('a_sandbox_sa'), icon: KeyRound, onSelect: () => client(x) }]
         : []),
       ...(has(me, 'platform_admin') && x.status === 'active'
         ? [{ label: t('a_suspend'), icon: Ban, danger: true, onSelect: () => suspend(x) }]
         : []),
     ]);
 
+  /** The usual way in: an email; the company chooses its plan and becomes the owner (CCR-13). */
+  const invite = () => {
+    const name = text('company_name', '', { autocomplete: 'off' });
+    const email = text('email', '', { type: 'email', autocomplete: 'off' });
+    const kind = select('kind', [
+      ['external', t('a_kind_external')],
+      ['internal', t('a_kind_internal')],
+    ]);
+    const offer = select('plan', [
+      ['', t('a_invite_any_plan')],
+      ...active.map(
+        (p) => [p.id, `${p.name} · ${p.code} v${String(p.version)}`] as [string, string],
+      ),
+    ]);
+    openDrawer(
+      ctx,
+      t('a_invite'),
+      t('a_invite_hint'),
+      [
+        field(t('o_company'), name),
+        field(t('a_invite_email'), email, t('a_invite_email_hint')),
+        field(t('a_kind'), kind),
+        field(t('a_invite_plan'), offer, t('a_invite_plan_hint')),
+      ],
+      t('a_invite_send'),
+      async () => {
+        if (name.value.trim().length < 2) return errorText(t, 'company_name');
+        if (!/^\S+@\S+\.\S+$/.test(email.value.trim())) return errorText(t, 'email');
+        try {
+          const r = await api.post<{ sent: boolean; url?: string }>('/admin/v1/invitations', {
+            company_name: name.value.trim(),
+            email: email.value.trim(),
+            kind: kind.value,
+            ...(offer.value ? { plan_id: offer.value } : {}),
+          });
+          if (r.sent) toast(t('a_invite_sent'));
+          else showLink(r.url ?? '');
+          void renderAdmin(ctx);
+          return null;
+        } catch (e) {
+          return problemText(t, e);
+        }
+      },
+    );
+  };
+  /** When the email could not go: the link, to pass on by hand. */
+  const showLink = (url: string) => {
+    const box = h('input', { type: 'text', readonly: true, value: url, class: 'mono' });
+    drawer({
+      title: t('a_invite_not_sent'),
+      description: t('a_invite_not_sent_hint'),
+      body: [field(t('a_invite_link'), box)],
+      cancelLabel: t('close'),
+    });
+  };
+  /** An organization that already exists on login, connected as it is. */
   const create = () => {
-    const id = text('id', '', { spellcheck: 'false' });
+    const id = text('org_id', '', { spellcheck: 'false', placeholder: 'org_…' });
     const name = text('display_name');
     const kind = select('kind', [
       ['external', t('a_kind_external')],
@@ -417,11 +468,11 @@ async function tenantsTab(ctx: AdminCtx): Promise<Node[]> {
     const origins = area('origins');
     openDrawer(
       ctx,
-      t('a_new_tenant'),
-      t('a_new_tenant_hint'),
+      t('a_connect_org'),
+      t('a_connect_org_hint'),
       [
         field(t('a_displayName'), name),
-        field(t('a_id'), id, t('a_id_hint')),
+        field(t('a_org_id'), id, t('a_org_id_hint')),
         field(t('a_kind'), kind),
         field(t('a_origins'), origins, t('a_origins_hint')),
       ],
@@ -435,7 +486,7 @@ async function tenantsTab(ctx: AdminCtx): Promise<Node[]> {
             kind: kind.value,
             origins: origins.value,
           }),
-          (b) => api.post('/admin/v1/tenants', b),
+          (b) => api.post('/admin/v1/tenants', { ...b, org_id: b.id }),
           t('a_created'),
         ),
     );
@@ -465,7 +516,7 @@ async function tenantsTab(ctx: AdminCtx): Promise<Node[]> {
       title: t('a_none_tenants'),
       text: t('a_none_tenants_hint'),
       ...(has(me, 'platform_admin')
-        ? { action: button(t('a_new_tenant'), { kind: 'primary', icon: Plus, onClick: create }) }
+        ? { action: button(t('a_invite'), { kind: 'primary', icon: Plus, onClick: invite }) }
         : {}),
     }),
   );
@@ -474,11 +525,81 @@ async function tenantsTab(ctx: AdminCtx): Promise<Node[]> {
       title: t('a_tenants'),
       subtitle: t('a_lead_tenants'),
       actions: has(me, 'platform_admin')
-        ? [button(t('a_new_tenant'), { kind: 'primary', icon: Plus, onClick: create })]
+        ? [
+            button(t('a_connect_org'), { kind: 'secondary', onClick: create }),
+            button(t('a_invite'), { kind: 'primary', icon: Plus, onClick: invite }),
+          ]
         : [],
     }),
     ...(tenants.data.length ? [filterBar(t('a_search_tenants'), table)] : []),
     table,
+    ...(await invitationsSection(ctx)),
+  ];
+}
+
+interface Invitation {
+  id: string;
+  email: string;
+  company_name: string;
+  status: string;
+  plan_name: string | null;
+  created_at: number;
+  sent_at: number | null;
+  expires_at: number;
+  tenant_id: string | null;
+}
+/** Invitations: who was asked, whether they came, and resend or withdraw a waiting one. */
+async function invitationsSection(ctx: AdminCtx): Promise<Node[]> {
+  const { api, t, me } = ctx;
+  const list = await api.get<{ data: Invitation[] }>('/admin/v1/invitations');
+  if (list.data.length === 0) return [];
+  const act = (path: string, done: string) => async () => {
+    try {
+      const r = await api.post<{ sent?: boolean; url?: string }>(path, {});
+      if (r.sent === false && r.url) toast(`${t('a_invite_not_sent')}: ${r.url}`, 'danger');
+      else toast(done);
+      void renderAdmin(ctx);
+    } catch (e) {
+      toast(problemText(t, e), 'danger');
+    }
+  };
+  return [
+    h('h2', { class: 'section-title' }, t('a_invitations')),
+    dataTable(
+      [
+        { label: t('o_company') },
+        { label: t('a_status') },
+        { label: t('a_invite_plan') },
+        { label: t('a_invite_expires') },
+        { label: '', align: 'right' },
+      ],
+      list.data.map((i) => [
+        twoLine(i.company_name, i.email),
+        pill(
+          i.status === 'accepted' ? 'active' : i.status === 'pending' ? 'pending' : 'retired',
+          t(`a_inv_${i.status}`),
+        ),
+        i.plan_name ?? h('span', { class: 'muted' }, t('a_invite_any_plan')),
+        h('span', { class: 'mono muted' }, date(i.expires_at)),
+        i.status === 'pending' && has(me, 'platform_admin')
+          ? menu(t('a_actions'), [
+              {
+                label: t('a_invite_resend'),
+                icon: Pencil,
+                onSelect: () =>
+                  void act(`/admin/v1/invitations/${i.id}/resend`, t('a_invite_sent'))(),
+              },
+              {
+                label: t('a_invite_revoke'),
+                icon: Ban,
+                danger: true,
+                onSelect: () => void act(`/admin/v1/invitations/${i.id}/revoke`, t('a_saved'))(),
+              },
+            ])
+          : null,
+      ]),
+      emptyState({ icon: Building2, title: t('a_none') }),
+    ),
   ];
 }
 
@@ -498,6 +619,13 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
       text(name, value, { inputmode: 'decimal', class: 'money' });
     const code = text('code', '', { spellcheck: 'false' });
     const name = text('name');
+    const description = area('description');
+    const currency = select('currency', [
+      ['TRY', 'TRY ₺'],
+      ['EUR', 'EUR €'],
+      ['USD', 'USD $'],
+    ]);
+    const offered = check('public', t('a_plan_public'), false);
     const fee = money('fee');
     const included = text('included', '0', { inputmode: 'numeric' });
     const sla = text('sla_hours', '8', { inputmode: 'numeric' });
@@ -531,12 +659,16 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
           t('a_plan_basics'),
           field(t('a_name'), name),
           field(t('a_code'), code, t('a_code_hint')),
+          field(t('a_plan_description'), description, t('a_optional')),
+          offered.el,
+          h('p', { class: 'field-hint' }, t('a_plan_public_hint')),
         ),
         group(
           t('a_plan_pricing'),
           h(
             'div',
             { class: 'grid-2' },
+            field(t('a_currency'), currency, t('a_currency_hint')),
             field(t('a_fee_tl'), fee),
             field(t('a_included'), included),
             field(t('a_session_price'), sessionPrice),
@@ -584,6 +716,9 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
             sessionPrice: sessionPrice.value,
             reviewPrice: reviewPrice.value,
             documentPrices: Object.fromEntries(docs.map((x) => [x.d.code, x.price.value])),
+            currency: currency.value,
+            offered: offered.box.checked,
+            description: description.value,
           }),
           (b) => api.post('/admin/v1/plans', b),
           t('a_created'),
@@ -598,6 +733,15 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
       void renderAdmin(ctx);
     } catch (e) {
       toast(`${t('failed')}: ${e instanceof ApiProblem ? e.code : 'error'}`, 'danger');
+    }
+  };
+  const offer = async (p: Plan) => {
+    try {
+      await api.put(`/admin/v1/plans/${p.id}/visibility`, { public: !p.public });
+      toast(t('a_saved'));
+      void renderAdmin(ctx);
+    } catch (e) {
+      toast(problemText(t, e), 'danger');
     }
   };
   const newButton = () =>
@@ -620,14 +764,28 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
       plans.data.map((p) => [
         twoLine(p.name, p.code),
         h('span', { class: 'mono' }, `v${p.version}`),
-        h('span', { class: 'num' }, `₺${minorToText(p.monthly_fee_minor)}`),
+        h('span', { class: 'num' }, formatMoney(p.monthly_fee_minor, p.currency)),
         h('span', { class: 'num' }, String(p.included_sessions)),
-        pill(p.status, t(`st_p_${p.status}`)),
+        h(
+          'span',
+          {},
+          pill(p.status, t(`st_p_${p.status}`)),
+          ' ',
+          p.public ? badge(t('a_plan_offered'), 'info') : badge(t('a_plan_private'), 'neutral'),
+        ),
         finance && (p.status === 'draft' || p.status === 'active')
-          ? button(p.status === 'draft' ? t('a_activate') : t('a_retire'), {
-              kind: p.status === 'draft' ? 'secondary' : 'ghost',
-              onClick: () => void change(p),
-            })
+          ? menu(t('a_actions'), [
+              {
+                label: p.status === 'draft' ? t('a_activate') : t('a_retire'),
+                icon: Power,
+                onSelect: () => void change(p),
+              },
+              {
+                label: p.public ? t('a_plan_unoffer') : t('a_plan_offer'),
+                icon: Package,
+                onSelect: () => void offer(p),
+              },
+            ])
           : null,
       ]),
       emptyState({
@@ -641,94 +799,34 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
 }
 
 // ── Staff ────────────────────────────────────────────────────────────────────────────────────
+/** Staff and their roles live in login (CCR-12): this page says so and links there. */
 async function staffTab(ctx: AdminCtx): Promise<Node[]> {
-  const { api, t } = ctx;
-  const staff = await api.get<{ data: Staff[] }>('/admin/v1/staff');
-  const edit = (s: Staff | null) => {
-    // A new staff member is found in login by address or name; an existing one is shown.
-    const picker = s ? null : personPicker(searchPeople(api), t);
-    const boxes = STAFF_ROLES.map((r) => ({
-      r,
-      ...check(r, t(`role_${r}`), s?.roles.includes(r) ?? false),
-    }));
-    const st = select(
-      'status',
-      [
-        ['active', t('a_active')],
-        ['disabled', t('a_disabled')],
-      ],
-      s?.status ?? 'active',
-    );
-    openDrawer(
-      ctx,
-      s ? t('a_staff_edit') : t('a_staff_add'),
-      t('a_staff_hint'),
-      [
-        field(
-          t('a_person'),
-          picker
-            ? picker.el
-            : personCell(s ?? { user_id: '', email: null, name: null }, t('p_unknown')),
-        ),
+  const { t, me } = ctx;
+  return Promise.resolve([
+    pageHeader({ title: t('a_staff'), subtitle: t('a_lead_staff_login') }),
+    card(null, [
+      h('p', {}, t('a_staff_login_text')),
+      h(
+        'div',
+        { class: 'tags' },
+        ...me.staff_roles.map((r) => h('span', { class: 'tag' }, t(`role_${r}`))),
+      ),
+      h(
+        'p',
+        {},
         h(
-          'fieldset',
-          { class: 'group' },
-          h('legend', {}, t('a_roles')),
-          ...boxes.map((b) =>
-            h(
-              'div',
-              { class: 'role-option' },
-              b.el,
-              h('p', { class: 'field-hint' }, t(`role_${b.r}_about`)),
-            ),
-          ),
+          'a',
+          {
+            class: 'btn secondary',
+            href: `${me.login_origin}/admin/team`,
+            target: '_blank',
+            rel: 'noopener',
+          },
+          t('a_staff_open_login'),
         ),
-        field(t('a_status'), st),
-      ],
-      t('a_save'),
-      () => {
-        const id = s?.user_id ?? picker?.value()?.user_id ?? '';
-        const made = staffBody(
-          boxes.filter((b) => b.box.checked).map((b) => b.r),
-          st.value,
-        );
-        return run(
-          ctx,
-          id === ''
-            ? { ok: false, error: 'person' }
-            : validUserId(id)
-              ? made
-              : { ok: false, error: 'user_id' },
-          (b) => api.put(`/admin/v1/staff/${encodeURIComponent(id)}`, b),
-          t('a_saved'),
-        );
-      },
-    );
-  };
-  const add = () =>
-    button(t('a_staff_add'), { kind: 'primary', icon: UserPlus, onClick: () => edit(null) });
-  return [
-    pageHeader({ title: t('a_staff'), subtitle: t('a_lead_staff'), actions: [add()] }),
-    dataTable(
-      [
-        { label: t('a_person') },
-        { label: t('a_roles') },
-        { label: t('a_status') },
-        { label: '', align: 'right' },
-      ],
-      staff.data.map((s) => [
-        personCell(s, t('p_unknown')),
-        h(
-          'div',
-          { class: 'tags' },
-          ...s.roles.map((r) => h('span', { class: 'tag' }, t(`role_${r}`))),
-        ),
-        pill(s.status, s.status === 'active' ? t('a_active') : t('a_disabled')),
-        button(t('a_edit'), { kind: 'ghost', icon: Pencil, onClick: () => edit(s) }),
-      ]),
-      emptyState({ icon: UserCog, title: t('a_none'), action: add() }),
-    ),
-  ];
+      ),
+    ]),
+  ]);
 }
 
 // ── Settings ─────────────────────────────────────────────────────────────────────────────────
@@ -743,10 +841,11 @@ async function settingsTab(ctx: AdminCtx): Promise<Node[]> {
       throw e;
     }
   };
-  const [legal, support, bo] = await Promise.all([
+  const [legal, support, bo, pay] = await Promise.all([
     load('legal_entity'),
     load('support'),
     load('backoffice'),
+    api.get<Payments>('/admin/v1/payments'),
   ]);
 
   /** A settings form saves in place: the button shows the outcome, nothing redraws. */
@@ -840,7 +939,63 @@ async function settingsTab(ctx: AdminCtx): Promise<Node[]> {
         (b) => api.put('/admin/v1/settings/backoffice', b),
       ),
     ),
+    paymentsSection(ctx, pay, form),
   ];
+}
+
+interface Payments {
+  development_mode: boolean;
+  provider: string | null;
+  environment: string | null;
+  paypal: {
+    sandbox_configured: boolean;
+    live_configured: boolean;
+    currencies: string[];
+    webhook_urls: { sandbox: string; live: string };
+  };
+}
+/** Development mode (no real money) and what PayPal needs, sandbox and live (CCR-13). */
+function paymentsSection(
+  ctx: AdminCtx,
+  pay: Payments,
+  form: (
+    fields: Node[],
+    build: () => Made,
+    call: (b: Record<string, unknown>) => Promise<unknown>,
+  ) => HTMLElement,
+): HTMLElement {
+  const { api, t } = ctx;
+  const dev = check('development_mode', t('pay_dev_mode'), pay.development_mode);
+  const yes = (ok: boolean) =>
+    badge(ok ? t('pay_configured') : t('pay_not_configured'), ok ? 'success' : 'neutral');
+  return section(
+    t('pay_title'),
+    t('pay_about'),
+    form(
+      [
+        dev.el,
+        h('p', { class: 'field-hint' }, t('pay_dev_mode_hint')),
+        facts([
+          [
+            t('pay_now'),
+            pay.provider === null
+              ? t('pay_none')
+              : pay.provider === 'dev'
+                ? t('pay_dev_checkout')
+                : `PayPal · ${pay.environment ?? ''}`,
+          ],
+          ['PayPal sandbox', yes(pay.paypal.sandbox_configured)],
+          ['PayPal live', yes(pay.paypal.live_configured)],
+          [t('pay_currencies'), pay.paypal.currencies.join(', ')],
+          [t('pay_webhook_sandbox'), h('span', { class: 'mono' }, pay.paypal.webhook_urls.sandbox)],
+          [t('pay_webhook_live'), h('span', { class: 'mono' }, pay.paypal.webhook_urls.live)],
+        ]),
+        h('p', { class: 'field-hint' }, t('pay_secrets_hint')),
+      ],
+      () => ({ ok: true, body: { development_mode: dev.box.checked } }),
+      (b) => api.put('/admin/v1/settings/payments', b),
+    ),
+  );
 }
 
 export async function renderAdmin(ctx: AdminCtx): Promise<void> {

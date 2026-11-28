@@ -2,7 +2,7 @@ import { Hono } from 'hono';
 import type { MiddlewareHandler } from 'hono';
 import { systemClock, systemRandom } from '../adapters/system';
 import { appendAudit, safeCode, safeId, safeLabel } from '../audit';
-import type { ReasonCode, Role } from '../contracts';
+import type { ReasonCode } from '../contracts';
 import { Keyring } from '../crypto';
 import { newId } from '../domain/ids';
 import { REASON_CLASS } from '../domain/reasons';
@@ -12,21 +12,18 @@ import { loadSession, toResource } from '../resource';
 import { sessionStub } from '../session-do';
 import { readEvidence } from './data';
 
-/** Reviewers are people, not API clients: the token's user must hold a role in the tenant (CCR-2). */
-export function requireRole(...roles: Role[]): MiddlewareHandler<AppEnv> {
-  return async (c, next) => {
-    const m = await c.env.DB.prepare(
-      'SELECT role FROM tenant_members WHERE tenant_id = ? AND user_id = ?',
-    )
-      .bind(c.get('tenantId'), c.get('userId'))
-      .first<{ role: Role }>();
-    if (!m || !roles.includes(m.role)) return problem(c, 403, 'insufficient_role');
-    await next();
-  };
-}
+/**
+ * Reviewers are people, not API clients: the person must hold `kyc:reviews.decide` in the
+ * organization on login (CCR-12), which the console's member check already asked.
+ */
+export const requireReviewer: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const p = c.get('permissions') as ReadonlySet<string> | undefined;
+  if (!p?.has('kyc:reviews.decide')) return problem(c, 403, 'insufficient_role');
+  await next();
+};
 
 export const review = new Hono<AppEnv>();
-review.use('*', requireRole('reviewer', 'admin', 'owner'));
+review.use('*', requireReviewer);
 
 review.get('/queue', async (c) => {
   const tenantId = c.get('tenantId');

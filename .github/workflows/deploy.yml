@@ -1,7 +1,7 @@
 name: deploy
 
 # Needs infra applied first (the D1 database, queues, buckets and Turnstile widget come from there).
-# D1 id, Turnstile keys and the bootstrap staff user are filled in on the runner, never committed.
+# D1 id and Turnstile keys are filled in on the runner, never committed.
 
 # Runs only after `ci` passed for a push to main (ci skips docs-only and infra-only pushes), so a
 # red build never reaches the approval prompt. workflow_run always runs this file from main.
@@ -66,8 +66,6 @@ jobs:
           } >> "$GITHUB_ENV"
 
       - name: Fill wrangler.jsonc
-        env:
-          BOOTSTRAP_STAFF: ${{ vars.BOOTSTRAP_STAFF }}
         run: node scripts/prepare-deploy.mjs
 
       # Migrations run before the new code, so the code can rely on the schema. They must stay

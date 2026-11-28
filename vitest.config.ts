@@ -20,14 +20,88 @@ const loginStandIn = {
       async findByEmail(e) { return e.trim().toLowerCase() === 'ada@example.test' ? ADA : null; }
       async profiles(ids) { return ids.filter((id) => id.startsWith('user_') && !id.includes('gone')).map(person); }
     }
+    // login's Authorization, OrganizationDirectory and OrganizationProvisioning (CCR-12). Tests
+    // set grants with testGive and organizations with testOrg; a client bound with testBind
+    // signs in as a service account of that organization.
+    const grants = new Map();   // subject|org -> { permissions, roles }
+    const orgs = new Map();     // orgId -> { name, members: Map(userId -> role) }
+    const saOrg = new Map();    // client -> orgId
+    const created = [];         // provisioning calls, for assertions
+    const SCOPE_GRANTS = {
+      'kyc:sessions.write': ['kyc:sessions.create'], 'kyc:sessions.read': ['kyc:sessions.read'],
+      'kyc:identity.read': ['kyc:identity.read'], 'kyc:evidence.read': ['kyc:evidence.read'],
+      'kyc:data.delete': ['kyc:data.delete'], 'kyc:config.write': ['kyc:config.write'],
+      'kyc:usage.read': ['kyc:usage.read'],
+    };
+    export class Authorization extends WorkerEntrypoint {
+      async permissionsOf({ subject, orgId, context }) {
+        if (globalThis.__authzDown) throw new Error('down');
+        const g = grants.get(subject.id + '|' + (orgId ?? ''));
+        let permissions = g ? [...g.permissions] : [];
+        if (subject.type === 'service_account' && !g && orgId && saOrg.get(subject.id.slice(3)) === orgId)
+          permissions = Object.values(SCOPE_GRANTS).flat();
+        if (context && context.scopes && !context.scopes.includes('kyc:console')) {
+          const allowed = new Set(context.scopes.flatMap((s) => SCOPE_GRANTS[s] ?? []));
+          permissions = permissions.filter((p) => allowed.has(p));
+        }
+        return { permissions: permissions.sort(), scoped: {}, roles: g ? g.roles : [], baseRole: null };
+      }
+      async testGive(subjectId, orgId, permissions, roles = []) {
+        grants.set(subjectId + '|' + (orgId ?? ''), { permissions, roles });
+        if (orgId) {
+          if (!orgs.has(orgId)) orgs.set(orgId, { name: 'Org ' + orgId, members: new Map() });
+          orgs.get(orgId).members.set(subjectId, roles.includes('kyc:owner') ? 'owner' : 'member');
+        }
+      }
+      async testOrg(orgId, name) { if (!orgs.has(orgId)) orgs.set(orgId, { name, members: new Map() }); }
+      async testBind(client, orgId) { saOrg.set(client, orgId); }
+      async testDown(down) { globalThis.__authzDown = down; }
+      async testCreated() { return created; }
+    }
+    export class OrganizationDirectory extends WorkerEntrypoint {
+      async membershipsOf(userId) {
+        return [...orgs.entries()].filter(([, o]) => o.members.has(userId))
+          .map(([orgId, o]) => ({ orgId, name: o.name, role: o.members.get(userId) }));
+      }
+      async roleOf(orgId, userId) { return orgs.get(orgId)?.members.get(userId) ?? null; }
+      async members(orgId) {
+        const o = orgs.get(orgId);
+        return o ? [...o.members.entries()].map(([userId, role]) => ({ userId, role })) : null;
+      }
+    }
+    export class OrganizationProvisioning extends WorkerEntrypoint {
+      async hasAddress(userId, email) { return email === userId.slice(5) + '@example.test'; }
+      async create(r) {
+        created.push(r);
+        if (!r.self) {
+          if (r.email !== r.ownerId.slice(5) + '@example.test') return { ok: false, reason: 'wrong_address' };
+          if (!grants.has(r.invitedBy + '|')) return { ok: false, reason: 'not_staff' };
+        }
+        const orgId = 'org_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+        orgs.set(orgId, { name: r.name, members: new Map([[r.ownerId, 'owner']]) });
+        // login's defaults: the owner of an organization holds kyc:owner.
+        grants.set(r.ownerId + '|' + orgId, {
+          permissions: ['kyc:sessions.read', 'kyc:reviews.decide', 'kyc:config.write', 'kyc:usage.read', 'kyc:data.delete'],
+          roles: ['kyc:owner'],
+        });
+        return { ok: true, orgId };
+      }
+      async createSelfService(r) { return this.create({ ...r, self: true }); }
+    }
     export default class extends WorkerEntrypoint {
       async validateToken(resource, token) {
         const m = /^t:([^:]+):(.*)$/.exec(token);
         if (!m || resource !== 'https://kyc.2earl.com') return null;
+        const org = saOrg.get(m[1]);
+        const id = org ? 'sa_' + m[1] : 'user_' + m[1];
         return {
-          props: { uid: 'user_' + m[1], authTime: 0, aal2At: m[2].split(',').includes('aal2') ? Math.floor(Date.now() / 1000) : null },
+          props: {
+            uid: id, authTime: 0,
+            aal2At: m[2].split(',').includes('aal2') ? Math.floor(Date.now() / 1000) : null,
+            ...(org ? { kind: 'service_account', org } : {}),
+          },
           audience: resource, expiresAt: Math.floor(Date.now() / 1000) + 900,
-          scope: m[2].split(',').filter(Boolean), userId: 'user_' + m[1], clientId: m[1],
+          scope: m[2].split(',').filter(Boolean), userId: id, clientId: m[1],
         };
       }
       // Token endpoint for the console. Code form: c:<user>:<scopes>; 'aal2' in the scopes

@@ -18,7 +18,7 @@ import { readEvidence } from './data';
  * person's data only through the one task they currently hold, and every look is audited.
  */
 export const backoffice = new Hono<AppEnv>();
-backoffice.use('*', requireStaff('backoffice_reviewer', 'sensitive_reviewer', 'backoffice_lead'));
+backoffice.use('*', requireStaff('kyc:tasks.review', 'kyc:tasks.sensitive', 'kyc:tasks.lead'));
 
 const CLAIM_S = 900;
 const REJECT_REASONS = ['not_found_at_source', 'content_differs', 'other_person'] as const;
@@ -81,7 +81,7 @@ backoffice.get('/tasks', async (c) => {
   });
 });
 
-backoffice.get('/metrics', requireStaff('backoffice_lead'), async (c) => {
+backoffice.get('/metrics', requireStaff('kyc:tasks.lead'), async (c) => {
   const now = systemClock.now();
   const open = await c.env.DB.prepare(
     "SELECT COUNT(*) AS open, SUM(CASE WHEN due_at < ? THEN 1 ELSE 0 END) AS overdue FROM backoffice_tasks WHERE status = 'open'",
@@ -159,7 +159,7 @@ interface Sample {
   status: string;
   created_at: number;
 }
-const lead = requireStaff('backoffice_lead');
+const lead = requireStaff('kyc:tasks.lead');
 
 async function openSample(
   c: { env: Env; get(k: 'userId'): string },

@@ -1,0 +1,7 @@
+{
+  // A stand-in for login.2earl.com in `pnpm e2e` only (e2e/run.sh): KYC's service bindings to
+  // "login" reach this worker. Never deployed.
+  "name": "login",
+  "main": "index.js",
+  "compatibility_date": "2026-11-01",
+}

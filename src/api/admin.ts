@@ -5,8 +5,12 @@ import { csvResponse, loadStatementDoc, pdfResponse } from '../statement-export'
 import { statementCsv, statementPdf } from '../domain/statement-doc';
 import { personFields, profilesOf, searchPeople } from '../people';
 import { hit, LIMITS } from '../limits';
-import { sha256Hex } from '../crypto';
-import { requireStaff, SEPARATED_FROM_ADMIN, STAFF_ROLES, type StaffRole } from '../auth/staff';
+import { b64u, sha256Hex } from '../crypto';
+import { invitationMail, sendMail } from '../mail';
+import { paymentsConfig } from '../payments';
+import { PAYPAL_CURRENCIES } from '../payments/paypal';
+import { requireStaff } from '../auth/staff';
+import { orgPeople, orgs } from '../authz';
 import {
   parseFeatures,
   parsePrices,
@@ -55,6 +59,13 @@ function parseSetting(key: string, b: Record<string, unknown>): Record<string, s
   }
   if (key === 'support') {
     return { email: text(b.email, 'email', 200, true), hours: text(b.hours, 'hours', 200) };
+  }
+  if (key === 'payments') {
+    // Development mode takes no real money (src/payments). Stored as a string like every value.
+    const dm = b.development_mode;
+    if (dm !== true && dm !== false && dm !== 'true' && dm !== 'false')
+      throw new ApiError(422, 'invalid_field', 'development_mode');
+    return { development_mode: String(dm) };
   }
   if (key === 'backoffice') {
     // Whole numbers as strings, like every setting value; empty means "no limit" / the default.
@@ -108,7 +119,7 @@ admin.get('/settings/:key', requireStaff(), async (c) => {
   return s ? c.json(s) : problem(c, 404, 'not_found');
 });
 
-admin.put('/settings/:key', requireStaff('platform_admin'), async (c) => {
+admin.put('/settings/:key', requireStaff('kyc:operator.settings'), async (c) => {
   const key = c.req.param('key');
   const value = parseSetting(key, await body(c));
   const now = systemClock.now();
@@ -131,27 +142,12 @@ admin.put('/settings/:key', requireStaff('platform_admin'), async (c) => {
 });
 
 // ── Staff ────────────────────────────────────────────────────────────────────────────────────
-admin.get('/staff', requireStaff('platform_admin'), async (c) => {
-  const rows = await c.env.DB.prepare(
-    'SELECT user_id, roles, status FROM staff_members ORDER BY created_at',
-  ).all<{ user_id: string; roles: string; status: string }>();
-  const people = await profilesOf(
-    c.env,
-    rows.results.map((r) => r.user_id),
-  );
-  return c.json({
-    data: rows.results.map((r) => ({
-      ...r,
-      roles: JSON.parse(r.roles) as StaffRole[],
-      ...personFields(people, r.user_id),
-    })),
-  });
-});
+// Staff and their roles live in login (CCR-12): login.2earl.com/admin/team. KYC keeps none.
 
 // ── People (CCR-9): login's accounts, searched by address or name ──────────────────────────
 // Only platform admins search: the answer shows addresses of any 2earl account. The query is
 // never logged; the audit entry records that a search happened and how many it found.
-admin.get('/people', requireStaff('platform_admin'), async (c) => {
+admin.get('/people', requireStaff('kyc:people.search'), async (c) => {
   const q = c.req.query('q') ?? '';
   if (q.trim().length < 3 || q.length > 254) throw new ApiError(422, 'invalid_field', 'q');
   const l = LIMITS.peopleSearchPerUser;
@@ -173,57 +169,6 @@ admin.get('/people', requireStaff('platform_admin'), async (c) => {
   });
 });
 
-admin.put('/staff/:userId', requireStaff('platform_admin'), async (c) => {
-  const userId = c.req.param('userId');
-  if (!/^[\x21-\x7e]{1,128}$/.test(userId)) throw new ApiError(422, 'invalid_field', 'user_id');
-  const b = await body(c);
-  if (
-    !Array.isArray(b.roles) ||
-    b.roles.length === 0 ||
-    !b.roles.every((r) => STAFF_ROLES.includes(r as StaffRole))
-  )
-    throw new ApiError(422, 'invalid_field', 'roles');
-  const roles = [...new Set(b.roles as StaffRole[])];
-  const status = b.status ?? 'active';
-  if (status !== 'active' && status !== 'disabled')
-    throw new ApiError(422, 'invalid_field', 'status');
-
-  const others = await c.env.DB.prepare(
-    "SELECT user_id, roles FROM staff_members WHERE status = 'active' AND user_id <> ?",
-  )
-    .bind(userId)
-    .all<{ user_id: string; roles: string }>();
-  // Separation of duties: whoever configures the platform does not also review or price.
-  if (
-    others.results.length > 0 &&
-    roles.includes('platform_admin') &&
-    roles.some((r) => SEPARATED_FROM_ADMIN.includes(r))
-  )
-    throw new ApiError(422, 'roles_conflict');
-  // Never leave the platform without an active admin.
-  const adminLeft =
-    (status === 'active' && roles.includes('platform_admin')) ||
-    others.results.some((o) => (JSON.parse(o.roles) as StaffRole[]).includes('platform_admin'));
-  if (!adminLeft) throw new ApiError(422, 'last_admin');
-
-  const now = systemClock.now();
-  await c.env.DB.prepare(
-    `INSERT INTO staff_members (user_id, roles, status, created_at, updated_at) VALUES (?1, ?2, ?3, ?4, ?4)
-     ON CONFLICT (user_id) DO UPDATE SET roles = ?2, status = ?3, updated_at = ?4`,
-  )
-    .bind(userId, JSON.stringify(roles), status, now)
-    .run();
-  await appendAudit(c.env.DB, {
-    tenant_id: PLATFORM,
-    at: now,
-    actor: actor(c.get('userId')),
-    action: 'staff.changed',
-    target: safeLabel('platform'),
-    detail: { roles: roles.length, active: status === 'active' },
-  });
-  return c.json({ user_id: userId, roles, status });
-});
-
 // ── Plans ────────────────────────────────────────────────────────────────────────────────────
 interface PlanRow {
   id: string;
@@ -236,16 +181,21 @@ interface PlanRow {
   prices: string;
   features: string;
   status: string;
+  public: number;
+  description: string | null;
 }
 const planView = (p: PlanRow) => ({
   ...p,
+  public: p.public === 1,
   prices: JSON.parse(p.prices) as unknown,
   features: JSON.parse(p.features) as unknown,
 });
 const PLAN_COLS =
-  'id, code, version, name, currency, monthly_fee_minor, included_sessions, prices, features, status';
+  'id, code, version, name, currency, monthly_fee_minor, included_sessions, prices, features, status, public, description';
+/** Currencies a plan may be priced in; PayPal does not take TRY (src/payments/paypal.ts). */
+const PLAN_CURRENCIES = ['TRY', 'EUR', 'USD'] as const;
 
-admin.get('/plans', requireStaff('finance', 'platform_admin'), async (c) => {
+admin.get('/plans', requireStaff('kyc:plans.read', 'kyc:plans.manage'), async (c) => {
   const rows = await c.env.DB.prepare(
     `SELECT ${PLAN_COLS} FROM plans ORDER BY code, version`,
   ).all<PlanRow>();
@@ -253,7 +203,7 @@ admin.get('/plans', requireStaff('finance', 'platform_admin'), async (c) => {
 });
 
 /** Creates the next version of a plan code as a draft. Nothing here edits an existing version. */
-admin.post('/plans', requireStaff('finance'), async (c) => {
+admin.post('/plans', requireStaff('kyc:plans.manage'), async (c) => {
   const b = await body(c);
   const code = text(b.code, 'code', 40, true) ?? '';
   if (!/^[a-z][a-z0-9_-]{1,39}$/.test(code)) throw new ApiError(422, 'invalid_field', 'code');
@@ -267,6 +217,12 @@ admin.post('/plans', requireStaff('finance'), async (c) => {
   const included = int(b.included_sessions, 'included_sessions');
   const features = parseFeatures(b.features);
   if (typeof features === 'string') throw new ApiError(422, 'invalid_field', features);
+  const currency = b.currency ?? 'TRY';
+  if (!(PLAN_CURRENCIES as readonly unknown[]).includes(currency))
+    throw new ApiError(422, 'invalid_field', 'currency');
+  if (b.public !== undefined && typeof b.public !== 'boolean')
+    throw new ApiError(422, 'invalid_field', 'public');
+  const description = text(b.description, 'description', 300);
   const prices = parsePrices(b.prices, features);
   if (typeof prices === 'string') throw new ApiError(422, 'invalid_field', prices);
   if (features.documents.length > 0) {
@@ -286,8 +242,8 @@ admin.post('/plans', requireStaff('finance'), async (c) => {
   const id = newId('pln', systemClock, systemRandom);
   const now = systemClock.now();
   await c.env.DB.prepare(
-    `INSERT INTO plans (id, code, version, name, monthly_fee_minor, included_sessions, prices, features, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?)`,
+    `INSERT INTO plans (id, code, version, name, monthly_fee_minor, included_sessions, prices, features, status, created_at, currency, public, description)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -299,6 +255,9 @@ admin.post('/plans', requireStaff('finance'), async (c) => {
       JSON.stringify(prices),
       JSON.stringify(features),
       now,
+      currency,
+      b.public === true ? 1 : 0,
+      description,
     )
     .run();
   await appendAudit(c.env.DB, {
@@ -318,7 +277,7 @@ for (const [verb, from, to, action] of [
   ['activate', 'draft', 'active', 'plan.activated'],
   ['retire', 'active', 'retired', 'plan.retired'],
 ] as const) {
-  admin.post(`/plans/:id/${verb}`, requireStaff('finance'), async (c) => {
+  admin.post(`/plans/:id/${verb}`, requireStaff('kyc:plans.manage'), async (c) => {
     const id = c.req.param('id');
     const r = await c.env.DB.prepare('UPDATE plans SET status = ? WHERE id = ? AND status = ?')
       .bind(to, id, from)
@@ -335,8 +294,202 @@ for (const [verb, from, to, action] of [
   });
 }
 
+/**
+ * Whether customers may choose a plan by themselves (sign-up, invitation, change of plan). Not a
+ * price change, so it does not make a new version.
+ */
+admin.put('/plans/:id/visibility', requireStaff('kyc:plans.manage'), async (c) => {
+  const b = await body(c);
+  if (typeof b.public !== 'boolean') throw new ApiError(422, 'invalid_field', 'public');
+  const r = await c.env.DB.prepare(
+    "UPDATE plans SET public = ? WHERE id = ? AND status IN ('draft','active')",
+  )
+    .bind(b.public ? 1 : 0, c.req.param('id'))
+    .run();
+  if (r.meta.changes === 0) return problem(c, 404, 'not_found');
+  await appendAudit(c.env.DB, {
+    tenant_id: PLATFORM,
+    at: systemClock.now(),
+    actor: actor(c.get('userId')),
+    action: 'plan.visibility_changed',
+    target: safeId(c.req.param('id')),
+    detail: { public: b.public },
+  });
+  return c.json({ id: c.req.param('id'), public: b.public });
+});
+
+// ── Payments (CCR-13) ────────────────────────────────────────────────────────────────────────
+/** How customers pay now: the mode, which provider, and what PayPal needs to reach us. */
+admin.get('/payments', requireStaff('kyc:operator.read'), async (c) => {
+  const cfg = await paymentsConfig(c.env);
+  return c.json({
+    development_mode: cfg.developmentMode,
+    provider: cfg.provider?.kind ?? null,
+    environment: cfg.provider?.environment ?? null,
+    paypal: {
+      sandbox_configured: cfg.sandboxConfigured,
+      live_configured: cfg.liveConfigured,
+      currencies: PAYPAL_CURRENCIES,
+      webhook_urls: {
+        sandbox: `${c.env.ORIGIN}/payments/paypal/sandbox/webhook`,
+        live: `${c.env.ORIGIN}/payments/paypal/live/webhook`,
+      },
+    },
+  });
+});
+
+// ── Invitations (CCR-13) ─────────────────────────────────────────────────────────────────────
+const INVITE_DAYS = 14;
+const EMAIL = /^[^\s@]{1,64}@[^\s@]{1,190}\.[^\s@]{2,63}$/;
+
+async function sendInvitation(
+  c: { env: Env },
+  inv: { id: string; email: string; company_name: string },
+): Promise<{ sent: boolean; url: string; expires_at: number }> {
+  const token = b64u.enc(crypto.getRandomValues(new Uint8Array(32)));
+  const now = systemClock.now();
+  const expires = now + INVITE_DAYS * 86400;
+  const url = `${c.env.ORIGIN}/join/${token}`;
+  await c.env.DB.prepare(
+    'UPDATE invitations SET token_hash = ?, expires_at = ?, status = ? WHERE id = ?',
+  )
+    .bind(await sha256Hex(token), expires, 'pending', inv.id)
+    .run();
+  const support = await supportContact(c.env.DB);
+  const sent = await sendMail(
+    c.env,
+    inv.email,
+    invitationMail(inv.company_name, url, INVITE_DAYS),
+    support.email,
+  );
+  if (sent)
+    await c.env.DB.prepare('UPDATE invitations SET sent_at = ? WHERE id = ?')
+      .bind(now, inv.id)
+      .run();
+  return { sent, url, expires_at: expires };
+}
+
+admin.get('/invitations', requireStaff('kyc:tenants.read', 'kyc:tenants.manage'), async (c) => {
+  const rows = await c.env.DB.prepare(
+    `SELECT i.id, i.email, i.company_name, i.kind, i.plan_id, i.status, i.created_at, i.sent_at,
+            i.expires_at, i.accepted_at, i.tenant_id, p.name AS plan_name
+     FROM invitations i LEFT JOIN plans p ON p.id = i.plan_id ORDER BY i.created_at DESC LIMIT 200`,
+  ).all<{ status: string; expires_at: number }>();
+  const now = systemClock.now();
+  return c.json({
+    data: rows.results.map((r) => ({
+      ...r,
+      status: r.status === 'pending' && r.expires_at < now ? 'expired' : r.status,
+    })),
+  });
+});
+
+/**
+ * Invites a company: an email with a link that works for 14 days, only for an account that signs
+ * in with that address. They choose the plan (the one offered here, or any public plan) and
+ * accept the agreement; their organization is made with them as its owner. The link is shown
+ * to staff only when the email could not be sent, to pass on by hand.
+ */
+admin.post('/invitations', requireStaff('kyc:tenants.manage'), async (c) => {
+  const b = await body(c);
+  const email = (text(b.email, 'email', 254, true) ?? '').trim().toLowerCase();
+  if (!EMAIL.test(email)) throw new ApiError(422, 'invalid_field', 'email');
+  const company = (text(b.company_name, 'company_name', 120, true) ?? '').trim();
+  if (company.length < 2) throw new ApiError(422, 'invalid_field', 'company_name');
+  const kind = b.kind ?? 'external';
+  if (kind !== 'external' && kind !== 'internal') throw new ApiError(422, 'invalid_field', 'kind');
+  let planId: string | null = null;
+  if (b.plan_id !== undefined && b.plan_id !== null && b.plan_id !== '') {
+    const p = await c.env.DB.prepare("SELECT id FROM plans WHERE id = ? AND status = 'active'")
+      .bind(typeof b.plan_id === 'string' ? b.plan_id : '')
+      .first<{ id: string }>();
+    if (!p) throw new ApiError(422, 'plan_not_active');
+    planId = p.id;
+  }
+  const l = LIMITS.invitationsPerStaff;
+  const key = `inv:${await sha256Hex(c.get('userId'))}`.slice(0, 40);
+  if ((await hit(c.env.DB, key, l.windowS, systemClock.now())) > l.max)
+    return problem(c, 429, 'rate_limited');
+  const waiting = await c.env.DB.prepare(
+    "SELECT id FROM invitations WHERE email = ? AND status = 'pending' AND expires_at > ?",
+  )
+    .bind(email, systemClock.now())
+    .first<{ id: string }>();
+  if (waiting) return problem(c, 409, 'invitation_waiting');
+  const id = newId('inv', systemClock, systemRandom);
+  const now = systemClock.now();
+  await c.env.DB.prepare(
+    `INSERT INTO invitations (id, email, company_name, kind, plan_id, token_hash, status, invited_by, created_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?)`,
+  )
+    .bind(id, email, company, kind, planId, `unsent:${id}`, c.get('userId'), now, now)
+    .run();
+  const out = await sendInvitation(c, { id, email, company_name: company });
+  await appendAudit(c.env.DB, {
+    tenant_id: PLATFORM,
+    at: now,
+    actor: actor(c.get('userId')),
+    action: 'invitation.created',
+    target: safeId(id),
+    detail: { sent: out.sent },
+  });
+  return c.json(
+    {
+      id,
+      status: 'pending',
+      sent: out.sent,
+      expires_at: out.expires_at,
+      ...(out.sent ? {} : { url: out.url }),
+    },
+    201,
+  );
+});
+
+admin.post('/invitations/:id/resend', requireStaff('kyc:tenants.manage'), async (c) => {
+  const inv = await c.env.DB.prepare(
+    "SELECT id, email, company_name, status FROM invitations WHERE id = ? AND status = 'pending'",
+  )
+    .bind(c.req.param('id'))
+    .first<{ id: string; email: string; company_name: string }>();
+  if (!inv) return problem(c, 409, 'invalid_state');
+  const out = await sendInvitation(c, inv);
+  await appendAudit(c.env.DB, {
+    tenant_id: PLATFORM,
+    at: systemClock.now(),
+    actor: actor(c.get('userId')),
+    action: 'invitation.resent',
+    target: safeId(inv.id),
+    detail: { sent: out.sent },
+  });
+  return c.json({
+    id: inv.id,
+    sent: out.sent,
+    expires_at: out.expires_at,
+    ...(out.sent ? {} : { url: out.url }),
+  });
+});
+
+admin.post('/invitations/:id/revoke', requireStaff('kyc:tenants.manage'), async (c) => {
+  const r = await c.env.DB.prepare(
+    "UPDATE invitations SET status = 'revoked' WHERE id = ? AND status = 'pending'",
+  )
+    .bind(c.req.param('id'))
+    .run();
+  if (r.meta.changes === 0) return problem(c, 409, 'invalid_state');
+  await appendAudit(c.env.DB, {
+    tenant_id: PLATFORM,
+    at: systemClock.now(),
+    actor: actor(c.get('userId')),
+    action: 'invitation.revoked',
+    target: safeId(c.req.param('id')),
+  });
+  return c.json({ id: c.req.param('id'), status: 'revoked' });
+});
+
 // ── Tenants ──────────────────────────────────────────────────────────────────────────────────
-const TENANT_ID = /^[a-z0-9][a-z0-9_-]{2,63}$/;
+/** A login organization (`org_…`, CCR-12), or a tenant made before customers were organizations. */
+export const TENANT_ID = /^(org_[A-Za-z0-9_-]{8,40}|[a-z0-9][a-z0-9_-]{2,63})$/;
+export const ORG_ID = /^org_[A-Za-z0-9_-]{8,40}$/;
 const tenantAudit = (
   c: { env: Env; get(k: 'userId'): string },
   tenantId: string,
@@ -350,24 +503,31 @@ const tenantAudit = (
     target: safeLabel('platform'),
   });
 
-admin.get(
-  '/tenants',
-  requireStaff('platform_admin', 'support', 'finance', 'compliance'),
-  async (c) => {
-    const rows = await c.env.DB.prepare(
-      `SELECT t.id, t.display_name, t.kind, t.status, t.dpa_signed_at, t.sensitive_documents_approved_at,
+admin.get('/tenants', requireStaff('kyc:tenants.read', 'kyc:tenants.manage'), async (c) => {
+  const rows = await c.env.DB.prepare(
+    `SELECT t.id, t.display_name, t.kind, t.status, t.dpa_signed_at, t.sensitive_documents_approved_at,
             p.code AS plan_code, p.version AS plan_version, s.billing, s.quota_mode
      FROM tenants t LEFT JOIN subscriptions s ON s.tenant_id = t.id AND s.status = 'active'
      LEFT JOIN plans p ON p.id = s.plan_id ORDER BY t.created_at`,
-    ).all();
-    return c.json({ data: rows.results });
-  },
-);
+  ).all();
+  return c.json({ data: rows.results });
+});
 
-admin.post('/tenants', requireStaff('platform_admin'), async (c) => {
+/**
+ * Connects an existing login organization as a customer (CCR-12). New organizations come from an
+ * invitation (`POST invitations`) or from self-service sign-up, which connect them themselves.
+ */
+admin.post('/tenants', requireStaff('kyc:tenants.manage'), async (c) => {
   const b = await body(c);
-  const id = text(b.id, 'id', 64, true) ?? '';
-  if (!TENANT_ID.test(id) || id === PLATFORM) throw new ApiError(422, 'invalid_field', 'id');
+  const id = text(b.org_id ?? b.id, 'org_id', 64, true) ?? '';
+  if (!ORG_ID.test(id)) throw new ApiError(422, 'invalid_field', 'org_id');
+  let found: unknown[] | null;
+  try {
+    found = await orgs(c.env).members(id);
+  } catch {
+    return problem(c, 503, 'auth_unavailable');
+  }
+  if (found === null) return problem(c, 404, 'org_not_found');
   const name = text(b.display_name, 'display_name', 120, true);
   const kind = b.kind ?? 'external';
   if (kind !== 'external' && kind !== 'internal') throw new ApiError(422, 'invalid_field', 'kind');
@@ -438,7 +598,7 @@ async function subscriptionStatements(
  * customer, the date the processing agreement was signed. A plan may be chosen in the same call
  * (`plan_id`, `quota_mode`); nothing is written unless every condition holds.
  */
-admin.post('/tenants/:id/activate', requireStaff('platform_admin'), async (c) => {
+admin.post('/tenants/:id/activate', requireStaff('kyc:tenants.manage'), async (c) => {
   const id = c.req.param('id');
   const b = await body(c);
   const t = await c.env.DB.prepare('SELECT kind, status, dpa_signed_at FROM tenants WHERE id = ?')
@@ -473,7 +633,7 @@ admin.post('/tenants/:id/activate', requireStaff('platform_admin'), async (c) =>
   return c.json({ id, status: 'active', subscription: sub?.view ?? null });
 });
 
-admin.post('/tenants/:id/suspend', requireStaff('platform_admin'), async (c) => {
+admin.post('/tenants/:id/suspend', requireStaff('kyc:tenants.manage'), async (c) => {
   const id = c.req.param('id');
   const r = await c.env.DB.prepare(
     "UPDATE tenants SET status = 'suspended', updated_at = ? WHERE id = ? AND status = 'active'",
@@ -485,7 +645,7 @@ admin.post('/tenants/:id/suspend', requireStaff('platform_admin'), async (c) => 
   return c.json({ id, status: 'suspended' });
 });
 
-admin.put('/tenants/:id/subscription', requireStaff('platform_admin', 'finance'), async (c) => {
+admin.put('/tenants/:id/subscription', requireStaff('kyc:subscriptions.write'), async (c) => {
   const id = c.req.param('id');
   const b = await body(c);
   const t = await c.env.DB.prepare('SELECT kind FROM tenants WHERE id = ?')
@@ -498,63 +658,56 @@ admin.put('/tenants/:id/subscription', requireStaff('platform_admin', 'finance')
   return c.json(sub.view);
 });
 
-admin.post('/tenants/:id/clients', requireStaff('platform_admin'), async (c) => {
-  const id = c.req.param('id');
-  const b = await body(c);
-  const client = text(b.client_id, 'client_id', 128, true);
+/**
+ * Marks one of the customer's login service accounts as sandbox-only (CCR-12): its sessions are
+ * test sessions. Live service accounts need nothing here; the organization gives them the
+ * `kyc:integration` role on login.
+ */
+admin.put('/tenants/:id/sandbox-accounts/:sa', requireStaff('kyc:tenants.manage'), async (c) => {
+  const { id, sa } = c.req.param();
+  if (!/^sa_[A-Za-z0-9_-]{8,40}$/.test(sa))
+    throw new ApiError(422, 'invalid_field', 'service_account_id');
   const r = await c.env.DB.prepare(
-    `INSERT INTO tenant_clients (client_id, tenant_id, sandbox, created_at)
-     SELECT ?, id, ?, ? FROM tenants WHERE id = ? ON CONFLICT (client_id) DO NOTHING`,
+    `INSERT INTO sandbox_service_accounts (service_account_id, tenant_id, created_at)
+     SELECT ?, id, ? FROM tenants WHERE id = ? ON CONFLICT (service_account_id) DO NOTHING`,
   )
-    .bind(client, b.sandbox === true ? 1 : 0, systemClock.now(), id)
+    .bind(sa, systemClock.now(), id)
     .run();
   if (r.meta.changes === 0) return problem(c, 409, 'client_taken_or_no_tenant');
   await tenantAudit(c, id, 'tenant.client_mapped');
-  return c.json({ client_id: client, tenant_id: id, sandbox: b.sandbox === true }, 201);
+  return c.json({ service_account_id: sa, tenant_id: id, sandbox: true }, 201);
 });
 
-admin.put('/tenants/:id/members/:userId', requireStaff('platform_admin'), async (c) => {
-  const { id, userId } = c.req.param();
-  const b = await body(c);
-  const roles = ['owner', 'admin', 'reviewer', 'developer', 'auditor'];
-  if (typeof b.role !== 'string' || !roles.includes(b.role))
-    throw new ApiError(422, 'invalid_field', 'role');
-  const plan = await activePlan(c.env.DB, id);
-  const seats = await c.env.DB.prepare(
-    'SELECT COUNT(*) AS n FROM tenant_members WHERE tenant_id = ? AND user_id <> ?',
-  )
-    .bind(id, userId)
-    .first<{ n: number }>();
-  if (plan && (seats?.n ?? 0) >= plan.features.seats) return problem(c, 402, 'seats_exhausted');
-  const r = await c.env.DB.prepare(
-    `INSERT INTO tenant_members (tenant_id, user_id, role, created_at)
-     SELECT id, ?2, ?3, ?4 FROM tenants WHERE id = ?1
-     ON CONFLICT (tenant_id, user_id) DO UPDATE SET role = ?3`,
-  )
-    .bind(id, userId, b.role, systemClock.now())
-    .run();
-  if (r.meta.changes === 0) return problem(c, 404, 'not_found');
-  await tenantAudit(c, id, 'tenant.member_set');
-  return c.json({ tenant_id: id, user_id: userId, role: b.role });
-});
-
-admin.get('/tenants/:id/members', requireStaff('platform_admin', 'support'), async (c) => {
-  const rows = await c.env.DB.prepare(
-    'SELECT user_id, role, created_at FROM tenant_members WHERE tenant_id = ? ORDER BY created_at',
-  )
-    .bind(c.req.param('id'))
-    .all<{ user_id: string; role: string; created_at: number }>();
-  const people = await profilesOf(
-    c.env,
-    rows.results.map((r) => r.user_id),
-  );
-  return c.json({
-    data: rows.results.map((r) => ({ ...r, ...personFields(people, r.user_id) })),
-  });
-});
+/** The organization's people as login has them (read-only; changes happen on login). */
+admin.get(
+  '/tenants/:id/members',
+  requireStaff('kyc:tenants.read', 'kyc:tenants.manage'),
+  async (c) => {
+    const id = c.req.param('id');
+    let list: { userId: string; role: string }[] | null;
+    try {
+      list = ORG_ID.test(id) ? await orgPeople(c.env, id) : [];
+    } catch {
+      return problem(c, 503, 'auth_unavailable');
+    }
+    if (list === null) return problem(c, 404, 'not_found');
+    const people = await profilesOf(
+      c.env,
+      list.map((m) => m.userId),
+    );
+    return c.json({
+      data: list.map((m) => ({
+        user_id: m.userId,
+        role: m.role,
+        created_at: null,
+        ...personFields(people, m.userId),
+      })),
+    });
+  },
+);
 
 /** Criminal records and other sensitive documents: compliance approves each tenant (ADMIN §6.4). */
-admin.post('/tenants/:id/sensitive-approval', requireStaff('compliance'), async (c) => {
+admin.post('/tenants/:id/sensitive-approval', requireStaff('kyc:sensitive.approve'), async (c) => {
   const id = c.req.param('id');
   const b = await body(c);
   const basis = text(b.legal_basis, 'legal_basis', 500, true);
@@ -576,7 +729,7 @@ admin.get('/document-types', requireStaff(), async (c) => {
   return c.json({ data: rows.results });
 });
 
-admin.put('/document-types/:code', requireStaff('platform_admin'), async (c) => {
+admin.put('/document-types/:code', requireStaff('kyc:operator.settings'), async (c) => {
   const code = c.req.param('code');
   if (!/^[a-z][a-z0-9_-]{1,39}$/.test(code)) throw new ApiError(422, 'invalid_field', 'code');
   const b = await body(c);
@@ -634,7 +787,7 @@ admin.put('/document-types/:code', requireStaff('platform_admin'), async (c) => 
 
 // ── Statements ───────────────────────────────────────────────────────────────────────────────
 /** Builds (or rebuilds) the draft statement of a closed month from metered usage. */
-admin.post('/statements', requireStaff('finance'), async (c) => {
+admin.post('/statements', requireStaff('kyc:statements.manage'), async (c) => {
   const b = await body(c);
   const tenantId = text(b.tenant_id, 'tenant_id', 64, true) ?? '';
   const period = text(b.period, 'period', 7, true) ?? '';
@@ -691,7 +844,7 @@ admin.post('/statements', requireStaff('finance'), async (c) => {
   );
 });
 
-admin.post('/statements/:id/finalise', requireStaff('finance'), async (c) => {
+admin.post('/statements/:id/finalise', requireStaff('kyc:statements.manage'), async (c) => {
   const id = c.req.param('id');
   const now = systemClock.now();
   // A final statement names the operator: without a legal entity on file there is nothing to name.
@@ -715,7 +868,7 @@ admin.post('/statements/:id/finalise', requireStaff('finance'), async (c) => {
   return c.json({ id, status: 'final' });
 });
 
-admin.get('/statements', requireStaff('finance'), async (c) => {
+admin.get('/statements', requireStaff('kyc:statements.manage'), async (c) => {
   const rows = await c.env.DB.prepare(
     'SELECT id, tenant_id, period, currency, billing, lines, total_minor, status FROM statements WHERE tenant_id = ? ORDER BY period DESC LIMIT 36',
   )
@@ -727,7 +880,7 @@ admin.get('/statements', requireStaff('finance'), async (c) => {
 });
 
 /** CSV for the accounting tool or a PDF for people (WP-58). Final statements only. */
-admin.get('/statements/:id/export', requireStaff('finance'), async (c) => {
+admin.get('/statements/:id/export', requireStaff('kyc:statements.manage'), async (c) => {
   const doc = await loadStatementDoc(c.env.DB, c.req.param('id'), null);
   if (doc === null) return problem(c, 404, 'not_found');
   if (doc === 'not_final') return problem(c, 409, 'statement_not_final');

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { documentsCheck } from '../src/documents';
 import { person } from './fixtures/people';
 import { Browser, HOST, j, mockTurnstile, newSession, now, runDocument, runLiveness } from './flow';
-import { bearer, seedStaff } from './helpers';
+import { bearer, memberSession, reviewCall, seedStaff } from './helpers';
 
 beforeEach(mockTurnstile);
 afterEach(() => vi.restoreAllMocks());
@@ -168,17 +168,9 @@ describe('back office: document verification (ADMIN §6, §8)', () => {
     expect(await reasonsOf(id)).toMatchObject({ reasons: '["SUPP_DOC_PENDING"]' });
 
     // The customer's own reviewer cannot approve around a pending document.
-    await env.DB.prepare(
-      "INSERT INTO tenant_members (tenant_id, user_id, role, created_at) VALUES (?, ?, 'reviewer', ?)",
-    )
-      .bind(t.tenant, `user_${t.client}`, now())
-      .run();
+    const own = await memberSession(t.tenant, 'reviewer');
     const early = await j<{ decision: string }>(
-      await exports.default.fetch(`${HOST}/v1/reviews/${id}/decision`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json', ...bearer(t.client) },
-        body: JSON.stringify({ outcome: 'approved' }),
-      }),
+      await reviewCall(t.tenant, own, `/${id}/decision`, 'POST', { outcome: 'approved' }),
     );
     expect(early.decision).toBe('review');
 

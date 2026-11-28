@@ -13,7 +13,7 @@ export interface StatementDoc {
   id: string;
   period: string;
   currency: string;
-  billing: 'invoice' | 'internal';
+  billing: 'invoice' | 'internal' | 'free' | 'self';
   lines: StatementLine[];
   total_minor: number;
   finalised_at: number;

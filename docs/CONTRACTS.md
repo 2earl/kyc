@@ -579,3 +579,52 @@ so thresholds stay in the workflow policy), `src/face-verifier.ts`.
 
 Support defaults: `information@2earl.com`; "Pazartesi–Cuma 09:00–18:00 (TSİ) · Mon–Fri
 09:00–18:00 (Istanbul time)".
+
+## 19. Customers are login organizations (CCR-12)
+
+Supersedes CCR-1 and CCR-2 and the staff table of ADMIN §4. Login's `Authorization`,
+`OrganizationDirectory` and `OrganizationProvisioning` entrypoints are bound as `AUTHZ` (props
+`{ service: "kyc" }`), `ORGS` and `PROVISION`. Permission names are login's (`kyc:…`, see
+2earl/login `services.ts`). A login outage stops permission checks: `503 auth_unavailable`, never
+"allowed".
+
+| Surface | Who | Rule |
+| --- | --- | --- |
+| Tenant `/v1` | a login **service account** of the organization | `props.kind = 'service_account'`; tenant = `props.org`; scopes = login's answer for the account limited to the token's scopes (`kyc:sessions.create` reads as `kyc:sessions.write`). A person's token: `403 tenant_not_active`. Reviews through `/v1` need `kyc:reviews.decide`, which no API scope grants |
+| Console `/console/v1/t/:tenant` | a person with any `kyc:` permission in the organization | browser scopes: `sessions.read`, `config.write`, `usage.read`, `data.delete` as held; reviews need `kyc:reviews.decide`; a `pending` customer is admitted (setup and payment), a `suspended` one is not |
+| Admin `/admin/v1` | 2earl staff (`kyc:operator.read` at platform scope) | each route names its permission (`tenants.read/manage`, `plans.read/manage`, `subscriptions.write`, `statements.manage`, `sensitive.approve`, `operator.settings`, `people.search`); back office `tasks.review/sensitive/lead` |
+
+Routes: `POST tenants` takes `{ org_id, display_name, kind, allowed_origins }` for an organization
+that exists on login (`404 org_not_found`); `GET tenants/:id/members` lists login's members with
+their KYC role; `PUT tenants/:id/sandbox-accounts/:sa` marks a service account sandbox-only
+(table `sandbox_service_accounts`). Removed: `GET/PUT staff`, `PUT tenants/:id/members/:userId`,
+`POST tenants/:id/clients`, the var `BOOTSTRAP_STAFF`. `/console/me` gains `permissions`,
+`login_origin` and tenant `name`; `staff_roles` stays as a reading of the permissions.
+Tenant ids: `org_[A-Za-z0-9_-]{8,40}`, or a tenant made before this change.
+
+## 20. Invitations, sign-up, plans and payments (CCR-13)
+
+Migration `0010_orgs_signup_payments.sql`. New id prefixes `inv_`, `cko_`.
+
+| Surface | Auth | Routes |
+| --- | --- | --- |
+| Admin `/admin/v1` | `tenants.manage` (list: `tenants.read`) | `POST invitations { email, company_name, kind?, plan_id? }` → `201 { id, status, sent, expires_at, url? }` (`url` only when the email could not be sent; `409 invitation_waiting`; 60 an hour per staff member); `GET invitations`; `POST invitations/:id/resend` (new link, 14 days); `POST invitations/:id/revoke` |
+| Admin `/admin/v1` | `plans.manage` | `POST plans` takes `currency` (`TRY`, `EUR`, `USD`), `public` (boolean), `description`; `PUT plans/:id/visibility { public }` |
+| Admin `/admin/v1` | `operator.settings` / `operator.read` | setting `payments { development_mode }` (default on); `GET payments` → mode, provider, PayPal sandbox/live configured, webhook URLs |
+| Console `/console/v1` | none | `GET plans` → public active plans, payment mode, `agreement_version`, operator name, support |
+| Console `/console/v1` | customer-area session | `GET join/:link` → `{ company_name, kind, plan_id, plan, email_hint, address_matches, expires_at }` (`404`, `409 invitation_used`, `410 invitation_expired`); `POST join/:link { plan_id, accept_agreement, agreement_version }`; `POST signup { company_name, plan_id, accept_agreement, agreement_version }` → `201 { tenant_id, subscription_id, status, checkout_url }`; `422 agreement_required`, `422 plan_not_active`, `403 wrong_address`, `409 payments_unavailable`, `409 currency_not_supported`, `429 rate_limited` (10 a day per person) |
+| Console `/console/v1` | none | `GET payments/paypal/return?checkout=` asks PayPal and redirects to the billing page |
+| Console `/console/v1/t/:tenant` | `usage.read`; changes by `kyc:owner`/`kyc:admin` | `GET billing`; `POST billing/plan { plan_id }` (public plans); `GET checkouts/:id`; `POST checkouts/:id/complete { outcome }` (development test checkout only; `409 not_a_test_checkout`) |
+| Public | PayPal signature, checked with PayPal | `POST /payments/paypal/{sandbox,live}/webhook` |
+
+Rules: an invitation works once, for 14 days, only for an account that signs in with the invited
+address (login checks it); the link's token is stored as SHA-256 only. Sign-up makes a new
+organization through login (`createSelfService`, 2earl/login#101). Both record the agreement
+version and the person who accepted it (`tenants.dpa_version`, `dpa_accepted_by`,
+`dpa_signed_at`) and `tenants.source`. A free plan (fee 0) or an internal customer: subscription
+`billing: 'free'`/`'internal'`, active at once. A paid plan: `billing: 'self'`, `pending` until the
+provider confirms payment (never the browser), then `active`; the customer goes `active` when its
+first plan is active, the operator's legal entity is on file and the agreement is recorded. Only
+one checkout is open per customer. PayPal takes EUR and USD, not TRY. Audit actions:
+`invitation.created|resent|revoked|accepted`, `tenant.signed_up`, `payment.checkout_started|
+succeeded|failed|renewed|past_due|cancelled`, `plan.visibility_changed`. Problem codes above.

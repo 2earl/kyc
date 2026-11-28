@@ -1,8 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
 import { app } from '../src/app';
-import { ROLE_SCOPES } from '../src/api/dashboard';
-import { seedStaff, seedTenant } from './helpers';
+import { browserScopes } from '../src/authz';
+import { MEMBER_PERMISSIONS, seedMember, seedStaff, seedTenant } from './helpers';
 import { seedReviewSession } from './seed-session';
 
 const HOST = 'https://kyc.2earl.com';
@@ -36,11 +36,7 @@ async function member(tenant: string, role: string) {
   // The login stand-in turns code `c:<name>` into user id `user_<name>`.
   const name = `${role}_${Math.random().toString(36).slice(2, 8)}`;
   const user = `user_${name}`;
-  await env.DB.prepare(
-    'INSERT INTO tenant_members (tenant_id, user_id, role, created_at) VALUES (?, ?, ?, ?)',
-  )
-    .bind(tenant, user, role, now())
-    .run();
+  await seedMember(tenant, user, role);
   return signIn(name, 'tenant');
 }
 async function seedSession(
@@ -107,7 +103,10 @@ describe('customer dashboard API (WP-55)', () => {
   });
 
   it('maps roles to scopes; a browser never gets identity, evidence or session creation', async () => {
-    for (const scopes of Object.values(ROLE_SCOPES)) {
+    for (const permissions of Object.values(MEMBER_PERMISSIONS)) {
+      const scopes = browserScopes(
+        new Set([...permissions, 'kyc:identity.read', 'kyc:evidence.read', 'kyc:sessions.create']),
+      );
       expect(scopes).not.toContain('kyc:identity.read');
       expect(scopes).not.toContain('kyc:evidence.read');
       expect(scopes).not.toContain('kyc:sessions.write');

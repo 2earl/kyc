@@ -96,7 +96,8 @@ export const STAFF_ROLES = [
 export type Made = { ok: true; body: Record<string, unknown> } | { ok: false; error: string };
 const bad = (error: string): Made => ({ ok: false, error });
 
-const TENANT_ID = /^[a-z0-9][a-z0-9_-]{2,63}$/;
+/** A login organization (CCR-12). */
+const TENANT_ID = /^org_[A-Za-z0-9_-]{8,40}$/;
 const ORIGIN = /^https:\/\/[a-z0-9.-]+(:\d+)?$/;
 const PLAN_CODE = /^[a-z][a-z0-9_-]{1,39}$/;
 const USER_ID = /^[\x21-\x7e]{1,128}$/;
@@ -351,6 +352,11 @@ export interface PlanFields {
   sessionPrice: string;
   reviewPrice: string;
   documentPrices: Record<string, string>;
+  /** TRY, EUR or USD; PayPal takes EUR and USD (CCR-13). */
+  currency?: string;
+  /** Customers may choose it themselves (sign-up, invitation, change of plan). */
+  offered?: boolean;
+  description?: string;
 }
 
 /** A plan from a form a finance person can fill in: prices in lira, limits as plain numbers. */
@@ -381,11 +387,18 @@ export function planFromFields(f: PlanFields): Made {
     if (p === null) return bad(`prices.documents.${d}`);
     documents[d] = p;
   }
+  const currency = f.currency ?? 'TRY';
+  if (!['TRY', 'EUR', 'USD'].includes(currency)) return bad('currency');
+  const description = (f.description ?? '').trim();
+  if (description.length > 300) return bad('description');
   return {
     ok: true,
     body: {
       code,
       name,
+      currency,
+      public: f.offered === true,
+      ...(description === '' ? {} : { description }),
       monthly_fee_minor: fee,
       included_sessions: included,
       features: {

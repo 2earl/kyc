@@ -1,5 +1,7 @@
 import { Hono } from 'hono';
 import { admin, setting, supportContact } from './api/admin';
+import { onboarding } from './api/onboarding';
+import { paypalWebhook } from './api/paypal-webhook';
 import { backoffice } from './api/backoffice';
 import { capture } from './api/capture';
 import { data } from './api/data';
@@ -41,6 +43,8 @@ app.get('/operator', async (c) => {
   );
 });
 app.route('/console/v1/t/:tenant', dashboard);
+app.route('/console/v1', onboarding);
+app.route('/payments/paypal', paypalWebhook);
 app.route('/console', consoleAuth);
 app.route('/admin/v1', admin);
 app.route('/backoffice/v1', backoffice);

@@ -1811,3 +1811,94 @@ ul.people-list li + li {
 .checklist .check-hint a {
   color: var(--link);
 }
+
+/* ── Becoming a customer and billing (CCR-13) ─────────────────────────────────────────────── */
+.gate-wrap.wide:has(.onboard) {
+  width: min(880px, 100%);
+}
+.onboard {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  width: 100%;
+}
+.onboard h1 {
+  font-family: var(--display, inherit);
+  margin: 0;
+}
+.onboard-form {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.plan-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+.plan-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 16px;
+  min-height: var(--target);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  cursor: pointer;
+  transition:
+    border-color 120ms var(--ease),
+    background-color 120ms var(--ease);
+}
+.plan-card:hover {
+  background: var(--surface-2);
+}
+.plan-card input {
+  position: absolute;
+  inset: 12px 12px auto auto;
+  accent-color: var(--action);
+}
+.plan-card:has(input:checked) {
+  border-color: var(--action);
+  box-shadow: 0 0 0 1px var(--action);
+}
+.plan-card:has(input:focus-visible) {
+  outline: 2px solid var(--action);
+  outline-offset: 2px;
+}
+.plan-name {
+  font-family: var(--display, inherit);
+  font-size: 16px;
+  padding-right: 24px;
+}
+.plan-price {
+  font-family: var(--display, inherit);
+  font-size: 22px;
+  font-weight: 600;
+}
+.plan-price .muted {
+  font-size: 13px;
+  font-weight: 400;
+}
+.plan-meta,
+.plan-desc {
+  font-size: 13px;
+  color: var(--text-3);
+}
+.check-line {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  line-height: 1.5;
+}
+.check-line input {
+  margin-top: 4px;
+  width: 18px;
+  height: 18px;
+  accent-color: var(--action);
+  flex: none;
+}
+.check-line a {
+  color: var(--link);
+}

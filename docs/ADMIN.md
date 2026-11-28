@@ -48,6 +48,11 @@ problem; it makes the operator the party that must sign and notify the standard 
 
 ## 4. Staff roles and separation of duties
 
+**Since CCR-12 (2026-11-28):** staff roles are login permissions given on login's
+`/admin/team` (KYC_ON_LOGIN §1); the role names below are how the console reads them. The
+separation rule (platform_admin not with finance or reviewer roles) is dropped (owner). Customer
+members and their roles are login organizations' (`kyc:owner`, `kyc:admin`, …).
+
 Staff sign in through login.2earl.com; `staff_members` maps a login user to roles.
 
 | Role                  | May                                                                         | May not                           |

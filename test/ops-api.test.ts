@@ -5,7 +5,7 @@ import { hex } from '../src/crypto';
 import { backoff, deliver, endpointAllowed, sign } from '../src/queue';
 import { scheduled } from '../src/scheduled';
 import { AUTO_CONFIRMATION } from '../src/api/workflows';
-import { ALL_SCOPES, bearer, seedTenant } from './helpers';
+import { ALL_SCOPES, bearer, consoleSignIn, reviewCall, seedMember, seedTenant } from './helpers';
 import { seedReviewSession as seedSession } from './seed-session';
 
 const HOST = 'https://kyc.2earl.com';
@@ -20,15 +20,39 @@ const now = () => Math.floor(Date.now() / 1000);
 
 afterEach(() => vi.restoreAllMocks());
 
+/**
+ * A person with a KYC role in the customer's organization, signed in to the dashboard (CCR-12:
+ * people review through the console, not with a server's token). Keyed by the client name the
+ * test already uses for that person.
+ */
+const people = new Map<string, { tenant: string; cookie: string; write: Record<string, string> }>();
 async function member(tenant: string, userId: string, role: string) {
-  await env.DB.prepare(
-    'INSERT INTO tenant_members (tenant_id, user_id, role, created_at) VALUES (?, ?, ?, ?)',
-  )
-    .bind(tenant, userId, role, now())
-    .run();
+  const key = userId.slice(5);
+  const name = `p_${key}`;
+  await seedMember(tenant, `user_${name}`, role);
+  const known = people.get(key);
+  if (known) {
+    known.tenant = tenant;
+    return;
+  }
+  const s = await consoleSignIn(name, 'tenant');
+  people.set(key, {
+    tenant,
+    cookie: s.cookie,
+    write: {
+      cookie: s.cookie,
+      origin: 'https://kyc.2earl.com',
+      'x-csrf-token': s.csrf,
+      'content-type': 'application/json',
+    },
+  });
 }
+const reviewApi = async (key: string, path: string, method = 'GET', body?: unknown) => {
+  const p = people.get(key);
+  if (!p) return new Response(null, { status: 403 });
+  return reviewCall(p.tenant, p, path, method, body);
+};
 // login's stand-in derives the user id from the client id: user_<client>
-const asUser = (client: string) => bearer(client);
 
 describe('webhooks (WP-14)', () => {
   it('endpointAllowed refuses http, ports, IPs, local names and credentials', () => {
@@ -179,16 +203,12 @@ describe('webhooks (WP-14)', () => {
 describe('review (WP-22 server side)', () => {
   it('only members with a review role can use the queue; the queue lists no names', async () => {
     const t = await seedTenant();
-    expect((await api('/v1/reviews/queue', asUser(t.client))).status).toBe(403);
+    expect((await reviewApi(t.client, '/queue')).status).toBe(403);
     await member(t.tenant, `user_${t.client}`, 'developer');
-    expect((await api('/v1/reviews/queue', asUser(t.client))).status).toBe(403);
-    await env.DB.prepare('UPDATE tenant_members SET role = ? WHERE tenant_id = ?')
-      .bind('reviewer', t.tenant)
-      .run();
+    expect((await reviewApi(t.client, '/queue')).status).toBe(403);
+    await member(t.tenant, `user_${t.client}`, 'reviewer');
     const s = await seedSession(t);
-    const q = await j<{ data: Record<string, unknown>[] }>(
-      await api('/v1/reviews/queue', asUser(t.client)),
-    );
+    const q = await j<{ data: Record<string, unknown>[] }>(await reviewApi(t.client, '/queue'));
     expect(q.data.map((r) => r.session_id)).toContain(s.id);
     expect(JSON.stringify(q)).not.toMatch(/YILMAZ|10000000146/);
   });
@@ -198,10 +218,10 @@ describe('review (WP-22 server side)', () => {
     await member(t.tenant, `user_${t.client}`, 'reviewer');
     const s = await seedSession(t);
     const d = await j<{ identity: { surname: string }; evidence: { id: string }[] }>(
-      await api(`/v1/reviews/${s.id}`, asUser(t.client)),
+      await reviewApi(t.client, `/${s.id}`),
     );
     expect(d.identity.surname).toBe('YILMAZ');
-    const img = await api(`/v1/reviews/${s.id}/evidence/${s.evidenceId}`, asUser(t.client));
+    const img = await reviewApi(t.client, `/${s.id}/evidence/${s.evidenceId}`);
     expect(img.status).toBe(200);
     expect(new Uint8Array(await img.arrayBuffer())).toEqual(
       new Uint8Array([0xff, 0xd8, 0xff, 1, 2, 3]),
@@ -217,7 +237,7 @@ describe('review (WP-22 server side)', () => {
         checks: { kind: string; source: string }[];
       };
     }>(
-      await api(`/v1/reviews/${s.id}/decision`, asUser(t.client), 'POST', {
+      await reviewApi(t.client, `/${s.id}/decision`, 'POST', {
         outcome: 'approved',
         note: 'looks fine',
       }),
@@ -232,8 +252,7 @@ describe('review (WP-22 server side)', () => {
       true,
     );
     expect(
-      (await api(`/v1/reviews/${s.id}/decision`, asUser(t.client), 'POST', { outcome: 'approved' }))
-        .status,
+      (await reviewApi(t.client, `/${s.id}/decision`, 'POST', { outcome: 'approved' })).status,
     ).toBe(409);
     expect(await verifyChain(env.DB, t.tenant)).toBeNull();
     const audited = await env.DB.prepare(
@@ -255,11 +274,10 @@ describe('review (WP-22 server side)', () => {
     await member(t.tenant, `user_${t.client}`, 'admin');
     const s = await seedSession(t);
     expect(
-      (await api(`/v1/reviews/${s.id}/decision`, asUser(t.client), 'POST', { outcome: 'declined' }))
-        .status,
+      (await reviewApi(t.client, `/${s.id}/decision`, 'POST', { outcome: 'declined' })).status,
     ).toBe(422);
     const r = await j<{ decision: string; session: { checks: { reasons: string[] }[] } }>(
-      await api(`/v1/reviews/${s.id}/decision`, asUser(t.client), 'POST', {
+      await reviewApi(t.client, `/${s.id}/decision`, 'POST', {
         outcome: 'declined',
         reason: 'SPOOF_SUSPECTED',
       }),
@@ -273,29 +291,21 @@ describe('review (WP-22 server side)', () => {
       .bind(t.tenant)
       .run();
     await member(t.tenant, `user_${t.client}`, 'reviewer');
-    const client2 = 'cli_second';
-    await env.DB.prepare(
-      'INSERT INTO tenant_clients (client_id, tenant_id, sandbox, created_at) VALUES (?, ?, 0, ?)',
-    )
-      .bind(client2, t.tenant, now())
-      .run();
+    const client2 = `cli_second_${Math.random().toString(36).slice(2, 8)}`;
     await member(t.tenant, `user_${client2}`, 'reviewer');
     const s = await seedSession(t);
     expect(
       await j(
-        await api(`/v1/reviews/${s.id}/decision`, asUser(t.client), 'POST', {
+        await reviewApi(t.client, `/${s.id}/decision`, 'POST', {
           outcome: 'approved',
         }),
       ),
     ).toMatchObject({ status: 'awaiting_second_reviewer' });
     expect(
-      (await api(`/v1/reviews/${s.id}/decision`, asUser(t.client), 'POST', { outcome: 'approved' }))
-        .status,
+      (await reviewApi(t.client, `/${s.id}/decision`, 'POST', { outcome: 'approved' })).status,
     ).toBe(409);
     expect(
-      await j(
-        await api(`/v1/reviews/${s.id}/decision`, asUser(client2), 'POST', { outcome: 'approved' }),
-      ),
+      await j(await reviewApi(client2, `/${s.id}/decision`, 'POST', { outcome: 'approved' })),
     ).toMatchObject({ status: 'decided', decision: 'approved' });
   });
 
@@ -304,13 +314,10 @@ describe('review (WP-22 server side)', () => {
     const b = await seedTenant();
     await member(b.tenant, `user_${b.client}`, 'owner');
     const s = await seedSession(a);
-    expect((await api(`/v1/reviews/${s.id}`, asUser(b.client))).status).toBe(404);
+    expect((await reviewApi(b.client, `/${s.id}`)).status).toBe(404);
+    expect((await reviewApi(b.client, `/${s.id}/evidence/${s.evidenceId}`)).status).toBe(404);
     expect(
-      (await api(`/v1/reviews/${s.id}/evidence/${s.evidenceId}`, asUser(b.client))).status,
-    ).toBe(404);
-    expect(
-      (await api(`/v1/reviews/${s.id}/decision`, asUser(b.client), 'POST', { outcome: 'approved' }))
-        .status,
+      (await reviewApi(b.client, `/${s.id}/decision`, 'POST', { outcome: 'approved' })).status,
     ).toBe(404);
   });
 });

@@ -65,5 +65,15 @@ for (const [user, roles] of Object.entries(users)) {
     sql += `INSERT INTO sessions (id, tenant_id, workflow_id, mode, subject_ref, state, locale, link_token_hash, created_at, expires_at, completed_at, decision) VALUES ('${id}', 'acme', 'wfl_e2e', 'live', 'ref-${i}', '${state}', 'tr', '${id}', ${created}, ${created + 86400}, ${took === null ? 'NULL' : created + took}, ${decision === null ? 'NULL' : `'${decision}'`});\n`;
   });
 }
+// People with no customer yet, signed in to the customer area: one signs up, one is invited.
+for (const user of ['u_new', 'u_inv']) {
+  const token = randomBytes(32).toString('base64url');
+  tokens[user] = token;
+  const hash = createHash('sha256').update(token).digest('hex');
+  const csrf = randomBytes(32).toString('base64url');
+  sql += `INSERT INTO console_sessions (id_hash, user_id, area, csrf, aal2_at, created_at, last_seen_at, expires_at) VALUES ('${hash}', '${user}', 'tenant', '${csrf}', NULL, ${now}, ${now}, ${now + 8 * 3600});\n`;
+}
+// The operator is on file, so customers that pay or choose a free plan go live.
+sql += `INSERT INTO platform_settings (key, version, value, set_by, set_at) VALUES ('legal_entity', 1, '{"name":"Örnek İşletmeci A.Ş."}', 'seed', ${now});\n`;
 writeFileSync('e2e/.seed.sql', sql);
 writeFileSync('e2e/.tokens.json', JSON.stringify(tokens));

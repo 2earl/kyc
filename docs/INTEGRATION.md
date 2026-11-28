@@ -3,11 +3,14 @@
 For developers of a tenant. Everything here is tested: `test/capture-flow.test.ts`, "quick start",
 runs these steps against the Worker and uses `examples/verify.ts` unchanged.
 
-## 1. Get a sandbox client
+## 1. Get a sandbox service account
 
-Ask 2earl to flag your login client as `sandbox`. Tokens from it create sessions with
-`mode: "sandbox"`: no camera is needed, no evidence or identity is stored, and results are never
-mixed with live ones (`GET /v1/usage` groups by mode).
+Your organization on login.2earl.com is the KYC customer (CCR-12). An owner of the organization
+creates a service account under the organization's Settings on login and gives it the
+**KYC integration** role. Ask 2earl to mark it as sandbox: tokens of a sandbox service account
+create sessions with `mode: "sandbox"`: no camera is needed, no evidence or identity is stored,
+and results are never mixed with live ones (`GET /v1/usage` groups by mode). Tokens of people
+are refused by `/v1`; people use the console.
 
 ## 2. Create a session
 
@@ -93,6 +96,6 @@ read and not a registry lookup, and the `checks` list says so (`document_authent
 
 ## 5. Go live
 
-Use a non-sandbox client. The flow, webhooks and attestation are identical; sessions then need a
+Use a service account that is not marked as sandbox. The flow, webhooks and attestation are identical; sessions then need a
 camera, and by default every session is reviewed by a person (`review_policy: "always"`).
 Switching a workflow to `auto` needs the typed confirmation described in CONTRACTS §7.

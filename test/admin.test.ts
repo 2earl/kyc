@@ -1,13 +1,17 @@
-import { createExecutionContext } from 'cloudflare:test';
 import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { app } from '../src/app';
 import { periodBounds, periodOf, statementLines } from '../src/domain/billing';
-import { bearer, seedPlan, seedStaff, seedTenant } from './helpers';
+import { authz, bearer, seedPlan, seedStaff, seedTenant } from './helpers';
 
 const HOST = 'https://kyc.2earl.com';
 const now = () => Math.floor(Date.now() / 1000);
 const rnd = () => Math.random().toString(36).slice(2, 10);
+/** An organization that exists on login (the stand-in). */
+const org = async (name: string) => {
+  const id = `org_${rnd()}${rnd()}`;
+  await authz().testOrg(id, name);
+  return id;
+};
 const call = (path: string, headers: object, method = 'GET', body?: unknown) =>
   exports.default.fetch(`${HOST}${path}`, {
     method,
@@ -35,41 +39,17 @@ describe('staff gate (ADMIN §4)', () => {
     expect((await call('/admin/v1/tenants', support)).status).toBe(200);
   });
 
-  it('bootstraps the first admin only while nobody is staff', async () => {
-    await env.DB.prepare('DELETE FROM staff_members').run();
-    const as = (who: string) =>
-      app.fetch(
-        new Request(`${HOST}/admin/v1/staff`, { headers: { authorization: `Bearer t:${who}:` } }),
-        { ...env, BOOTSTRAP_STAFF: 'user_bootstrap' } as unknown as Env,
-        createExecutionContext(),
-      );
-    expect((await as('other')).status).toBe(403);
-    expect((await as('bootstrap')).status).toBe(200);
-    // Once someone is staff the variable does nothing, even for the named user.
-    await env.DB.prepare('DELETE FROM staff_members').run();
-    await seedStaff('someone', ['support']);
-    expect((await as('bootstrap')).status).toBe(403);
-  });
-
-  it('keeps duties apart and never removes the last admin', async () => {
-    await env.DB.prepare('DELETE FROM staff_members').run();
-    const root = await seedStaff('rootadmin', ['platform_admin']);
-    expect(
-      await code(await call('/admin/v1/staff/user_rootadmin', root, 'PUT', { roles: ['support'] })),
-    ).toBe('last_admin');
-    expect(
-      (await call('/admin/v1/staff/user_fin', root, 'PUT', { roles: ['finance'] })).status,
-    ).toBe(200);
-    expect(
-      await code(
-        await call('/admin/v1/staff/user_rootadmin', root, 'PUT', {
-          roles: ['platform_admin', 'backoffice_reviewer'],
-        }),
-      ),
-    ).toBe('roles_conflict');
-    expect(
-      await code(await call('/admin/v1/staff/user_x', root, 'PUT', { roles: ['wizard'] })),
-    ).toBe('invalid_field');
+  it('staff and their permissions come from login; login down means 503, never allowed (CCR-12)', async () => {
+    const adminH = await seedStaff(`adm${rnd()}`, ['platform_admin']);
+    expect((await call('/admin/v1/tenants', adminH)).status).toBe(200);
+    // KYC keeps no staff of its own any more.
+    expect((await call('/admin/v1/staff', adminH)).status).toBe(404);
+    await authz().testDown(true);
+    try {
+      expect(await code(await call('/admin/v1/tenants', adminH))).toBe('auth_unavailable');
+    } finally {
+      await authz().testDown(false);
+    }
   });
 });
 
@@ -77,8 +57,8 @@ describe('activation in one step (owner report 2026-11-28)', () => {
   it('chooses the plan with the activation and writes nothing when a condition fails', async () => {
     const adminH = await seedStaff(`adm${rnd()}`, ['platform_admin']);
     await call('/admin/v1/settings/legal_entity', adminH, 'PUT', { name: 'Operator A.Ş.' });
-    const id = `one-${rnd()}`;
-    await call('/admin/v1/tenants', adminH, 'POST', { id, display_name: 'One Step' });
+    const id = await org('One Step');
+    await call('/admin/v1/tenants', adminH, 'POST', { org_id: id, display_name: 'One Step' });
     const plan = await seedPlan();
     const activate = (b: object) => call(`/admin/v1/tenants/${id}/activate`, adminH, 'POST', b);
     // No agreement date: refused, and the plan is not saved either.
@@ -218,12 +198,22 @@ describe('tenant lifecycle (ADMIN §3, §7)', () => {
   it('pending → active needs operator entity, agreement date and a subscription', async () => {
     await env.DB.prepare('DELETE FROM platform_settings').run();
     const adminH = await seedStaff(`adm${rnd()}`, ['platform_admin']);
-    const id = `acme-${rnd()}`;
     expect(
-      (await call('/admin/v1/tenants', adminH, 'POST', { id, display_name: 'Acme Bank' })).status,
+      await code(
+        await call('/admin/v1/tenants', adminH, 'POST', {
+          org_id: `org_${rnd()}nothere`,
+          display_name: 'Ghost',
+        }),
+      ),
+    ).toBe('org_not_found'); // only organizations that exist on login
+    const id = await org('Acme Bank');
+    expect(
+      (await call('/admin/v1/tenants', adminH, 'POST', { org_id: id, display_name: 'Acme Bank' }))
+        .status,
     ).toBe(201);
     expect(
-      (await call('/admin/v1/tenants', adminH, 'POST', { id, display_name: 'Again' })).status,
+      (await call('/admin/v1/tenants', adminH, 'POST', { org_id: id, display_name: 'Again' }))
+        .status,
     ).toBe(409);
     const activate = (b: object = {}) =>
       call(`/admin/v1/tenants/${id}/activate`, adminH, 'POST', b);
@@ -249,11 +239,9 @@ describe('tenant lifecycle (ADMIN §3, §7)', () => {
     ).toBe('billing_follows_tenant_kind'); // nobody can hand out free use to an external customer
     expect((await activate({ dpa_signed_at: '2026-11-01' })).status).toBe(200);
 
-    // The tenant is usable end to end: map a client, create a session.
+    // The tenant is usable end to end: its service account creates a session (CCR-12).
     const client = `cli_${rnd()}`;
-    expect(
-      (await call(`/admin/v1/tenants/${id}/clients`, adminH, 'POST', { client_id: client })).status,
-    ).toBe(201);
+    await authz().testBind(client, id);
     expect(
       (await call('/v1/sessions', bearer(client), 'POST', { subject_ref: 'abc' })).status,
     ).toBe(201);
@@ -266,9 +254,9 @@ describe('tenant lifecycle (ADMIN §3, §7)', () => {
   it('an internal tenant (Emanet) is free by kind and needs no agreement date', async () => {
     const adminH = await seedStaff(`adm${rnd()}`, ['platform_admin']);
     await call('/admin/v1/settings/legal_entity', adminH, 'PUT', { name: 'Operator A.Ş.' });
-    const id = `emanet-${rnd()}`;
+    const id = await org('Emanet');
     await call('/admin/v1/tenants', adminH, 'POST', {
-      id,
+      org_id: id,
       display_name: 'Emanet',
       kind: 'internal',
     });

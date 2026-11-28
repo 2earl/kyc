@@ -22,7 +22,7 @@ export async function loadStatementDoc(
       tenant_id: string;
       period: string;
       currency: string;
-      billing: 'invoice' | 'internal';
+      billing: 'invoice' | 'internal' | 'free' | 'self';
       lines: string;
       total_minor: number;
       status: string;

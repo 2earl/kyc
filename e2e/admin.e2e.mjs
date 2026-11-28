@@ -1,5 +1,6 @@
 import { chromium } from 'playwright-core';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { globSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 
 mkdirSync('e2e/.shots', { recursive: true });
 
@@ -75,9 +76,10 @@ step(`legal entity: ${await outcome(a)}`);
 await shot(a, '01b-admin-settings');
 await a.goto(`${BASE}/admin#/tenants`);
 await a.waitForSelector('table.data');
-await a.getByRole('button', { name: 'New customer' }).first().click();
+// An organization that already exists on login (the stand-in knows it), connected.
+await a.getByRole('button', { name: 'Connect an existing organization' }).first().click();
 await drawer(a).locator('input[name=display_name]').fill('Emanet');
-await drawer(a).locator('input[name=id]').fill('emanet');
+await drawer(a).locator('input[name=org_id]').fill('org_emanetE2E0001');
 await drawer(a).locator('select[name=kind]').selectOption('internal');
 await shot(a, '02b-admin-new-customer');
 await submitDrawer(a);
@@ -106,7 +108,7 @@ await shot(f, '03a-finance-new-plan');
 await submitDrawer(f);
 step(`plan create: ${await outcome(f)}`);
 await f.waitForSelector('table.data');
-await f.getByRole('button', { name: 'Activate' }).first().click();
+await rowAction(f, 'Internal', 'Activate');
 step(`plan activate: ${await outcome(f)}`);
 await shot(f, '03-finance-plans');
 step(`plan rows: ${(await f.locator('tbody tr').allTextContents()).join(' | ')}`);
@@ -136,47 +138,44 @@ step(
   `tenant rows (admin): ${(await a.locator('tr', { hasText: 'Emanet' }).locator('td').allTextContents()).slice(0, 5).join(' | ')}`,
 );
 await a.goto(`${BASE}/admin#/staff`);
-await a.waitForSelector('table.data');
-await shot(a, '05-admin-staff');
-await a.getByRole('button', { name: 'Edit' }).first().click();
-await shot(a, '05b-admin-staff-edit');
-await a.keyboard.press('Escape');
+await a.waitForSelector('.page-header');
+await shot(a, '05-admin-staff-on-login');
+step(`staff page: ${await a.locator('main a.btn').first().getAttribute('href')}`);
 
-// People come from login's directory; locally there is no login, so its answer is stubbed.
-await a.route('**/admin/v1/people?**', (route) =>
-  route.fulfill({
-    contentType: 'application/json',
-    body: JSON.stringify({
-      data: [
-        {
-          user_id: 'u_new',
-          email: 'yeni.personel@example.test',
-          name: 'Yeni Personel',
-          active: true,
-        },
-      ],
-    }),
-  }),
-);
-await a.getByRole('button', { name: 'Add staff member' }).first().click();
-await drawer(a).locator('input[type=search]').fill('yeni');
-await drawer(a).locator('.picker-option').first().click();
-step(`picked: ${await drawer(a).locator('.picker-picked').textContent()}`);
-await drawer(a).locator('input[name=support]').check();
-await shot(a, '05c-admin-staff-add');
-await submitDrawer(a);
-step(`staff add: ${await outcome(a)}`);
-await a.waitForTimeout(400);
-await shot(a, '05d-admin-staff-list');
-
+// Members come from login; the drawer shows them and links there.
 await a.goto(`${BASE}/admin#/tenants`);
 await a.waitForSelector('table.data');
 await rowAction(a, 'Emanet', 'Members');
-await drawer(a).locator('input[type=search]').fill('yeni');
-await drawer(a).locator('.picker-option').first().click();
 await shot(a, '05e-admin-members');
+step(`members link: ${await drawer(a).locator('a.btn').getAttribute('href')}`);
+await a.keyboard.press('Escape');
+
+// An invitation. wrangler dev keeps sent email as files: the link is read from there.
+await a.getByRole('button', { name: 'Invite a customer' }).first().click();
+await drawer(a).locator('input[name=company_name]').fill('Davetli Bank A.Ş.');
+await drawer(a).locator('input[name=email]').fill('u_inv@example.test');
+await shot(a, '05f-admin-invite');
 await submitDrawer(a);
-step(`member add: ${await outcome(a)}`);
+step(`invite: ${await outcome(a)}`);
+const newest = (dir) =>
+  globSync(`.wrangler/tmp/email/*/${dir}/*`)
+    .map((f) => [f, statSync(f).mtimeMs])
+    .sort((x, y) => y[1] - x[1])[0]?.[0];
+const mailText = readFileSync(newest('email-text'), 'utf8');
+const inviteUrl = /https?:\/\/\S+\/join\/[A-Za-z0-9_-]{43}/.exec(mailText)?.[0] ?? '';
+step(`invite link: ${inviteUrl !== ''}`);
+writeFileSync('e2e/.invite.txt', inviteUrl);
+const mailPage = await (
+  await browser.newContext({ viewport: { width: 640, height: 900 } })
+).newPage();
+await mailPage.goto(`file://${resolve(newest('email-html'))}`);
+await shot(mailPage, '05g-invitation-email');
+await a.reload();
+await a.waitForSelector('table.data');
+step(
+  `invitation row: ${(await a.locator('tr', { hasText: 'Davetli Bank' }).textContent())?.includes('Waiting')}`,
+);
+await shot(a, '05h-admin-invitations');
 
 // 4. A reviewer is refused at /admin and sees the queue at /backoffice; Turkish.
 const r = await as('u_rev', 'tr-TR');
@@ -208,11 +207,13 @@ const expected = [
   'plan activate: toast: Activated',
   'subscription: toast: Saved.',
   'activate: toast: Activated',
-  'picked: YPYeni Personelyeni.personel@example.testChange',
-  'staff add: toast: Saved.',
-  'member add: toast: Saved.',
+  'staff page: https://login.2earl.com/admin/team',
+  'members link: https://login.2earl.com/orgs/org_emanetE2E0001',
+  'invite: toast: Invitation sent.',
+  'invite link: true',
+  'invitation row: true',
   'finance tabs: Customers, Plans',
-  'tenant rows (admin): Emanetemanet | Internal (free) | Active | internal v1',
+  'tenant rows (admin): Emanetorg_emanetE2E0001 | Internal (free) | Active | internal v1',
   'reviewer at /admin: YönetimYönetim için platform_admin, finance, compliance ya da support rolü gerekir.',
 ];
 const missing = expected.filter((e) => !log.some((l) => l.startsWith(e)));

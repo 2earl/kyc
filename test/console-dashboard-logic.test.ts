@@ -9,9 +9,9 @@ import {
   webhookBody,
   workflowBody,
 } from '../console/logic';
-import { ROLE_SCOPES } from '../src/api/dashboard';
+import { browserScopes } from '../src/authz';
+import { MEMBER_PERMISSIONS } from './helpers';
 import { AUTO_CONFIRMATION as SERVER_CONFIRMATION } from '../src/api/workflows';
-import type { Role } from '../src/contracts';
 
 const plan = { max_level: 'AL1', review_modes: ['tenant', 'managed'], documents: ['residence'] };
 const wf = {
@@ -24,13 +24,14 @@ const wf = {
 
 describe('customer dashboard (WP-55)', () => {
   it('shows a tab only when the role has what the API checks behind it', () => {
-    for (const [role, scopes] of Object.entries(ROLE_SCOPES) as [Role, readonly string[]][]) {
+    for (const [role, permissions] of Object.entries(MEMBER_PERMISSIONS)) {
+      const scopes = browserScopes(new Set(permissions));
       const tabs = dashTabs(role);
       expect(tabs.includes('workflows')).toBe(scopes.includes('kyc:config.write'));
       expect(tabs.includes('developers')).toBe(scopes.includes('kyc:config.write'));
       expect(tabs.includes('plan')).toBe(scopes.includes('kyc:usage.read'));
-      // src/api/review.ts: requireRole('reviewer', 'admin', 'owner')
-      expect(tabs.includes('reviews')).toBe(['reviewer', 'admin', 'owner'].includes(role));
+      // src/api/review.ts: requireReviewer checks kyc:reviews.decide
+      expect(tabs.includes('reviews')).toBe(permissions.includes('kyc:reviews.decide'));
     }
   });
 

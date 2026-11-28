@@ -116,7 +116,7 @@ export interface StatementLine {
 export function statementLines(
   plan: { monthly_fee_minor: number; included_sessions: number; prices: PlanPrices },
   usage: Usage,
-  billing: 'invoice' | 'internal',
+  billing: 'invoice' | 'internal' | 'free' | 'self',
 ): { lines: StatementLine[]; total_minor: number; list_total_minor: number } {
   const raw: [string, number, number][] = [
     ['plan_fee', 1, plan.monthly_fee_minor],

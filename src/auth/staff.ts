@@ -1,10 +1,11 @@
 import type { MiddlewareHandler } from 'hono';
 import { systemClock } from '../adapters/system';
+import { AuthzUnavailable, type Permission, permissionsOf, staffLabels } from '../authz';
 import { type AppEnv, problem } from '../http';
 import { validateBearer } from './login-token';
 import { csrfOk, isUnsafe, readSession } from './session';
 
-/** Operator staff roles (docs/ADMIN.md §4). */
+/** Operator staff roles (docs/ADMIN.md §4), now readings of login permissions (CCR-12). */
 export const STAFF_ROLES = [
   'platform_admin',
   'finance',
@@ -16,67 +17,57 @@ export const STAFF_ROLES = [
 ] as const;
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
-/** Roles that must not sit on the same account as `platform_admin` once there is a second person. */
-export const SEPARATED_FROM_ADMIN: readonly StaffRole[] = [
-  'finance',
-  'backoffice_reviewer',
-  'sensitive_reviewer',
-  'backoffice_lead',
-];
-
 /**
- * The staff roles of a login user, or null. While `staff_members` is empty, the user named by
- * BOOTSTRAP_STAFF becomes the first platform admin.
+ * A person's KYC permissions at platform scope (2earl staff), from login; null when they hold
+ * none. Throws `AuthzUnavailable` when login cannot answer.
  */
-export async function staffRolesOf(env: Env, userId: string): Promise<StaffRole[] | null> {
-  let row = await env.DB.prepare('SELECT roles, status FROM staff_members WHERE user_id = ?')
-    .bind(userId)
-    .first<{ roles: string; status: string }>();
-  const bootstrap: string = env.BOOTSTRAP_STAFF;
-  if (!row && bootstrap !== '' && bootstrap === userId) {
-    const now = systemClock.now();
-    // Only succeeds while nobody is staff: the SELECT guards the insert in one statement.
-    await env.DB.prepare(
-      `INSERT INTO staff_members (user_id, roles, status, created_at, updated_at)
-       SELECT ?, '["platform_admin"]', 'active', ?, ? WHERE NOT EXISTS (SELECT 1 FROM staff_members)`,
-    )
-      .bind(userId, now, now)
-      .run();
-    row = await env.DB.prepare('SELECT roles, status FROM staff_members WHERE user_id = ?')
-      .bind(userId)
-      .first<{ roles: string; status: string }>();
-  }
-  if (row?.status !== 'active') return null;
-  return JSON.parse(row.roles) as StaffRole[];
+export async function staffPermissionsOf(
+  env: Env,
+  userId: string,
+  aal2At: number | null,
+): Promise<Set<string> | null> {
+  const { permissions } = await permissionsOf(env, { type: 'user', id: userId }, null, { aal2At });
+  return permissions.has('kyc:operator.read') ? permissions : null;
 }
 
 /**
- * Staff are people who signed in through login and have a row in `staff_members`. Two ways in:
- * a bearer token (scripts, tests) or the console session cookie (browsers). A cookie request
- * that changes state must also pass the CSRF check; a staff cookie is only issued after a
- * second factor (console sign-in).
+ * Staff are people who signed in through login and hold KYC's operator permissions there
+ * (`/admin/team` on login). Two ways in: a bearer token (scripts, tests) or the console cookie
+ * (browsers). A cookie request that changes state must also pass the CSRF check; a staff cookie
+ * is only issued after a second factor (console sign-in). With no argument any staff member
+ * passes (`kyc:operator.read`); otherwise any one of the listed permissions.
  */
-export function requireStaff(...roles: StaffRole[]): MiddlewareHandler<AppEnv> {
+export function requireStaff(...anyOf: Permission[]): MiddlewareHandler<AppEnv> {
   return async (c, next) => {
     let userId: string;
+    let aal2At: number | null;
     if (c.req.header('authorization') !== undefined) {
       const v = await validateBearer(c);
       if (v instanceof Response) return v;
       userId = v.userId;
+      aal2At = typeof v.props?.aal2At === 'number' ? v.props.aal2At : null;
     } else {
       const s = await readSession(c, systemClock.now());
       if (!s) return problem(c, 401, 'missing_token');
       if (s.area !== 'staff') return problem(c, 403, 'not_staff');
       if (isUnsafe(c.req.method) && !csrfOk(c, s)) return problem(c, 403, 'csrf');
       userId = s.userId;
+      aal2At = s.aal2At;
     }
-    const held = await staffRolesOf(c.env, userId);
+    let held: Set<string> | null;
+    try {
+      held = await staffPermissionsOf(c.env, userId, aal2At);
+    } catch (e) {
+      if (e instanceof AuthzUnavailable) return problem(c, 503, 'auth_unavailable');
+      throw e;
+    }
     // The same answer for "not staff" and "wrong role": nothing here is discoverable.
     if (!held) return problem(c, 403, 'not_staff');
-    if (roles.length > 0 && !roles.some((r) => held.includes(r)))
+    if (anyOf.length > 0 && !anyOf.some((p) => held.has(p)))
       return problem(c, 403, 'insufficient_role');
     c.set('userId', userId);
-    c.set('staffRoles', held);
+    c.set('permissions', held);
+    c.set('staffRoles', staffLabels(held));
     await next();
   };
 }

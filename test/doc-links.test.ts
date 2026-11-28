@@ -1,7 +1,7 @@
 import { env, exports } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Browser, HOST, j, mockTurnstile, newSession, now, runDocument, runLiveness } from './flow';
-import { bearer } from './helpers';
+import { bearer, memberSession, reviewCall } from './helpers';
 
 beforeEach(mockTurnstile);
 afterEach(() => vi.restoreAllMocks());
@@ -121,15 +121,10 @@ describe('follow-up link for documents (WP-56)', () => {
 
   it('closes once the session is decided', async () => {
     const s = await skipped(['residence']);
-    await env.DB.prepare(
-      "INSERT INTO tenant_members (tenant_id, user_id, role, created_at) VALUES (?, ?, 'reviewer', ?)",
-    )
-      .bind(s.t.tenant, `user_${s.t.client}`, now())
-      .run();
-    const d = await exports.default.fetch(`${HOST}/v1/reviews/${s.id}/decision`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...bearer(s.t.client) },
-      body: JSON.stringify({ outcome: 'declined', reason: 'REVIEWER_DECLINED' }),
+    const rev = await memberSession(s.t.tenant, 'reviewer');
+    const d = await reviewCall(s.t.tenant, rev, `/${s.id}/decision`, 'POST', {
+      outcome: 'declined',
+      reason: 'REVIEWER_DECLINED',
     });
     expect(d.status).toBe(200);
     expect(await code(await later(s.link, '/documents'))).toBe('link_closed');
