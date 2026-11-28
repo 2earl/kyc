@@ -1,12 +1,21 @@
 import type { ChallengeOutcome, ChallengeType, IssuedChallenge } from '../src/contracts';
-import { ApiError, type Bytes, type CaptureApi } from './api';
+import { ApiError, type Bytes, type CaptureApi, type LaterApi } from './api';
 import { CONSENT_VERSION, NOTICE_VERSION } from './i18n';
 import { CameraError, ModelsMissing, type Vision } from './vision';
 
 /** Raised by the UI or a vision step when the person presses "I can't do this". */
 export class Cannot extends Error {}
 
-export type FinalState = 'approved' | 'declined' | 'review' | 'expired' | 'error';
+export type FinalState =
+  | 'approved'
+  | 'declined'
+  | 'review'
+  | 'expired'
+  | 'error'
+  /** Follow-up link: everything asked for is in. */
+  | 'sent'
+  /** Follow-up link: something is still missing; the same link works again. */
+  | 'incomplete';
 
 export interface Ui {
   consent(): Promise<boolean>;
@@ -18,7 +27,11 @@ export interface Ui {
   /** Asks for one e-Devlet PDF. Resolves with the file, or null when the person skips it. */
   documentStep(offer: DocumentOffer, index: number, total: number): Promise<DocumentPick | null>;
   documentProblem(kind: PdfProblem): void;
-  finish(state: FinalState, returnUrl: string | null): void;
+  /**
+   * The last screen. `documentsUrl` is the follow-up link, when a document was skipped: the
+   * person can bring it later without the camera steps.
+   */
+  finish(state: FinalState, returnUrl: string | null, documentsUrl?: string | null): void;
 }
 
 export interface DocumentOffer {
@@ -88,23 +101,35 @@ export async function runCapture(
 
 function end(api: CaptureApi, ui: Ui, state: string) {
   if (state === 'approved' || state === 'declined' || state === 'review')
-    return ui.finish(state, mem(api).returnUrl);
+    return ui.finish(state, mem(api).returnUrl, mem(api).documentsUrl);
   return ui.finish('error', null);
 }
 
 /** Per-run memory: the tenant's return_url (sent with the final answer) and the reference upload. */
-const memo = new WeakMap<CaptureApi, { returnUrl: string | null; reference: string | null }>();
+const memo = new WeakMap<
+  CaptureApi,
+  { returnUrl: string | null; reference: string | null; documentsUrl: string | null }
+>();
 const mem = (api: CaptureApi) => {
   let m = memo.get(api);
-  if (!m) memo.set(api, (m = { returnUrl: null, reference: null }));
+  if (!m) memo.set(api, (m = { returnUrl: null, reference: null, documentsUrl: null }));
   return m;
 };
-const remember = <T extends { return_url?: string | null }>(api: CaptureApi, r: T): T => {
+const remember = <T extends { return_url?: string | null; documents_url?: string }>(
+  api: CaptureApi,
+  r: T,
+): T => {
   if (typeof r.return_url === 'string') mem(api).returnUrl = r.return_url;
+  // Only our own origin's follow-up page is ever shown as a link.
+  if (
+    typeof r.documents_url === 'string' &&
+    /^https:\/\/[^/]+\/d\/[A-Za-z0-9._-]+$/.test(r.documents_url)
+  )
+    mem(api).documentsUrl = r.documents_url;
   return r;
 };
 
-type Finished = { state: string; return_url?: string | null };
+type Finished = { state: string; return_url?: string | null; documents_url?: string };
 
 async function cannot(api: CaptureApi): Promise<Finished> {
   return remember(api, await api.json<Finished>('POST', '/c/v1/cannot', {}));
@@ -223,11 +248,7 @@ async function document(
   // The camera is done; the person may need their time (and another app) for the documents.
   vision.stop();
   await documents(api, ui);
-  const done = await api.json<{ state: string; return_url?: string | null }>(
-    'POST',
-    '/c/v1/complete',
-    {},
-  );
+  const done = await api.json<Finished>('POST', '/c/v1/complete', {});
   return remember(api, done).state;
 }
 
@@ -235,11 +256,23 @@ async function document(
  * The workflow's e-Devlet documents (ADMIN §6.3). Skipping is allowed: the server then records
  * SUPP_DOC_MISSING and the session cannot be approved without a person looking at it.
  */
+interface DocumentPort {
+  list(): Promise<{ data?: (DocumentOffer & { uploaded: boolean })[] }>;
+  putPdf(type: string, pdf: Bytes, consent: string | null): Promise<unknown>;
+}
+
 async function documents(api: CaptureApi, ui: Ui): Promise<void> {
-  const list = await api.json<{ data?: (DocumentOffer & { uploaded: boolean })[] }>(
-    'GET',
-    '/c/v1/documents',
+  await askForDocuments(
+    {
+      list: () => api.json('GET', '/c/v1/documents'),
+      putPdf: (type, pdf, consent) => api.putPdf(type, pdf, consent),
+    },
+    ui,
   );
+}
+
+async function askForDocuments(api: DocumentPort, ui: Ui): Promise<void> {
+  const list = await api.list();
   const todo = (list.data ?? []).filter((d) => !d.uploaded);
   for (const [i, offer] of todo.entries()) {
     for (let attempt = 0; attempt < 5; attempt++) {
@@ -268,5 +301,28 @@ async function documents(api: CaptureApi, ui: Ui): Promise<void> {
         throw e;
       }
     }
+  }
+}
+
+/**
+ * The follow-up link (WP-56): only the documents still missing, then "done". Never throws:
+ * whatever happens ends in `ui.finish`.
+ */
+export async function runLater(api: LaterApi, ui: Ui): Promise<void> {
+  try {
+    await askForDocuments(
+      {
+        list: () => api.list(),
+        putPdf: (type, pdf, consent) => api.putPdf(type, pdf, consent),
+      },
+      ui,
+    );
+    const r = await api.submit();
+    return ui.finish(r.complete ? 'sent' : 'incomplete', null);
+  } catch (e) {
+    // 404: unknown or used link; 410: the session was decided meanwhile.
+    if (e instanceof ApiError && (e.status === 404 || e.status === 410))
+      return ui.finish('expired', null);
+    return ui.finish('error', null);
   }
 }

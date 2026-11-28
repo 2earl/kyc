@@ -3,6 +3,7 @@ import { Keyring, encryptEvidence, sha256Hex } from './crypto';
 import type { CheckDraft } from './domain/document';
 import { newId } from './domain/ids';
 import { activePlan } from './entitlements';
+import { appendAudit, safeId } from './audit';
 import { putCheck } from './finalize';
 
 /** Supplementary documents (docs/ADMIN.md §6). */
@@ -154,4 +155,81 @@ export async function openDocumentTasks(
     ),
   );
   return rows.results.length;
+}
+
+const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
+export const PDF_MAX = 650 * 1024;
+
+export type Accepted =
+  | { status: 200 | 201; body: Record<string, unknown> }
+  | { status: 409 | 413 | 415 | 422; error: string };
+
+/**
+ * One uploaded e-Devlet PDF, from the capture flow or from the follow-up link. The caller says
+ * whether the session is in a state that takes documents; everything else is checked here.
+ */
+export async function acceptDocument(
+  env: Env,
+  a: {
+    tenantId: string;
+    sessionId: string;
+    type: string;
+    contentType: string | null;
+    consent: string | null;
+    body: Uint8Array;
+    stateOk: boolean;
+  },
+): Promise<Accepted> {
+  const { tenantId, sessionId, type, body } = a;
+  if (a.contentType !== 'application/pdf') return { status: 415, error: 'unsupported_media_type' };
+  if (body.length === 0 || body.length > PDF_MAX)
+    return { status: 413, error: 'payload_too_large' };
+  if (!PDF_MAGIC.every((m, i) => body[i] === m)) return { status: 422, error: 'not_a_pdf' };
+  const required = await requiredDocuments(env.DB, tenantId, sessionId);
+  if (!required.includes(type)) return { status: 422, error: 'document_not_requested' };
+  if (!a.stateOk) return { status: 409, error: 'invalid_state' };
+  const meta = await env.DB.prepare(
+    `SELECT s.mode, t.sensitive FROM sessions s, document_types t WHERE s.tenant_id = ? AND s.id = ? AND t.code = ?`,
+  )
+    .bind(tenantId, sessionId, type)
+    .first<{ mode: string; sensitive: number }>();
+  if (!meta) return { status: 422, error: 'document_not_requested' };
+  // A sensitive document needs its own explicit consent, not the general one (ADMIN §6.4).
+  const consent = a.consent;
+  if (meta.sensitive === 1 && (consent === null || !/^[A-Za-z0-9._-]{1,32}$/.test(consent)))
+    return { status: 422, error: 'consent_required' };
+  if (meta.mode === 'sandbox') return { status: 200, body: { ok: true, stored: false } };
+
+  const now = systemClock.now();
+  const prev = await env.DB.prepare(
+    'SELECT id, evidence_id FROM document_requests WHERE session_id = ? AND type = ?',
+  )
+    .bind(sessionId, type)
+    .first<{ id: string; evidence_id: string | null }>();
+  // A document already decided stays decided; only a missing or unusable one may be replaced.
+  if (prev) {
+    const st = await env.DB.prepare('SELECT status FROM document_requests WHERE id = ?')
+      .bind(prev.id)
+      .first<{ status: RequestStatus }>();
+    if (st?.status === 'verified' || st?.status === 'rejected')
+      return { status: 409, error: 'already_decided' };
+  }
+  const stored = await storeEvidence(env, tenantId, sessionId, `supp_${type}`, null, body);
+  if (prev?.evidence_id) await deleteEvidence(env, tenantId, sessionId, prev.evidence_id, now);
+  const id = prev?.id ?? newId('dcr', systemClock, systemRandom);
+  await env.DB.prepare(
+    `INSERT INTO document_requests (id, tenant_id, session_id, type, status, evidence_id, consent_version, created_at)
+     VALUES (?1, ?2, ?3, ?4, 'uploaded', ?5, ?6, ?7)
+     ON CONFLICT (session_id, type) DO UPDATE SET evidence_id = ?5, consent_version = ?6, status = 'uploaded'`,
+  )
+    .bind(id, tenantId, sessionId, type, stored.evidenceId, consent, now)
+    .run();
+  await appendAudit(env.DB, {
+    tenant_id: tenantId,
+    at: now,
+    actor: 'person',
+    action: 'document.uploaded',
+    target: safeId(id),
+  });
+  return { status: 201, body: { id, type, status: 'uploaded' } };
 }

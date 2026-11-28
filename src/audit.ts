@@ -70,7 +70,8 @@ export type AuditAction =
   | 'backoffice.identity_viewed'
   | 'backoffice.file_viewed'
   | 'backoffice.review_decided'
-  | 'account.deleted';
+  | 'account.deleted'
+  | 'document.link_issued';
 
 const GENESIS = '0'.repeat(64);
 

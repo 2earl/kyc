@@ -41,7 +41,13 @@ const tr = {
     approved: 'Doğrulama tamamlandı.',
     declined: 'Doğrulama tamamlanamadı.',
     review: 'Bilgileriniz incelenecek. Sonuç size bildirilecektir.',
+    sent: 'Belgeleriniz alındı. İncelendikten sonra sonuç size bildirilecektir.',
+    incomplete: 'Bazı belgeler hâlâ eksik. Aynı bağlantıyla daha sonra yükleyebilirsiniz.',
   },
+  laterNote:
+    'Eksik belgeyi daha sonra yükleyebilirsiniz. Bu bağlantıyı saklayın; kamera adımlarını tekrarlamanız gerekmez. 7 gün geçerlidir.',
+  laterCopy: 'Bağlantıyı kopyala',
+  laterCopied: 'Kopyalandı',
   docStep: 'Belge {i} / {n}: {name}',
   docHow:
     'Belgeyi e-Devlet’ten PDF olarak indirin. En fazla {days} gün önce alınmış olmalıdır. İndirmek için e-Devlet şifrenize ihtiyacınız olur.',
@@ -97,7 +103,13 @@ const en: Strings = {
     approved: 'Verification complete.',
     declined: 'Verification could not be completed.',
     review: 'Your details will be reviewed. You will be told the result.',
+    sent: 'Your documents have arrived. You will be told the result after they are checked.',
+    incomplete: 'Some documents are still missing. You can upload them later with the same link.',
   },
+  laterNote:
+    'You can upload the missing document later. Keep this link; you will not need to repeat the camera steps. It is valid for 7 days.',
+  laterCopy: 'Copy link',
+  laterCopied: 'Copied',
   docStep: 'Document {i} / {n}: {name}',
   docHow:
     'Download the document from e-Devlet as a PDF. It must be at most {days} days old. You need your e-Devlet password to download it.',

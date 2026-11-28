@@ -112,3 +112,44 @@ export class CaptureApi {
     return out;
   }
 }
+
+/**
+ * The follow-up link for documents (WP-56): no camera, no key pair, no Turnstile. The link goes in
+ * the Authorization header, never in a URL the page requests.
+ */
+export class LaterApi {
+  constructor(
+    private readonly origin: string,
+    private readonly doFetch: Fetch,
+    private readonly link: string,
+  ) {}
+
+  private async call<T>(method: string, path: string, init: RequestInit = {}): Promise<T> {
+    const r = await this.doFetch(`${this.origin}/c/v1/later${path}`, {
+      ...init,
+      method,
+      headers: { ...(init.headers as Record<string, string>), authorization: `Later ${this.link}` },
+    });
+    const out = (await r.json().catch(() => ({}))) as T & { code?: string };
+    if (!r.ok) throw new ApiError(r.status, out.code ?? 'request_failed');
+    return out;
+  }
+
+  list<T>(): Promise<T> {
+    return this.call<T>('GET', '/documents');
+  }
+
+  putPdf(type: string, pdf: Bytes, consent: string | null): Promise<unknown> {
+    return this.call('PUT', `/documents/${type}`, {
+      body: pdf as BodyInit,
+      headers: {
+        'content-type': 'application/pdf',
+        ...(consent ? { 'x-document-consent': consent } : {}),
+      },
+    });
+  }
+
+  submit(): Promise<{ complete: boolean }> {
+    return this.call('POST', '/submit');
+  }
+}

@@ -1,9 +1,10 @@
 import { env, exports } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CaptureApi } from '../client/api';
+import { CaptureApi, LaterApi } from '../client/api';
 import {
   Cannot,
   runCapture,
+  runLater,
   type DocumentOffer,
   type DocumentPick,
   type FinalState,
@@ -121,8 +122,10 @@ class FakeUi implements Ui {
   cameraProblem(kind: string) {
     this.log.push(`camera:${kind}`);
   }
-  finish(state: FinalState, url: string | null) {
+  documentsUrl: string | null = null;
+  finish(state: FinalState, url: string | null, documentsUrl?: string | null) {
     this.final = { state, url };
+    this.documentsUrl = documentsUrl ?? null;
   }
 }
 
@@ -305,6 +308,53 @@ describe('capture client flow against the real Worker', () => {
       expect(r.checks.find((c) => c.kind === 'supplementary_documents')?.reasons).toContain(
         'SUPP_DOC_MISSING',
       );
+    });
+
+    it('a skipped document gets a follow-up link; the link brings it later without the camera (WP-56)', async () => {
+      const { t, id, link } = await withDocs(['residence']);
+      const first = new FakeUi();
+      await runCapture(api(), new FakeVision(), first, link, 'good');
+      expect(first.final?.state).toBe('review');
+      const url = first.documentsUrl ?? '';
+      expect(url).toMatch(/^https:\/\/kyc\.2earl\.com\/d\//);
+
+      const later = new FakeUi();
+      later.picks = [{ pdf: PDF, consent: null }];
+      const laterApi = new LaterApi(
+        HOST,
+        (u, i) => exports.default.fetch(u, i),
+        url.split('/d/')[1] ?? '',
+      );
+      await runLater(laterApi, later);
+      expect(later.log).toEqual(['document:residence:1/1']);
+      expect(later.final).toEqual({ state: 'sent', url: null });
+      expect(await rows(id)).toEqual([
+        { type: 'residence', status: 'uploaded', consent_version: null },
+      ]);
+      expect((await read(t, id)).state).toBe('review');
+
+      // Used up: a second visit is told the link is over, not shown an error.
+      const again = new FakeUi();
+      await runLater(laterApi, again);
+      expect(again.final?.state).toBe('expired');
+    });
+
+    it('skipping again on the follow-up page leaves the link usable', async () => {
+      const { link } = await withDocs(['residence']);
+      const first = new FakeUi();
+      await runCapture(api(), new FakeVision(), first, link, 'good');
+      const laterApi = new LaterApi(
+        HOST,
+        (u, i) => exports.default.fetch(u, i),
+        (first.documentsUrl ?? '').split('/d/')[1] ?? '',
+      );
+      const later = new FakeUi();
+      await runLater(laterApi, later);
+      expect(later.final?.state).toBe('incomplete');
+      const back = new FakeUi();
+      back.picks = [{ pdf: PDF, consent: null }];
+      await runLater(laterApi, back);
+      expect(back.final?.state).toBe('sent');
     });
 
     it('sends the separate consent version for a sensitive document only', async () => {

@@ -41,7 +41,11 @@ const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 
 export const pages = new Hono<AppEnv>();
 
-pages.get('/s/:link', async (c) => {
+/** The follow-up link for documents serves the same app; the app reads the path (WP-56). */
+pages.get('/d/:link', (c) => capturePage(c));
+pages.get('/s/:link', (c) => capturePage(c));
+
+async function capturePage(c: { env: Env; req: { url: string } }): Promise<Response> {
   const res = await c.env.ASSETS.fetch(new URL('/capture/index.html', c.req.url));
   if (!res.ok) throw new ApiError(503, 'capture_unavailable');
   const html = (await res.text()).replace(
@@ -55,7 +59,7 @@ pages.get('/s/:link', async (c) => {
       'cache-control': 'no-store',
     },
   });
-});
+}
 
 pages.get('/capture/*', async (c) => {
   const res = await c.env.ASSETS.fetch(c.req.raw);

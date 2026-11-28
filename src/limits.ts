@@ -8,6 +8,8 @@ export const LIMITS = {
   turnstileFailPerIp: { max: 5, windowS: 600 },
   /** Console sign-in attempts per address and window. */
   consoleLoginPerIp: { max: 30, windowS: 600 },
+  /** Calls with a follow-up link for documents, per address (a list, a few uploads, done). */
+  laterPerIp: { max: 60, windowS: 600 },
   /** Sessions one tenant may create per hour. */
   sessionsPerTenantHour: { max: 300, windowS: 3600 },
   /**

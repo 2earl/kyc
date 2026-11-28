@@ -57,6 +57,20 @@ Answer 2xx quickly. Anything else is retried with growing delays (30 s × 4ⁿ, 
 8 attempts). Deliveries can repeat: de-duplicate on `event.id`. The body never contains
 identity fields; fetch them with `GET /v1/sessions/:id/identity` (scope `kyc:identity.read`).
 
+### Missing documents
+
+If your workflow asks for e-Devlet documents and the person skips one, the session ends in
+`review` with `SUPP_DOC_MISSING`, and the person's last screen shows a follow-up link valid for
+7 days. With it they upload only the documents, without the camera steps. To send them a link
+yourself (by SMS or e-mail, for example after the back office found a document unusable):
+
+```http
+POST /v1/sessions/{id}/document-link        (scope kyc:sessions.write)
+→ 201 { "url": "https://kyc.2earl.com/d/…", "expires_at": "…", "missing": ["residence"] }
+```
+
+A new link replaces the old one. The link is shown once; KYC keeps only its hash.
+
 ## 4. Verify the attestation
 
 An approved or declined session carries `attestation`, an ES256 JWS (`typ: kyc-attestation+jwt`).

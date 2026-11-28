@@ -13,6 +13,7 @@ import { safeToken } from './audit';
 import { pages } from './pages';
 import { consoleAuth } from './auth/console';
 import { dashboard } from './api/dashboard';
+import { later } from './api/later';
 import { requireToken } from './auth/login-token';
 import { ApiError, type AppEnv, problem, requestId, securityHeaders } from './http';
 
@@ -38,6 +39,8 @@ app.route('/console/v1/t/:tenant', dashboard);
 app.route('/console', consoleAuth);
 app.route('/admin/v1', admin);
 app.route('/backoffice/v1', backoffice);
+// Before /c/v1: these routes answer with the follow-up link, not the signed capture token.
+app.route('/c/v1/later', later);
 app.route('/c/v1', capture);
 app.route('/', pages);
 

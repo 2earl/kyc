@@ -197,10 +197,23 @@ export class DomUi implements Ui {
     p.setAttribute('role', 'alert');
     this.root.append(p);
   }
-  finish(state: FinalState, returnUrl: string | null): void {
+  finish(state: FinalState, returnUrl: string | null, documentsUrl?: string | null): void {
     const text =
       state === 'expired' ? this.t.expired : state === 'error' ? this.t.error : this.t.done[state];
     const nodes: HTMLElement[] = [this.el('h1', this.t.title), this.el('p', text)];
+    if (documentsUrl && state === 'review') {
+      // The person's own way back for the missing document; shown, never sent anywhere by us.
+      const link = this.el('a', documentsUrl);
+      link.href = documentsUrl;
+      link.rel = 'noopener noreferrer';
+      const copy = this.el('button', this.t.laterCopy, 'button');
+      copy.addEventListener('click', () => {
+        void navigator.clipboard?.writeText(documentsUrl).then(() => {
+          copy.textContent = this.t.laterCopied;
+        });
+      });
+      nodes.push(this.el('p', this.t.laterNote, 'hint'), link, copy);
+    }
     if (returnUrl && state !== 'error' && state !== 'expired') {
       const a = this.el('a', 'OK', 'button');
       a.href = returnUrl;

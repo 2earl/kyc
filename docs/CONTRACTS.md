@@ -293,7 +293,7 @@ interface SessionResource {
 | `POST /c/v1/document/back` | `{ evidence_id, mrz: [string, string, string] }` |
 | `POST /c/v1/document/front` | `{ evidence_id, portrait_evidence_id, tilt: [evd, evd], fields: {...} }` |
 | `POST /c/v1/face-match` | `{ similarity, reference_evidence_id }` (claim) |
-| `POST /c/v1/complete` | Ask the server to decide; returns `{ state, return_url }` |
+| `POST /c/v1/complete` | Ask the server to decide; returns `{ state, return_url, documents_url? }` (§13) |
 | `POST /c/v1/cannot` | "I can't do this" for the current step |
 
 Capture token: opaque, 256-bit, bound to `session_id` and the P-256 public key sent at `open`.
@@ -474,4 +474,19 @@ stays equal to migration 0001; later migrations are additive).
 New problem codes: `402 no_subscription`, `402 quota_exceeded`, `402 seats_exhausted`,
 `422 not_in_plan`, `409 workflow_not_in_plan`, `422 sensitive_not_approved`, `403 not_staff`,
 `403 task_not_held`.
+
+## 13. Follow-up link for documents and console routes (CCR-4, CCR-6)
+
+Schema: `migrations/0007_document_links.sql` (`document_links`: one live link per session, SHA-256
+of the link stored, 7-day lifetime, deleted on erasure and by the cron when expired).
+
+| Surface | Auth | Routes |
+| --- | --- | --- |
+| Capture | as §7.2 | `POST /c/v1/complete` and `POST /c/v1/cannot` add `documents_url` when a live session ends in `review` with `SUPP_DOC_MISSING` |
+| Follow-up `/c/v1/later` | `Authorization: Later <session id>.<43-char secret>`; per-address limit 60 / 10 min | `GET documents`, `PUT documents/:type` (same rules as §12, incl. `X-Document-Consent`), `POST submit` → `{ complete, new_tasks }`; `404 not_found` for an unknown, replaced, used or expired link, `410 link_closed` once the session left `review` |
+| Tenant `/v1` | `kyc:sessions.write` | `POST sessions/:id/document-link` → `201 { url, expires_at, missing }`; replaces any earlier link; `409 not_in_review`, `409 nothing_missing`, `409 sandbox_session` |
+| Console `/console/v1/t/:tenant` | console cookie, area `tenant`, membership (CCR-4) | the §7.1 handlers with role-derived scopes, plus `GET overview`, `GET members` |
+| Page | none | `GET /d/:link` serves the capture app in documents-only mode |
+
+New audit actions: `document.link_issued`, `account.deleted`.
 

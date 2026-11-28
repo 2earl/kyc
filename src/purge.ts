@@ -53,6 +53,8 @@ export async function purgeSession(
     env.DB.prepare(
       "UPDATE backoffice_tasks SET status = 'cancelled', proposal = NULL, done_at = ? WHERE session_id = ? AND status = 'open'",
     ).bind(now, sessionId),
+    // An erased session takes no more documents.
+    env.DB.prepare('DELETE FROM document_links WHERE session_id = ?').bind(sessionId),
   ]);
   await appendAudit(env.DB, {
     tenant_id: tenantId,

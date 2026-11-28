@@ -3,6 +3,8 @@ import { systemClock, systemRandom } from '../adapters/system';
 import { appendAudit, safeId } from '../audit';
 import { requireScope } from '../auth/login-token';
 import { Keyring, b64u, sha256Hex } from '../crypto';
+import { issueDocumentLink } from '../doc-links';
+import { requiredDocuments } from '../documents';
 import { type AssuranceLevel } from '../contracts';
 import { type ReviewMode, notInPlan } from '../domain/billing';
 import { activePlan, liveSessionsStarted } from '../entitlements';
@@ -303,4 +305,45 @@ sessions.post('/:id/cancel', requireScope('kyc:sessions.write'), async (c) => {
   });
   const after = await loadSession(c.env.DB, tenantId, loaded.row.id);
   return c.json(toResource((after ?? loaded).row, (after ?? loaded).checks));
+});
+
+/**
+ * A new follow-up link for documents (WP-56) for the customer to send the person, for example
+ * after the back office found a document unusable. It replaces any earlier link.
+ */
+sessions.post('/:id/document-link', requireScope('kyc:sessions.write'), async (c) => {
+  const tenantId = c.get('tenantId');
+  const loaded = await loadSession(c.env.DB, tenantId, c.req.param('id'));
+  if (!loaded) return problem(c, 404, 'not_found');
+  if (loaded.row.mode !== 'live') return problem(c, 409, 'sandbox_session');
+  const sum = await sessionStub(c.env, loaded.row.id).summary();
+  if (sum?.state !== 'review') return problem(c, 409, 'not_in_review');
+  const required = await requiredDocuments(c.env.DB, tenantId, loaded.row.id);
+  const rows = await c.env.DB.prepare(
+    'SELECT type, status FROM document_requests WHERE tenant_id = ? AND session_id = ?',
+  )
+    .bind(tenantId, loaded.row.id)
+    .all<{ type: string; status: string }>();
+  const missing = required.filter((t) => {
+    const st = rows.results.find((r) => r.type === t)?.status;
+    return st === undefined || st === 'unusable';
+  });
+  if (missing.length === 0) return problem(c, 409, 'nothing_missing');
+  const now = systemClock.now();
+  const link = await issueDocumentLink(c.env, tenantId, loaded.row.id, now);
+  await appendAudit(c.env.DB, {
+    tenant_id: tenantId,
+    at: now,
+    actor: `client:${c.get('clientId')}`,
+    action: 'document.link_issued',
+    target: safeId(loaded.row.id),
+  });
+  return c.json(
+    {
+      url: link.url,
+      expires_at: new Date(link.expires_at * 1000).toISOString(),
+      missing,
+    },
+    201,
+  );
 });

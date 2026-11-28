@@ -43,7 +43,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 | WP-53 | Admin screens                         | done (UI)   |     | `/admin` in the `console/` app: customers, plans, staff, operator settings. Run end to end in headless Chrome against the real Worker on local D1 (`pnpm e2e`). Tenant members and statement screens not built.                                                                              |
 | WP-54 | Back-office screens                   | done (UI)   |     | `console/` app at `/backoffice`: queue, task page (PDF/image viewer, TCKN copy, e-Devlet link, decision form, claim countdown, watermark). Smoke-tested in headless Chrome against a mock API only                                                                                           |
 | WP-55 | Customer dashboard                    | done (UI)   |     | `/console` in the `console/` app over `/console/v1/t/:tenant/*` (CCR-4): overview, sessions (no personal data), own review queue and decision, workflows (three dials within the plan), webhooks and deliveries, team (read-only), plan and statements. Run in headless Chrome (`pnpm e2e`). |
-| WP-56 | Capture: document step                | done (flow) |     | Flow asks per document after the card, pre-checks the PDF, separate consent for sensitive types, skip allowed (-> review, SUPP_DOC_MISSING). DOM screen never run in a browser; follow-up link NOT built                                                                                     |
+| WP-56 | Capture: document step                | done        |     | Document step in the capture flow, separate consent for sensitive types, skip → review (`SUPP_DOC_MISSING`), and the follow-up link `/d/:link` (CCR-6): documents only, no camera, 7 days, customer can reissue. Worker and client-flow tests; no real browser run of the DOM screens.       |
 | WP-57 | Back-office quality and capacity      | todo        |     |                                                                                                                                                                                                                                                                                              |
 | WP-58 | Statement export                      | todo        |     |                                                                                                                                                                                                                                                                                              |
 
@@ -88,6 +88,9 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   (`kyc:sessions.write`, …, `kyc:console`). login requires every scope of a service to start
   with `<service id>:` (login `test/services.test.ts`), so the old names could never be issued.
   Applied everywhere, CONTRACTS.md included; nothing was in production use.
+- CCR-6 (WP-56, implemented): follow-up link for documents. Table `document_links` (migration
+  0007), routes `/c/v1/later/*` and `POST /v1/sessions/:id/document-link`, `documents_url` in
+  the capture `complete`/`cannot` answers, page `/d/:link`. CONTRACTS.md §13.
 
 ## Deviations from the design
 
@@ -106,12 +109,12 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Open items
 
-- Follow-up link for documents, e2e, security review, legal texts, calibration, Emanet.
+- e2e for the capture app, security review, legal texts, calibration, Emanet.
 - Pushed to `github.com/2earl/kyc` (2026-11-28). The earlier denial was a missing repo authorization for the session.
 
 ## Notes for the next session
 
-206 tests pass at HEAD; `pnpm e2e` passes. Console sign-in (WP-52), admin (WP-53), back office (WP-54), customer dashboard (WP-55) and the capture document step (WP-56) are in. Deployed 2026-11-28; sign-in waits on login registration and `BOOTSTRAP_STAFF` (see CI/CD). Next: follow-up link for documents, then WP-57.
+216 tests pass at HEAD; `pnpm e2e` passes. WP-52 to WP-56 are in and deployed. Next: WP-57 (quality sampling, capacity cap) and the authorization move to login (LOGIN_AUTHZ_PLAN WP-12), once login's stack #76–#85 is deployed.
 
 ## Console sign-in (WP-52), added 2026-11-28
 
@@ -219,7 +222,8 @@ without waiting, WP-52 to WP-56 were committed straight to `main`. Review them a
 - A sensitive document shows its own consent box, never ticked, and sends the consent version in
   `X-Document-Consent`. Consent text is a DRAFT for counsel (WP-31).
 - Skipping is allowed and ends in review with `SUPP_DOC_MISSING`; documents never auto-approve.
-- Not built: the follow-up link (a person who must fetch the PDF later cannot come back; the
-  session simply continues in the same tab until it expires). Not run: the DOM screen in a browser.
+- Follow-up link (added later the same day, CCR-6): the person's last screen shows
+  `/d/<link>` when a document was skipped; that page asks only for the missing documents. The
+  customer can issue a new link. Not run: the DOM screens in a real browser.
 - Login registration: owner reports login's Apps page cannot fetch
   `https://kyc.2earl.com/console/client.json` yet. Expected until the Worker is deployed.

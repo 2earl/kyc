@@ -35,5 +35,6 @@ export async function scheduled(
   for (const d of stuck.results) await deliver(env, d.id);
   await purgeCounters(env.DB, now);
   await purgeSessions(env.DB, now);
+  await env.DB.prepare('DELETE FROM document_links WHERE expires_at <= ?').bind(now).run();
   return { expired: stale.results.length, purged, resent: stuck.results.length };
 }

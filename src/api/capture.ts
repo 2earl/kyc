@@ -5,7 +5,6 @@ import { requireCapture } from '../capture/auth';
 import type { ChallengeSubmission, ReasonCode, TraceSample } from '../contracts';
 import { Keyring, sha256Hex } from '../crypto';
 import { checkDocument, type CheckDraft, type FrontFields } from '../domain/document';
-import { newId } from '../domain/ids';
 import { parseTd1, type MrzData } from '../domain/mrz';
 import { type Policy, resolvePolicy } from '../domain/policy';
 import { isHard } from '../domain/reasons';
@@ -14,16 +13,16 @@ import { ApiError, type AppEnv, isObject, problem } from '../http';
 import { sessionStub } from '../session-do';
 import { emitEvent } from '../webhooks';
 import {
-  deleteEvidence,
+  acceptDocument,
   openDocumentTasks,
   requiredDocuments,
   storeEvidence,
   syncDocumentsCheck,
 } from '../documents';
+import { issueDocumentLink } from '../doc-links';
 import { log } from '../ops';
 import { LIMITS, hit, ipKey, peek } from '../limits';
 import { sandboxChecks, parseSandboxSubject } from '../sandbox';
-import { systemRandom } from '../adapters/system';
 
 export const capture = new Hono<AppEnv>();
 
@@ -656,15 +655,36 @@ capture.post('/complete', async (c) => {
   const now = systemClock.now();
   const moved = await sessionStub(c.env, sessionId).transition('processing', now);
   if (!moved.ok) return problem(c, moved.status, moved.code);
-  await syncDocumentsCheck(c.env, tenantId, sessionId, now);
+  const docs = await syncDocumentsCheck(c.env, tenantId, sessionId, now);
   await openDocumentTasks(c.env, tenantId, sessionId, now);
   const result = await finalize(c.env, tenantId, sessionId, 'system', now);
   const ctx = await context(c.env, tenantId, sessionId);
-  return c.json({ state: result.decision, return_url: ctx.return_url });
+  return c.json({
+    state: result.decision,
+    return_url: ctx.return_url,
+    ...(await laterLink(c.env, tenantId, sessionId, result.decision, docs, now)),
+  });
 });
 
-const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
-const PDF_MAX = 650 * 1024;
+/**
+ * A person who skipped a document gets a link to bring it later (WP-56), shown on the last screen.
+ * Only for a live session that ended in review because a document is missing.
+ */
+async function laterLink(
+  env: Env,
+  tenantId: string,
+  sessionId: string,
+  decision: string,
+  docs: CheckDraft | null,
+  now: number,
+): Promise<{ documents_url?: string }> {
+  if (decision !== 'review' || !docs?.reasons.includes('SUPP_DOC_MISSING')) return {};
+  const mode = await env.DB.prepare('SELECT mode FROM sessions WHERE tenant_id = ? AND id = ?')
+    .bind(tenantId, sessionId)
+    .first<{ mode: string }>();
+  if (mode?.mode !== 'live') return {};
+  return { documents_url: (await issueDocumentLink(env, tenantId, sessionId, now)).url };
+}
 
 /** What this session's workflow asks for, with where to get each document and what is uploaded. */
 capture.get('/documents', async (c) => {
@@ -695,52 +715,17 @@ capture.get('/documents', async (c) => {
 /** An e-Devlet PDF for one required document. A second upload replaces the first. */
 capture.put('/documents/:type', async (c) => {
   const { tenantId, sessionId } = { tenantId: c.get('tenantId'), sessionId: c.get('sessionId') };
-  const type = c.req.param('type');
-  if (c.req.header('content-type') !== 'application/pdf')
-    return problem(c, 415, 'unsupported_media_type');
-  const body = c.get('body');
-  if (body.length === 0 || body.length > PDF_MAX) return problem(c, 413, 'payload_too_large');
-  if (!PDF_MAGIC.every((m, i) => body[i] === m)) return problem(c, 422, 'not_a_pdf');
-  const required = await requiredDocuments(c.env.DB, tenantId, sessionId);
-  if (!required.includes(type)) return problem(c, 422, 'document_not_requested');
   const sum = await sessionStub(c.env, sessionId).summary();
-  if (sum?.state !== 'document') return problem(c, 409, 'invalid_state');
-  const meta = await c.env.DB.prepare(
-    `SELECT s.mode, t.sensitive FROM sessions s, document_types t WHERE s.tenant_id = ? AND s.id = ? AND t.code = ?`,
-  )
-    .bind(tenantId, sessionId, type)
-    .first<{ mode: string; sensitive: number }>();
-  if (!meta) return problem(c, 422, 'document_not_requested');
-  // A sensitive document needs its own explicit consent, not the general one (ADMIN §6.4).
-  const consent = c.req.header('x-document-consent') ?? null;
-  if (meta.sensitive === 1 && (consent === null || !/^[A-Za-z0-9._-]{1,32}$/.test(consent)))
-    return problem(c, 422, 'consent_required');
-  if (meta.mode === 'sandbox') return c.json({ ok: true, stored: false });
-
-  const now = systemClock.now();
-  const prev = await c.env.DB.prepare(
-    'SELECT id, evidence_id FROM document_requests WHERE session_id = ? AND type = ?',
-  )
-    .bind(sessionId, type)
-    .first<{ id: string; evidence_id: string | null }>();
-  const stored = await storeEvidence(c.env, tenantId, sessionId, `supp_${type}`, null, body);
-  if (prev?.evidence_id) await deleteEvidence(c.env, tenantId, sessionId, prev.evidence_id, now);
-  const id = prev?.id ?? newId('dcr', systemClock, systemRandom);
-  await c.env.DB.prepare(
-    `INSERT INTO document_requests (id, tenant_id, session_id, type, status, evidence_id, consent_version, created_at)
-     VALUES (?1, ?2, ?3, ?4, 'uploaded', ?5, ?6, ?7)
-     ON CONFLICT (session_id, type) DO UPDATE SET evidence_id = ?5, consent_version = ?6, status = 'uploaded'`,
-  )
-    .bind(id, tenantId, sessionId, type, stored.evidenceId, consent, now)
-    .run();
-  await appendAudit(c.env.DB, {
-    tenant_id: tenantId,
-    at: now,
-    actor: 'person',
-    action: 'document.uploaded',
-    target: safeId(id),
+  const out = await acceptDocument(c.env, {
+    tenantId,
+    sessionId,
+    type: c.req.param('type'),
+    contentType: c.req.header('content-type') ?? null,
+    consent: c.req.header('x-document-consent') ?? null,
+    body: c.get('body'),
+    stateOk: sum?.state === 'document',
   });
-  return c.json({ id, type, status: 'uploaded' }, 201);
+  return 'error' in out ? problem(c, out.status, out.error) : c.json(out.body, out.status);
 });
 
 capture.post('/cannot', async (c) => {
@@ -762,11 +747,15 @@ capture.post('/cannot', async (c) => {
     now,
   );
   if (r.state === 'processing') {
-    await syncDocumentsCheck(c.env, tenantId, sessionId, now);
+    const docs = await syncDocumentsCheck(c.env, tenantId, sessionId, now);
     await openDocumentTasks(c.env, tenantId, sessionId, now);
     const result = await finalize(c.env, tenantId, sessionId, 'system', now);
     const ctx = await context(c.env, tenantId, sessionId);
-    return c.json({ state: result.decision, return_url: ctx.return_url });
+    return c.json({
+      state: result.decision,
+      return_url: ctx.return_url,
+      ...(await laterLink(c.env, tenantId, sessionId, result.decision, docs, now)),
+    });
   }
   return c.json({ state: r.state });
 });

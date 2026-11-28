@@ -155,9 +155,9 @@ its purpose is a legal question per customer. **[Lawyer]** The design therefore:
 
 ### 6.5 Known weaknesses
 
-- People drop out when asked to fetch a document mid-flow. A follow-up link that reopens only
-  the document step is on the roadmap (WP-56); until then such workflows should use a longer
-  session lifetime. [Muhtemel]
+- People drop out when asked to fetch a document mid-flow. A follow-up link (`/d/<link>`, 7 days)
+  reopens only the document step; the customer can issue a new one. [Muhtemel] that this
+  recovers most drop-outs; not measured.
 - A document can expire in e-Devlet before the back office looks. The task carries a due time
   (plan SLA in hours, default 8) and the queue is ordered by it.
 - Throughput is bounded by people. One reviewer handles perhaps 15 to 25 documents an hour
@@ -248,6 +248,8 @@ are built; neither has run in a real browser against a deployed Worker.
 The admin screens (WP-53) and the customer dashboard (WP-55, routes in CCR-4 of STATUS.md) are
 built and run in a headless browser against the Worker on local state (`pnpm e2e`).
 
-Not built: the follow-up link for documents; quality sampling (WP-57); a cap on open tasks; four-eyes for managed identity
+The follow-up link for documents is built (CCR-6, CONTRACTS §13).
+
+Not built: quality sampling (WP-57); a cap on open tasks; four-eyes for managed identity
 review; statement export for the accounting tool; reading the barcode out of the PDF to save the
 reviewer typing.
