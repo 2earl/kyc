@@ -19,7 +19,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "client:build": "vite build --config client/vite.config.ts",
-    "console:build": "vite build --config console/vite.config.ts"
+    "console:build": "vite build --config console/vite.config.ts",
+    "e2e": "bash e2e/run.sh"
   },
   "dependencies": {
     "@mediapipe/tasks-vision": "^1.2.3",
@@ -31,6 +32,7 @@
     "@eslint/js": "10.0.1",
     "@types/node": "26.6.11",
     "eslint": "10.16.0",
+    "playwright-core": "^1.65.1",
     "prettier": "3.10.1",
     "typescript": "5.9.3",
     "typescript-eslint": "8.74.0",

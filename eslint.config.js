@@ -12,6 +12,7 @@ export default tseslint.config(
       'public/console-app/',
       'client/',
       'console/',
+      'e2e/',
     ],
   },
   js.configs.recommended,

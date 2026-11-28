@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Admin console end-to-end run against the real Worker on a fresh LOCAL state.
+# Needs: built apps (pnpm client:build && pnpm console:build), .dev.vars, Google Chrome.
+# `--local-upstream` matters: without it wrangler dev rewrites Origin to the route's host and
+# every cookie-authenticated change fails the CSRF check.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+rm -rf .wrangler/state
+npx wrangler d1 migrations apply kyc --local >/dev/null
+node e2e/seed.mjs
+npx wrangler d1 execute kyc --local --file e2e/.seed.sql >/dev/null
+npx wrangler dev --local --port 8787 --local-upstream localhost:8787 \
+  --var ORIGIN:http://localhost:8787 >e2e/.dev.log 2>&1 &
+DEV=$!
+trap 'kill $DEV 2>/dev/null || true; pkill -P $DEV 2>/dev/null || true; pkill -f "wrangler dev --local --port 8787" 2>/dev/null || true; pkill -f "workerd serve" 2>/dev/null || true' EXIT
+for _ in $(seq 1 40); do curl -sf -o /dev/null localhost:8787/healthz && break; sleep 1; done
+node e2e/admin.e2e.mjs

@@ -126,6 +126,10 @@ const tr = {
   f_verbis_no: 'VERBİS no',
   f_data_protection_contact: 'KVKK irtibat',
   a_none: 'Kayıt yok.',
+  a_client: 'OAuth istemcisi',
+  a_tenant: 'Müşteri',
+  a_feeShort: 'Aylık ücret',
+  a_edit: 'Düzenle',
 } as const;
 type Key = keyof typeof tr;
 const en: Record<Key, string> = {
@@ -255,6 +259,10 @@ const en: Record<Key, string> = {
   f_verbis_no: 'VERBIS no',
   f_data_protection_contact: 'Data protection contact',
   a_none: 'No records.',
+  a_client: 'OAuth client',
+  a_tenant: 'Customer',
+  a_feeShort: 'Monthly fee',
+  a_edit: 'Edit',
 };
 const tables: Record<Lang, Record<Key, string>> = { tr, en };
 export const pickLang = (nav: string | undefined): Lang =>

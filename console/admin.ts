@@ -22,6 +22,8 @@ export interface AdminCtx {
   t: T;
   root: HTMLElement;
   tab: string;
+  /** The outcome of the last action; shown once after the redraw that follows it. */
+  flash?: { ok: boolean; text: string } | undefined;
 }
 interface Tenant {
   id: string;
@@ -91,8 +93,7 @@ function submit(
   }
   send(made.body).then(
     () => {
-      out.className = 'ok';
-      out.textContent = ctx.t('a_saved');
+      ctx.flash = { ok: true, text: ctx.t('a_saved') };
       redraw();
     },
     (e: unknown) => {
@@ -132,6 +133,9 @@ async function tenantsTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
     const msg = status();
     if (has(me, 'platform_admin') && x.status !== 'active') {
       const dpa = text('dpa');
+      dpa.placeholder = 'YYYY-MM-DD';
+      dpa.setAttribute('aria-label', t('a_dpa'));
+      dpa.title = t('a_dpa');
       r.push(
         h(
           'span',
@@ -208,6 +212,8 @@ async function tenantsTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
     }
     if (has(me, 'compliance') && x.sensitive_documents_approved_at === null) {
       const basis = text('basis');
+      basis.placeholder = t('a_legalBasis');
+      basis.setAttribute('aria-label', t('a_legalBasis'));
       r.push(
         h(
           'span',
@@ -230,7 +236,6 @@ async function tenantsTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
             },
             t('a_sensitiveApprove'),
           ),
-          h('span', { class: 'muted' }, t('a_legalBasis')),
         ),
       );
     }
@@ -315,8 +320,8 @@ async function tenantsTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
             );
           },
         },
-        h('h2', {}, 'OAuth client'),
-        field(t('a_displayName'), ctenant),
+        h('h2', {}, t('a_client')),
+        field(t('a_tenant'), ctenant),
         field('client_id', cid),
         h('button', { type: 'submit' }, t('a_save')),
         cmsg,
@@ -333,7 +338,15 @@ async function plansTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
   const msg = status();
   out.push(
     table(
-      [t('a_code'), t('a_version'), t('a_name'), t('a_fee'), t('a_included'), t('a_status'), ''],
+      [
+        t('a_code'),
+        t('a_version'),
+        t('a_name'),
+        t('a_feeShort'),
+        t('a_included'),
+        t('a_status'),
+        '',
+      ],
       plans.data.map((p) => [
         p.code,
         String(p.version),
@@ -438,12 +451,12 @@ async function staffTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
   };
   return [
     table(
-      ['user', t('a_roles'), t('a_status'), ''],
+      [t('a_userId'), t('a_roles'), t('a_status'), ''],
       staff.data.map((s) => [
         s.user_id,
         s.roles.join(', '),
         s.status,
-        h('button', { type: 'button', onclick: () => edit(s) }, t('a_save')),
+        h('button', { type: 'button', onclick: () => edit(s) }, t('a_edit')),
       ]),
       t('a_none'),
     ),
@@ -560,6 +573,8 @@ export async function renderAdmin(ctx: AdminCtx): Promise<void> {
           : tab === 'settings'
             ? await settingsTab(ctx, redraw)
             : [];
+  const flash = ctx.flash;
+  ctx.flash = undefined;
   ctx.root.replaceChildren(
     h(
       'nav',
@@ -572,6 +587,9 @@ export async function renderAdmin(ctx: AdminCtx): Promise<void> {
         ),
       ),
     ),
+    ...(flash
+      ? [h('p', { class: `flash ${flash.ok ? 'ok' : 'error'}`, role: 'status' }, flash.text)]
+      : []),
     ...body,
   );
 }

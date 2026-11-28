@@ -147,3 +147,52 @@ img.evidence {
   text-align: center;
   padding: 2rem 0;
 }
+
+/* Admin screens */
+.form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  max-width: 36rem;
+}
+.form fieldset label {
+  flex-direction: row;
+  align-items: center;
+  gap: 0.4rem;
+}
+input[type='text'],
+select,
+textarea {
+  font: inherit;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: inherit;
+}
+textarea {
+  width: 100%;
+  font-family: ui-monospace, monospace;
+  font-size: 0.9rem;
+}
+nav.bar a[aria-current='page'] {
+  font-weight: 600;
+  text-decoration: none;
+}
+th {
+  text-align: left;
+  padding: 0.5rem;
+  border-bottom: 1px solid var(--line);
+}
+td .row {
+  margin-bottom: 0.4rem;
+  align-items: center;
+}
+td input[type='text'] {
+  width: 14rem;
+}
+.flash {
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
