@@ -478,7 +478,7 @@ describe('PayPal connection check (CONTRACTS §22)', () => {
     PAYPAL_SANDBOX_CLIENT_SECRET: 'sec',
     PAYPAL_SANDBOX_WEBHOOK_ID: 'wh',
   };
-  function mock(o: { auth?: number; webhook?: string | 'gone'; partial?: boolean }) {
+  function mock(o: { auth?: number; webhook?: string; partial?: boolean }) {
     const real = globalThis.fetch;
     vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
       const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
