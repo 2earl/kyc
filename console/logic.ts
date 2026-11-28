@@ -322,3 +322,82 @@ export function backofficeBody(maxOpen: string, percent: string): Made {
     },
   };
 }
+
+/**
+ * Lira as people type it → kuruş. "999", "999,5", "1.234,56" and "999.50" all work; anything
+ * else is null. Never a float: the digits are joined, not multiplied.
+ */
+export function parseLira(input: string): number | null {
+  let s = input.replace(/\s|₺|TL/gi, '');
+  if (s === '') return null;
+  if (s.includes(',')) s = s.replaceAll('.', '').replace(',', '.');
+  else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replaceAll('.', '');
+  const m = /^(\d{1,9})(?:\.(\d{1,2}))?$/.exec(s);
+  if (!m) return null;
+  return Number(m[1]) * 100 + Number((m[2] ?? '0').padEnd(2, '0'));
+}
+
+export interface PlanFields {
+  code: string;
+  name: string;
+  fee: string;
+  included: string;
+  modes: string[];
+  documents: string[];
+  sensitive: boolean;
+  slaHours: string;
+  seats: string;
+  maxOpen: string;
+  sessionPrice: string;
+  reviewPrice: string;
+  documentPrices: Record<string, string>;
+}
+
+/** A plan from a form a finance person can fill in: prices in lira, limits as plain numbers. */
+export function planFromFields(f: PlanFields): Made {
+  const code = f.code.trim();
+  if (!PLAN_CODE.test(code)) return bad('code');
+  const name = f.name.trim();
+  if (name === '' || name.length > 80) return bad('name');
+  const fee = parseLira(f.fee);
+  if (fee === null) return bad('monthly_fee_minor');
+  const included = wholeNumber(f.included);
+  if (included === null) return bad('included_sessions');
+  if (f.modes.length === 0) return bad('review_modes');
+  const sla = wholeNumber(f.slaHours, 720);
+  if (sla === null || sla < 1) return bad('sla_hours');
+  const seats = wholeNumber(f.seats, 10000);
+  if (seats === null || seats < 1) return bad('seats');
+  const maxOpen = f.maxOpen.trim() === '' ? null : wholeNumber(f.maxOpen, 100000);
+  if (maxOpen === 0 || (f.maxOpen.trim() !== '' && maxOpen === null)) return bad('max_open_tasks');
+  const session = parseLira(f.sessionPrice);
+  if (session === null) return bad('prices.session');
+  const managed = f.modes.includes('managed') ? parseLira(f.reviewPrice) : 0;
+  if (managed === null) return bad('prices.managed_review');
+  const documents: Record<string, number> = {};
+  for (const d of f.documents) {
+    const p = parseLira(f.documentPrices[d] ?? '');
+    // A document the plan offers must have a price: a missing price is never "free".
+    if (p === null) return bad(`prices.documents.${d}`);
+    documents[d] = p;
+  }
+  return {
+    ok: true,
+    body: {
+      code,
+      name,
+      monthly_fee_minor: fee,
+      included_sessions: included,
+      features: {
+        max_level: 'AL1',
+        review_modes: f.modes,
+        documents: f.documents,
+        sensitive_documents: f.sensitive,
+        sla_hours: sla,
+        seats,
+        ...(maxOpen === null ? {} : { max_open_tasks: maxOpen }),
+      },
+      prices: { session, managed_review: managed, documents },
+    },
+  };
+}

@@ -227,6 +227,18 @@ Object; the Worker test covers it), images on the review page, a real login sign
 - The `production` environment requires the owner's approval for `infra` apply and `deploy`
   (set 2026-11-28). Sign-in works once both the KYC deploy and the login deploy are approved.
 
+## Console redesign (2026-11-28)
+
+Owner: "the user experience is really bad". Changed: one app shell for all three areas (header
+with the areas this person may open, language switch, user, sign-out; an MRZ-style strip as the
+one ornament), a palette taken from the ID card, page titles with a line on what each page is
+for, create forms folded until asked for, row actions behind one button, status pills, empty
+states that say what will appear, and explained gates instead of dead ends ("signed in as staff",
+"needs a review role" with a link to grant it). Back office: "Take the next task", a two-column
+task page (PDF or images left; person, numbered e-Devlet steps and the decision right). Plans
+are entered in lira with fields, not JSON. Seen in headless Chrome against the local Worker;
+the back-office task page with a real PDF has not been seen.
+
 ## Process deviation (2026-11-28)
 
 AGENTS.md asks for one PR per WP and no merging. On the owner's standing instruction to proceed

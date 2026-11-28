@@ -118,7 +118,7 @@ const expected = [
   'webhook secret shown: true',
   'decline without reason: Geçersiz alan: reason',
   'review page shows identity heading: 1',
-  'owner at /admin: KYC · YönetimBu alan için ayrı giriş gerekir.',
+  'owner at /admin: YönetimKurum üyesi olarak giriş yaptınız.',
 ];
 const missing = expected.filter((e) => !log.some((l) => l.startsWith(e)));
 if (problems.length || missing.length) {

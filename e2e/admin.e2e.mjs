@@ -62,8 +62,8 @@ await legal.locator('button[type=submit]').click();
 await a.waitForTimeout(600);
 step(`legal entity: ${await status(legal)}`);
 await a.goto(`${BASE}/admin#/tenants`);
-await a.waitForSelector('form');
-const create = a.locator('form').first();
+await a.getByText('New customer').click();
+const create = a.locator('details.panel form').first();
 await create.locator('input[name=id]').fill('emanet');
 await create.locator('input[name=display_name]').fill('Emanet');
 await create.locator('select[name=kind]').selectOption('internal');
@@ -75,8 +75,8 @@ await shot(a, '02-admin-tenants');
 // 2. Finance: a plan, activated, then the subscription.
 const f = await as('u_fin');
 await f.goto(`${BASE}/admin#/plans`);
-await f.waitForSelector('form');
-const plan = f.locator('form').first();
+await f.getByText('New plan').click();
+const plan = f.locator('details.panel form').first();
 await plan.locator('input[name=code]').fill('internal');
 await plan.locator('input[name=name]').fill('Internal');
 await plan.locator('button[type=submit]').click();
@@ -88,26 +88,25 @@ await shot(f, '03-finance-plans');
 step(`plan rows: ${(await f.locator('tbody tr').allTextContents()).join(' | ')}`);
 await f.goto(`${BASE}/admin#/tenants`);
 await f.waitForSelector('table');
-await f
-  .locator('tr', { hasText: '(emanet)' })
-  .getByRole('button', { name: 'Subscription' })
-  .click();
+await f.locator('tr', { hasText: 'Emanet' }).getByText('Actions').click();
+await f.locator('tr', { hasText: 'Emanet' }).getByRole('button', { name: 'Subscription' }).click();
 await f.waitForTimeout(600);
 step(
-  `tenant rows (finance): ${(await f.locator('tr', { hasText: '(emanet)' }).locator('td').allTextContents()).slice(0, 5).join(' | ')}`,
+  `tenant rows (finance): ${(await f.locator('tr', { hasText: 'Emanet' }).locator('td').allTextContents()).slice(0, 5).join(' | ')}`,
 );
 await shot(f, '04-finance-tenants');
-const tabsF = await f.locator('nav a').allTextContents();
+const tabsF = await f.locator('nav.bar a').allTextContents();
 step(`finance tabs: ${tabsF.join(', ')}`);
 
 // 3. Admin activates; then staff tab.
 await a.goto(`${BASE}/admin#/tenants`);
 await a.reload();
 await a.waitForSelector('table');
-await a.locator('tr', { hasText: '(emanet)' }).getByRole('button', { name: 'Activate' }).click();
+await a.locator('tr', { hasText: 'Emanet' }).getByText('Actions').click();
+await a.locator('tr', { hasText: 'Emanet' }).getByRole('button', { name: 'Activate' }).click();
 await a.waitForTimeout(600);
 step(
-  `tenant rows (admin): ${(await a.locator('tr', { hasText: '(emanet)' }).locator('td').allTextContents()).slice(0, 5).join(' | ')}`,
+  `tenant rows (admin): ${(await a.locator('tr', { hasText: 'Emanet' }).locator('td').allTextContents()).slice(0, 5).join(' | ')}`,
 );
 await a.goto(`${BASE}/admin#/staff`);
 await a.waitForSelector('table');
@@ -134,8 +133,8 @@ const expected = [
   'tenant create: flash: Saved.',
   'plan create: flash: Saved.',
   'finance tabs: Customers, Plans',
-  'tenant rows (admin): Emanet (emanet) | Internal (free) | active | internal v1',
-  'reviewer at /admin: KYC · YönetimBu alana erişiminiz yok.',
+  'tenant rows (admin): Emanetemanet | Internal (free) | Active | internal v1',
+  'reviewer at /admin: YönetimYönetim için platform_admin, finance, compliance ya da support rolü gerekir.',
 ];
 const missing = expected.filter((e) => !log.some((l) => l.startsWith(e)));
 if (unexpected.length || missing.length) {

@@ -77,11 +77,14 @@ export async function renderQueue(x: Ctx): Promise<void> {
   const list = await api.get<{ data: QueueItem[] }>(`${BASE}/tasks`);
   const lead = x.me.staff_roles.includes('backoffice_lead');
   const m = lead ? await api.get<Metrics>(`${BASE}/metrics`) : null;
+  // The one thing this page is for: take the next task. Order is the server's (due time, age).
+  const mine = list.data.find((q) => q.mine);
+  const next = mine ?? list.data.find((q) => !q.claimed);
   const rows = list.data.map((q) => {
     const due = dueIn(q.due_at, nowS());
     const label =
       q.kind === 'document' && q.document_type !== null
-        ? `${t('kind_document')}: ${q.document_type}`
+        ? `${t('kind_document')}: ${t(`doc_${q.document_type}`) === `doc_${q.document_type}` ? q.document_type : t(`doc_${q.document_type}`)}`
         : t('kind_identity_review');
     const action =
       q.mine || !q.claimed
@@ -98,31 +101,106 @@ export async function renderQueue(x: Ctx): Promise<void> {
       h(
         'td',
         {},
-        q.sensitive ? h('span', { class: 'badge' }, t('sensitive')) : null,
-        q.needs_second_approval ? h('span', { class: 'badge' }, t('secondApproval')) : null,
+        q.sensitive ? h('span', { class: 'badge bad' }, t('sensitive')) : null,
+        q.needs_second_approval ? h('span', { class: 'badge info' }, t('secondApproval')) : null,
+        q.mine ? h('span', { class: 'badge ok' }, t('q_yours')) : null,
       ),
-      h('td', {}, `${q.overdue ? t('overdue') : t('due')}: ${due.n} ${t(`unit_${due.unit}`)}`),
-      h('td', {}, action),
+      h(
+        'td',
+        {},
+        h(
+          'span',
+          { class: `badge ${q.overdue ? 'warn' : ''}` },
+          `${q.overdue ? t('overdue') : t('due')}: ${due.n} ${t(`unit_${due.unit}`)}`,
+        ),
+      ),
+      h('td', { class: 'num' }, action),
     );
   });
-  const parts: Node[] = [h('h2', {}, t('queue'))];
+  const parts: Node[] = [
+    h(
+      'div',
+      { class: 'page-head' },
+      h(
+        'div',
+        {},
+        h('h1', {}, t('queue')),
+        h(
+          'p',
+          {},
+          list.data.length === 0
+            ? t('q_none_lead')
+            : t('q_lead').replace('{n}', String(list.data.length)),
+        ),
+      ),
+      h(
+        'div',
+        { class: 'row' },
+        h('button', { type: 'button', class: 'quiet', onclick: () => x.go('#/') }, t('refresh')),
+        next
+          ? h(
+              'button',
+              { type: 'button', class: 'primary', onclick: () => void claim(x, next) },
+              mine ? t('resume') : t('q_next'),
+            )
+          : null,
+      ),
+    ),
+  ];
   if (m)
     parts.push(
       h(
-        'p',
-        { class: 'metrics' },
-        `${t('open')}: ${m.open} · ${t('overdue')}: ${m.overdue} · ${t('done7')}: ${m.done_7d} · ${t('avg')}: ${m.avg_handling_s_7d === null ? '–' : `${Math.round(m.avg_handling_s_7d / 60)} ${t('unit_m')}`}`,
+        'div',
+        { class: 'stats' },
+        stat(t('open'), String(m.open)),
+        stat(t('m_overdue'), String(m.overdue)),
+        stat(t('done7'), String(m.done_7d)),
+        stat(
+          t('avg'),
+          m.avg_handling_s_7d === null
+            ? '–'
+            : `${Math.round(m.avg_handling_s_7d / 60)} ${t('unit_m')}`,
+        ),
       ),
     );
   parts.push(
-    h('button', { type: 'button', onclick: () => x.go('#/') }, t('refresh')),
     rows.length === 0
-      ? h('p', { class: 'muted' }, t('empty'))
-      : h('table', {}, h('tbody', {}, ...rows)),
+      ? h('div', { class: 'empty' }, h('strong', {}, t('empty')), h('span', {}, t('q_empty_hint')))
+      : h(
+          'table',
+          {},
+          h(
+            'thead',
+            {},
+            h(
+              'tr',
+              {},
+              h('th', {}, t('q_task')),
+              h('th', {}, ''),
+              h('th', {}, t('due')),
+              h('th', {}, ''),
+            ),
+          ),
+          h('tbody', {}, ...rows),
+        ),
   );
   if (m) parts.push(...(await leadSection(x, m)));
   root.replaceChildren(...parts);
 }
+
+const stat = (label: string, value: string) =>
+  h('div', { class: 'stat' }, h('span', { class: 'muted' }, label), h('strong', {}, value));
+
+async function claim(x: Ctx, q: QueueItem): Promise<void> {
+  try {
+    await x.api.post(`${BASE}/tasks/${encodeURIComponent(q.id)}/claim`);
+    x.go(`#/task/${q.id}`);
+  } catch (e) {
+    x.root.prepend(h('p', { class: 'flash error', role: 'alert' }, `${x.t('failed')}: ${code(e)}`));
+  }
+}
+
+const code = (e: unknown) => (e instanceof ApiProblem ? e.code : 'error');
 
 /** What a lead watches (WP-57): capacity, per-reviewer counts, blind re-checks and disagreements. */
 async function leadSection(x: Ctx, m: Metrics): Promise<Node[]> {
@@ -141,7 +219,7 @@ async function leadSection(x: Ctx, m: Metrics): Promise<Node[]> {
           h('tbody', {}, ...rows.map((r) => h('tr', {}, ...r.map((c) => h('td', {}, c))))),
         );
   return [
-    h('h2', {}, t('l_title')),
+    h('h2', { class: 'section-title' }, t('l_title')),
     h(
       'p',
       { class: 'metrics' },
@@ -221,27 +299,29 @@ export async function renderSample(x: Ctx, id: string): Promise<() => void> {
       status.className = 'error';
     }
   };
-  const sections = await documentView(x, task, urls, send, 'samples');
+  const view = await documentView(x, task, urls, send, 'samples');
   root.replaceChildren(
-    h('button', { type: 'button', onclick: () => x.go('#/') }, t('back')),
-    h('p', { class: 'muted' }, t('l_blindNote')),
+    h(
+      'div',
+      { class: 'page-head' },
+      h(
+        'div',
+        {},
+        h('a', { href: '#/' }, `← ${t('back')}`),
+        h('h1', {}, view.title),
+        h('p', {}, t('l_blindNote')),
+      ),
+    ),
     watermark(x.me.user_id),
-    ...sections,
-    status,
+    h(
+      'div',
+      { class: 'task-layout' },
+      h('div', { class: 'card' }, ...view.main),
+      h('aside', { class: 'task-side' }, ...view.side, status),
+    ),
   );
   return cleanup;
 }
-
-async function claim(x: Ctx, q: QueueItem): Promise<void> {
-  try {
-    await x.api.post(`${BASE}/tasks/${encodeURIComponent(q.id)}/claim`);
-    x.go(`#/task/${q.id}`);
-  } catch (e) {
-    x.root.prepend(h('p', { class: 'error', role: 'alert' }, `${x.t('failed')}: ${code(e)}`));
-  }
-}
-
-const code = (e: unknown) => (e instanceof ApiProblem ? e.code : 'error');
 
 export async function renderTask(x: Ctx, id: string): Promise<() => void> {
   const { api, t, root } = x;
@@ -268,17 +348,18 @@ export async function renderTask(x: Ctx, id: string): Promise<() => void> {
     return cleanup;
   }
 
-  const left = h('strong', {}, countdown(task.claimed_until, nowS()));
+  const left = h('span', { class: 'countdown' }, countdown(task.claimed_until, nowS()));
   timer = window.setInterval(() => {
     left.textContent = countdown(task.claimed_until, nowS());
+    left.className = task.claimed_until - nowS() < 180 ? 'countdown low' : 'countdown';
     if (task.claimed_until <= nowS()) x.go('#/');
   }, 1000);
   const status = h('p', { role: 'status' });
   const header = h(
     'div',
     { class: 'bar' },
+    h('span', { class: 'muted' }, `${t('holdLeft')}: `, left),
     h('button', { type: 'button', onclick: () => void release(x, id) }, t('release')),
-    h('span', {}, `${t('holdLeft')}: `, left),
   );
 
   const send = async (built: ReturnType<typeof docDecisionBody>, form: HTMLElement) => {
@@ -302,11 +383,25 @@ export async function renderTask(x: Ctx, id: string): Promise<() => void> {
     }
   };
 
-  const sections =
+  const view =
     task.kind === 'document'
       ? await documentView(x, task, urls, send)
       : await identityView(x, task, urls, send);
-  root.replaceChildren(header, watermark(x.me.user_id), ...sections, status);
+  root.replaceChildren(
+    h(
+      'div',
+      { class: 'page-head' },
+      h('div', {}, h('a', { href: '#/' }, `← ${t('back')}`), h('h1', {}, view.title)),
+      header,
+    ),
+    watermark(x.me.user_id),
+    h(
+      'div',
+      { class: 'task-layout' },
+      h('div', { class: 'card' }, ...view.main),
+      h('aside', { class: 'task-side' }, ...view.side, status),
+    ),
+  );
   return cleanup;
 }
 
@@ -326,6 +421,11 @@ async function release(x: Ctx, id: string): Promise<void> {
 }
 
 type Send = (b: ReturnType<typeof docDecisionBody>, form: HTMLElement) => Promise<void>;
+interface View {
+  title: string;
+  main: HTMLElement[];
+  side: HTMLElement[];
+}
 
 function select(name: string, options: readonly string[], t: T): HTMLSelectElement {
   return h(
@@ -343,7 +443,7 @@ async function documentView(
   send: Send,
   /** `samples` for a lead's blind re-check: the same screen over the sample's own routes. */
   path: 'tasks' | 'samples' = 'tasks',
-): Promise<HTMLElement[]> {
+): Promise<View> {
   const { t, api } = x;
   const tckn = task.person.tckn ?? '';
   const copied = h('span', { class: 'muted', role: 'status' });
@@ -437,60 +537,68 @@ async function documentView(
       'button',
       {
         type: 'button',
+        class: 'primary',
         onclick: () => void send(docDecisionBody(form, task.document.finding), box),
       },
       t('submit'),
     ),
   );
-  return [
-    h('h2', {}, `${t('document')}: ${task.document.name_tr}`),
-    h(
-      'section',
-      { class: 'person' },
-      h('h3', {}, t('person')),
-      h('p', {}, `${t('surname')}: ${task.person.surname ?? '–'}`),
-      h('p', {}, `${t('givenNames')}: ${task.person.given_names ?? '–'}`),
+  return {
+    title: `${t('document')}: ${task.document.name_tr}`,
+    main: [h('iframe', { class: 'pdf', src: url, title: task.document.name_tr })],
+    side: [
       h(
-        'p',
-        {},
-        `${t('tckn')}: `,
-        h('code', {}, tckn || '–'),
-        ' ',
-        tckn
-          ? h(
-              'button',
-              {
-                type: 'button',
-                onclick: () => {
-                  void navigator.clipboard
-                    .writeText(tckn)
-                    .then(() => (copied.textContent = t('copied')));
+        'section',
+        { class: 'person' },
+        h('h3', {}, t('person')),
+        h('p', {}, `${t('surname')}: ${task.person.surname ?? '–'}`),
+        h('p', {}, `${t('givenNames')}: ${task.person.given_names ?? '–'}`),
+        h(
+          'p',
+          { class: 'row' },
+          `${t('tckn')}:`,
+          h('code', {}, tckn || '–'),
+          tckn
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  onclick: () => {
+                    void navigator.clipboard
+                      .writeText(tckn)
+                      .then(() => (copied.textContent = t('copied')));
+                  },
                 },
-              },
-              t('copy'),
-            )
-          : null,
-        ' ',
-        copied,
+                t('copy'),
+              )
+            : null,
+          copied,
+        ),
+        // The check is a real sequence: number it.
+        h(
+          'ol',
+          { class: 'steps' },
+          h('li', {}, t('step_copy')),
+          h('li', {}, t('step_lookup')),
+          h('li', {}, t('step_compare')),
+        ),
+        h(
+          'a',
+          {
+            class: 'button',
+            href: task.verify_at,
+            target: '_blank',
+            rel: 'noopener noreferrer',
+          },
+          t('openVerify'),
+        ),
       ),
-      h('p', { class: 'muted' }, t('verifyHint')),
-      h(
-        'a',
-        { href: task.verify_at, target: '_blank', rel: 'noopener noreferrer' },
-        t('openVerify'),
-      ),
-    ),
-    h('iframe', { class: 'pdf', src: url, title: task.document.name_tr }),
-    box,
-  ];
+      box,
+    ],
+  };
 }
 
-async function identityView(
-  x: Ctx,
-  task: IdentityTask,
-  urls: string[],
-  send: Send,
-): Promise<HTMLElement[]> {
+async function identityView(x: Ctx, task: IdentityTask, urls: string[], send: Send): Promise<View> {
   const { t, api } = x;
   const images = await Promise.all(
     task.evidence.map(async (e) => {
@@ -532,32 +640,63 @@ async function identityView(
     reasonRow,
     h(
       'button',
-      { type: 'button', onclick: () => void send(reviewDecisionBody(outcome, reason), box) },
+      {
+        type: 'button',
+        class: 'primary',
+        onclick: () => void send(reviewDecisionBody(outcome, reason), box),
+      },
       t('submit'),
     ),
   );
-  return [
-    h('h2', {}, t('kind_identity_review')),
-    h(
-      'section',
-      { class: 'person' },
-      h('h3', {}, t('person')),
-      ...Object.entries(task.identity).map(([k, v]) => h('p', {}, `${k}: ${v ?? '–'}`)),
-    ),
-    h('h3', {}, t('evidence')),
-    h('div', { class: 'images' }, ...images),
-    h('h3', {}, t('checks')),
-    h(
-      'ul',
-      {},
-      ...task.checks.map((c) =>
+  const badge = (status: string) =>
+    status === 'pass' ? 'ok' : status === 'fail' ? 'bad' : status === 'inconclusive' ? 'warn' : '';
+  return {
+    title: t('kind_identity_review'),
+    main: [
+      h('div', { class: 'images' }, ...images),
+      h(
+        'table',
+        {},
         h(
-          'li',
+          'thead',
           {},
-          `${c.kind}: ${c.status} (${c.source})${c.reasons.length ? ` — ${c.reasons.join(', ')}` : ''}`,
+          h('tr', {}, h('th', {}, t('checks')), h('th', {}, ''), h('th', {}, t('reason'))),
+        ),
+        h(
+          'tbody',
+          {},
+          ...task.checks.map((c) =>
+            h(
+              'tr',
+              {},
+              h('td', {}, c.kind),
+              h(
+                'td',
+                {},
+                h('span', { class: `badge ${badge(c.status)}` }, c.status),
+                h('span', { class: 'muted' }, c.source),
+              ),
+              h('td', {}, c.reasons.join(', ') || '–'),
+            ),
+          ),
         ),
       ),
-    ),
-    box,
-  ];
+    ],
+    side: [
+      h(
+        'section',
+        { class: 'person' },
+        h('h3', {}, t('person')),
+        h(
+          'dl',
+          {},
+          ...Object.entries(task.identity).flatMap(([k, v]) => [
+            h('dt', {}, k),
+            h('dd', {}, v ?? '–'),
+          ]),
+        ),
+      ),
+      box,
+    ],
+  };
 }

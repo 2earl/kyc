@@ -9,7 +9,7 @@ import {
   backofficeBody,
   legalEntityBody,
   minorToText,
-  planBody,
+  planFromFields,
   staffBody,
   subscriptionBody,
   supportBody,
@@ -108,8 +108,31 @@ const status = () => h('p', { role: 'status' });
 const date = (s: number | null) =>
   s === null ? '–' : new Date(s * 1000).toISOString().slice(0, 10);
 
+/** Status as a coloured pill: green when in use, amber when waiting, red when stopped. */
+export function pill(status: string, label = status): HTMLElement {
+  const tone =
+    status === 'active'
+      ? 'ok'
+      : status === 'pending' || status === 'draft'
+        ? 'warn'
+        : status === 'suspended' || status === 'retired' || status === 'disabled'
+          ? 'bad'
+          : '';
+  return h('span', { class: `badge ${tone}` }, label);
+}
+
+/** A create or edit form that stays folded until someone asks for it. */
+function fold(label: string, form: HTMLElement, open = false): HTMLElement {
+  return h(
+    'details',
+    { class: 'panel', ...(open ? { open: true } : {}) },
+    h('summary', { class: 'button primary' }, label),
+    form,
+  );
+}
+
 function table(head: string[], rows: (Node | string)[][], empty: string): HTMLElement {
-  if (rows.length === 0) return h('p', { class: 'muted' }, empty);
+  if (rows.length === 0) return h('div', { class: 'empty' }, h('strong', {}, empty));
   return h(
     'table',
     {},
@@ -247,12 +270,19 @@ async function tenantsTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
     table(
       [t('a_displayName'), t('a_kind'), t('a_status'), t('a_plan'), 'DPA', ''],
       tenants.data.map((x) => [
-        `${x.display_name} (${x.id})`,
+        h('div', {}, h('strong', {}, x.display_name), h('div', { class: 'muted mono' }, x.id)),
         x.kind === 'internal' ? t('a_kind_internal') : t('a_kind_external'),
-        x.status,
-        x.plan_code === null ? '–' : `${x.plan_code} v${x.plan_version ?? ''}`,
+        pill(x.status, t(`st_t_${x.status}`)),
+        x.plan_code === null
+          ? h('span', { class: 'muted' }, t('a_no_plan'))
+          : `${x.plan_code} v${x.plan_version ?? ''}`,
         date(x.dpa_signed_at),
-        h('div', {}, ...acts(x)),
+        h(
+          'details',
+          { class: 'menu' },
+          h('summary', { class: 'button' }, t('a_actions')),
+          h('div', { class: 'menu-body' }, ...acts(x)),
+        ),
       ]),
       t('a_none'),
     ),
@@ -268,33 +298,35 @@ async function tenantsTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
     ]);
     const origins = area('origins');
     out.push(
-      h(
-        'form',
-        {
-          class: 'form',
-          onsubmit: (e) => {
-            e.preventDefault();
-            submit(
-              ctx,
-              msg,
-              tenantBody({
-                id: id.value,
-                displayName: name.value,
-                kind: kind.value,
-                origins: origins.value,
-              }),
-              (b) => api.post('/admin/v1/tenants', b),
-              redraw,
-            );
+      fold(
+        t('a_new_tenant'),
+        h(
+          'form',
+          {
+            class: 'form',
+            onsubmit: (e) => {
+              e.preventDefault();
+              submit(
+                ctx,
+                msg,
+                tenantBody({
+                  id: id.value,
+                  displayName: name.value,
+                  kind: kind.value,
+                  origins: origins.value,
+                }),
+                (b) => api.post('/admin/v1/tenants', b),
+                redraw,
+              );
+            },
           },
-        },
-        h('h2', {}, t('a_create')),
-        field(t('a_id'), id),
-        field(t('a_displayName'), name),
-        field(t('a_kind'), kind),
-        field(t('a_origins'), origins),
-        h('button', { type: 'submit' }, t('a_create')),
-        msg,
+          field(t('a_id'), id),
+          field(t('a_displayName'), name),
+          field(t('a_kind'), kind),
+          field(t('a_origins'), origins),
+          h('button', { type: 'submit' }, t('a_create')),
+          msg,
+        ),
       ),
     );
 
@@ -305,27 +337,30 @@ async function tenantsTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
       tenants.data.map((x) => [x.id, x.id]),
     );
     out.push(
-      h(
-        'form',
-        {
-          class: 'form',
-          onsubmit: (e) => {
-            e.preventDefault();
-            const v = cid.value.trim();
-            submit(
-              ctx,
-              cmsg,
-              v === '' ? { ok: false, error: 'client_id' } : { ok: true, body: { client_id: v } },
-              (b) => api.post(`/admin/v1/tenants/${ctenant.value}/clients`, b),
-              redraw,
-            );
+      fold(
+        t('a_client'),
+        h(
+          'form',
+          {
+            class: 'form',
+            onsubmit: (e) => {
+              e.preventDefault();
+              const v = cid.value.trim();
+              submit(
+                ctx,
+                cmsg,
+                v === '' ? { ok: false, error: 'client_id' } : { ok: true, body: { client_id: v } },
+                (b) => api.post(`/admin/v1/tenants/${ctenant.value}/clients`, b),
+                redraw,
+              );
+            },
           },
-        },
-        h('h2', {}, t('a_client')),
-        field(t('a_tenant'), ctenant),
-        field('client_id', cid),
-        h('button', { type: 'submit' }, t('a_save')),
-        cmsg,
+          h('p', { class: 'muted' }, t('a_client_hint')),
+          field(t('a_tenant'), ctenant),
+          field('client_id', cid),
+          h('button', { type: 'submit' }, t('a_save')),
+          cmsg,
+        ),
       ),
     );
   }
@@ -354,7 +389,7 @@ async function plansTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
         p.name,
         `₺${minorToText(p.monthly_fee_minor)}`,
         String(p.included_sessions),
-        p.status,
+        pill(p.status, t(`st_p_${p.status}`)),
         has(me, 'finance') && (p.status === 'draft' || p.status === 'active')
           ? h(
               'button',
@@ -382,50 +417,101 @@ async function plansTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
   );
   if (has(me, 'finance')) {
     const fmsg = status();
+    const types = (
+      await api.get<{
+        data: { code: string; name_tr: string; sensitive: number; status: string }[];
+      }>('/admin/v1/document-types')
+    ).data.filter((d) => d.status === 'active');
     const code = text('code');
     const name = text('name');
     const fee = text('fee', '0');
     const included = text('included', '0');
-    const features = area(
-      'features',
-      '{\n  "max_level": "AL1",\n  "review_modes": ["auto"],\n  "documents": [],\n  "sensitive_documents": false,\n  "sla_hours": 8,\n  "seats": 5\n}',
-    );
-    const prices = area(
-      'prices',
-      '{\n  "session": 0,\n  "managed_review": 0,\n  "documents": {}\n}',
-    );
+    const sla = text('sla_hours', '8');
+    const seats = text('seats', '5');
+    const maxOpen = text('max_open_tasks');
+    const sessionPrice = text('session_price', '0');
+    const reviewPrice = text('review_price', '0');
+    const modeBoxes = (['auto', 'tenant', 'managed'] as const).map((m) => ({
+      m,
+      box: h('input', {
+        type: 'checkbox',
+        name: `mode_${m}`,
+        ...(m === 'tenant' ? { checked: true } : {}),
+      }),
+    }));
+    const sensitive = h('input', { type: 'checkbox', name: 'sensitive' });
+    const docRows = types.map((d) => ({
+      d,
+      box: h('input', { type: 'checkbox', name: `doc_${d.code}` }),
+      price: text(`price_${d.code}`, ''),
+    }));
+    for (const r of docRows) r.price.placeholder = t('a_price_tl');
     out.push(
-      h(
-        'form',
-        {
-          class: 'form',
-          onsubmit: (e) => {
-            e.preventDefault();
-            submit(
-              ctx,
-              fmsg,
-              planBody({
-                code: code.value,
-                name: name.value,
-                fee: fee.value,
-                included: included.value,
-                features: features.value,
-                prices: prices.value,
-              }),
-              (b) => api.post('/admin/v1/plans', b),
-              redraw,
-            );
+      fold(
+        t('a_new_plan'),
+        h(
+          'form',
+          {
+            class: 'form',
+            onsubmit: (e) => {
+              e.preventDefault();
+              submit(
+                ctx,
+                fmsg,
+                planFromFields({
+                  code: code.value,
+                  name: name.value,
+                  fee: fee.value,
+                  included: included.value,
+                  modes: modeBoxes.filter((b) => b.box.checked).map((b) => b.m),
+                  documents: docRows.filter((r) => r.box.checked).map((r) => r.d.code),
+                  sensitive: sensitive.checked,
+                  slaHours: sla.value,
+                  seats: seats.value,
+                  maxOpen: maxOpen.value,
+                  sessionPrice: sessionPrice.value,
+                  reviewPrice: reviewPrice.value,
+                  documentPrices: Object.fromEntries(docRows.map((r) => [r.d.code, r.price.value])),
+                }),
+                (b) => api.post('/admin/v1/plans', b),
+                redraw,
+              );
+            },
           },
-        },
-        h('h2', {}, t('a_create')),
-        field(t('a_code'), code),
-        field(t('a_name'), name),
-        field(t('a_fee'), fee),
-        field(t('a_included'), included),
-        field(t('a_features'), features),
-        field(t('a_prices'), prices),
-        h('button', { type: 'submit' }, t('a_create')),
-        fmsg,
+          h('p', { class: 'muted' }, t('a_plan_hint')),
+          field(t('a_code'), code),
+          field(t('a_name'), name),
+          field(t('a_fee_tl'), fee),
+          field(t('a_included'), included),
+          field(t('a_session_price'), sessionPrice),
+          h(
+            'fieldset',
+            {},
+            h('legend', {}, t('d_mode')),
+            ...modeBoxes.map((b) => h('label', {}, b.box, t(`d_mode_${b.m}`))),
+          ),
+          field(t('a_review_price'), reviewPrice),
+          h(
+            'fieldset',
+            {},
+            h('legend', {}, t('d_documents')),
+            ...docRows.map((r) =>
+              h(
+                'label',
+                {},
+                r.box,
+                `${r.d.name_tr}${r.d.sensitive === 1 ? ` (${t('sensitive')})` : ''}`,
+                r.price,
+              ),
+            ),
+          ),
+          h('label', {}, h('span', { class: 'row' }, sensitive, t('a_sensitive_docs'))),
+          field(t('a_sla'), sla),
+          field(t('a_seats'), seats),
+          field(t('f_max_open_tasks'), maxOpen),
+          h('button', { type: 'submit' }, t('a_create')),
+          fmsg,
+        ),
       ),
     );
   }
@@ -445,7 +531,9 @@ async function staffTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
     ['active', t('a_active')],
     ['disabled', t('a_disabled')],
   ]);
+  let panel: HTMLDetailsElement | null = null;
   const edit = (s: Staff) => {
+    if (panel) panel.open = true;
     user.value = s.user_id;
     for (const b of boxes) b.box.checked = s.roles.includes(b.r);
     st.value = s.status;
@@ -455,43 +543,46 @@ async function staffTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
       [t('a_userId'), t('a_roles'), t('a_status'), ''],
       staff.data.map((s) => [
         s.user_id,
-        s.roles.join(', '),
-        s.status,
+        h('span', {}, ...s.roles.map((r) => h('span', { class: 'badge info' }, r))),
+        pill(s.status, s.status === 'active' ? t('a_active') : t('a_disabled')),
         h('button', { type: 'button', onclick: () => edit(s) }, t('a_edit')),
       ]),
       t('a_none'),
     ),
-    h(
-      'form',
-      {
-        class: 'form',
-        onsubmit: (e) => {
-          e.preventDefault();
-          const id = user.value.trim();
-          const made = staffBody(
-            boxes.filter((b) => b.box.checked).map((b) => b.r),
-            st.value,
-          );
-          submit(
-            ctx,
-            msg,
-            validUserId(id) ? made : { ok: false, error: 'user_id' },
-            (b) => api.put(`/admin/v1/staff/${encodeURIComponent(id)}`, b),
-            redraw,
-          );
-        },
-      },
-      field(t('a_userId'), user),
+    (panel = fold(
+      t('a_staff_form'),
       h(
-        'fieldset',
-        {},
-        h('legend', {}, t('a_roles')),
-        ...boxes.map((b) => h('label', {}, b.box, b.r)),
+        'form',
+        {
+          class: 'form',
+          onsubmit: (e) => {
+            e.preventDefault();
+            const id = user.value.trim();
+            const made = staffBody(
+              boxes.filter((b) => b.box.checked).map((b) => b.r),
+              st.value,
+            );
+            submit(
+              ctx,
+              msg,
+              validUserId(id) ? made : { ok: false, error: 'user_id' },
+              (b) => api.put(`/admin/v1/staff/${encodeURIComponent(id)}`, b),
+              redraw,
+            );
+          },
+        },
+        field(t('a_userId'), user),
+        h(
+          'fieldset',
+          {},
+          h('legend', {}, t('a_roles')),
+          ...boxes.map((b) => h('label', {}, b.box, b.r)),
+        ),
+        field(t('a_status'), st),
+        h('button', { type: 'submit' }, t('a_save')),
+        msg,
       ),
-      field(t('a_status'), st),
-      h('button', { type: 'submit' }, t('a_save')),
-      msg,
-    ),
+    ) as HTMLDetailsElement),
   ];
 }
 
@@ -615,6 +706,11 @@ export async function renderAdmin(ctx: AdminCtx): Promise<void> {
           ctx.t(`a_${x}`),
         ),
       ),
+    ),
+    h(
+      'div',
+      { class: 'page-head' },
+      h('div', {}, h('h1', {}, ctx.t(`a_${tab}`)), h('p', {}, ctx.t(`a_lead_${tab}`))),
     ),
     ...(flash
       ? [h('p', { class: `flash ${flash.ok ? 'ok' : 'error'}`, role: 'status' }, flash.text)]

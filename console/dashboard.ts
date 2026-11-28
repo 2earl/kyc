@@ -37,7 +37,7 @@ const date = (iso: string | null) => (iso === null ? '–' : iso.slice(0, 16).re
 const fail = (t: T, e: unknown) => `${t('failed')}: ${e instanceof ApiProblem ? e.code : 'error'}`;
 
 function table(head: string[], rows: (Node | string)[][], empty: string): HTMLElement {
-  if (rows.length === 0) return h('p', { class: 'muted' }, empty);
+  if (rows.length === 0) return h('div', { class: 'empty' }, h('strong', {}, empty));
   return h(
     'table',
     {},
@@ -85,7 +85,6 @@ async function overview(ctx: DashCtx, base: string): Promise<Node[]> {
       .map(([k, n]) => `${t(`${prefix}${k}`)}: ${String(n)}`)
       .join(' · ') || '–';
   return [
-    h('h2', {}, t('d_last30')),
     h(
       'div',
       { class: 'stats' },
@@ -227,61 +226,81 @@ async function reviewsTab(ctx: DashCtx, base: string, id: string | undefined): P
   const note = h('textarea', { name: 'note', rows: '3', maxlength: '1000' });
   const msg = h('p', { role: 'status' });
   return [
-    h('a', { href: `#/${tenant}/reviews` }, t('back')),
-    h('h2', {}, t('d_identity')),
-    facts(d.identity),
-    h('h2', {}, t('d_expected')),
-    facts(d.expected),
-    h('h2', {}, t('checks')),
-    table(
-      ['', t('d_state'), t('reason')],
-      d.session.checks.map((c) => [c.kind, c.status, c.reasons.join(', ') || '–']),
-      '–',
-    ),
-    h('h2', {}, t('evidence')),
-    images,
     h(
-      'form',
-      {
-        class: 'form',
-        onsubmit: (e) => {
-          e.preventDefault();
-          const o = outcome.value;
-          const made: Made =
-            o === ''
-              ? { ok: false, error: 'outcome' }
-              : o === 'declined' && reason.value === ''
-                ? { ok: false, error: 'reason' }
-                : {
+      'div',
+      { class: 'page-head' },
+      h(
+        'div',
+        {},
+        h('a', { href: `#/${tenant}/reviews` }, `← ${t('back')}`),
+        h('h1', {}, t('d_reviews')),
+      ),
+    ),
+    h(
+      'div',
+      { class: 'task-layout' },
+      h(
+        'div',
+        { class: 'card' },
+        h('h2', {}, t('evidence')),
+        images,
+        h('h2', {}, t('checks')),
+        table(
+          ['', t('d_state'), t('reason')],
+          d.session.checks.map((c) => [c.kind, c.status, c.reasons.join(', ') || '–']),
+          '–',
+        ),
+      ),
+      h(
+        'aside',
+        { class: 'task-side' },
+        h('section', { class: 'person' }, h('h3', {}, t('d_identity')), facts(d.identity)),
+        h('section', { class: 'person' }, h('h3', {}, t('d_expected')), facts(d.expected)),
+        h(
+          'form',
+          {
+            class: 'form',
+            onsubmit: (e) => {
+              e.preventDefault();
+              const o = outcome.value;
+              const made: Made =
+                o === ''
+                  ? { ok: false, error: 'outcome' }
+                  : o === 'declined' && reason.value === ''
+                    ? { ok: false, error: 'reason' }
+                    : {
+                        ok: true,
+                        body: {
+                          outcome: o,
+                          ...(o === 'declined' ? { reason: reason.value } : {}),
+                          ...(note.value.trim() === '' ? {} : { note: note.value.trim() }),
+                        },
+                      };
+              send(
+                ctx,
+                msg,
+                made,
+                (b) => api.post(`${base}/reviews/${encodeURIComponent(id)}/decision`, b),
+                (res) => {
+                  const st = (res as { status?: string }).status;
+                  ctx.flash = {
                     ok: true,
-                    body: {
-                      outcome: o,
-                      ...(o === 'declined' ? { reason: reason.value } : {}),
-                      ...(note.value.trim() === '' ? {} : { note: note.value.trim() }),
-                    },
+                    text:
+                      st === 'awaiting_second_reviewer' ? t('d_awaitingSecond') : t('sent_decided'),
                   };
-          send(
-            ctx,
-            msg,
-            made,
-            (b) => api.post(`${base}/reviews/${encodeURIComponent(id)}/decision`, b),
-            (res) => {
-              const st = (res as { status?: string }).status;
-              ctx.flash = {
-                ok: true,
-                text: st === 'awaiting_second_reviewer' ? t('d_awaitingSecond') : t('sent_decided'),
-              };
-              ctx.go(`#/${tenant}/reviews`);
+                  ctx.go(`#/${tenant}/reviews`);
+                },
+              );
             },
-          );
-        },
-      },
-      h('h2', {}, t('decision')),
-      field(t('decision'), outcome),
-      field(t('reason'), reason),
-      field(t('d_note'), note),
-      h('button', { type: 'submit' }, t('submit')),
-      msg,
+          },
+          h('h2', {}, t('decision')),
+          field(t('decision'), outcome),
+          field(t('reason'), reason),
+          field(t('d_note'), note),
+          h('button', { type: 'submit' }, t('submit')),
+          msg,
+        ),
+      ),
     ),
   ];
 }
@@ -657,6 +676,7 @@ export async function renderDashboard(ctx: DashCtx): Promise<void> {
   }
   const flash = ctx.flash;
   ctx.flash = undefined;
+  const showHead = !(tab === 'reviews' && id);
   ctx.root.replaceChildren(
     h(
       'nav',
@@ -673,6 +693,15 @@ export async function renderDashboard(ctx: DashCtx): Promise<void> {
         ),
       ),
     ),
+    ...(showHead
+      ? [
+          h(
+            'div',
+            { class: 'page-head' },
+            h('div', {}, h('h1', {}, t(`d_${tab}`)), h('p', {}, t(`d_lead_${tab}`))),
+          ),
+        ]
+      : []),
     ...(flash
       ? [h('p', { class: `flash ${flash.ok ? 'ok' : 'error'}`, role: 'status' }, flash.text)]
       : []),

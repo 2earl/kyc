@@ -3,6 +3,8 @@ import {
   STAFF_ROLES,
   activateBody,
   backofficeBody,
+  parseLira,
+  planFromFields,
   legalEntityBody,
   minorToText,
   planBody,
@@ -123,5 +125,52 @@ describe('admin forms', () => {
     });
     expect(backofficeBody('-1', '')).toEqual({ ok: false, error: 'max_open_tasks' });
     expect(backofficeBody('', '101')).toEqual({ ok: false, error: 'sample_percent' });
+  });
+
+  it('reads lira the way people type it, into whole kuruş', () => {
+    expect(parseLira('999')).toBe(99900);
+    expect(parseLira('999,5')).toBe(99950);
+    expect(parseLira('1.234,56')).toBe(123456);
+    expect(parseLira('999.50')).toBe(99950);
+    expect(parseLira('1.000')).toBe(100000);
+    expect(parseLira('₺ 12,05')).toBe(1205);
+    expect(parseLira('')).toBeNull();
+    expect(parseLira('12,345')).toBeNull();
+    expect(parseLira('-5')).toBeNull();
+  });
+
+  it('builds a plan the server accepts from the finance form', () => {
+    const f = {
+      code: 'pro',
+      name: 'Pro',
+      fee: '999,00',
+      included: '100',
+      modes: ['tenant', 'managed'],
+      documents: ['residence'],
+      sensitive: false,
+      slaHours: '8',
+      seats: '5',
+      maxOpen: '',
+      sessionPrice: '5',
+      reviewPrice: '20',
+      documentPrices: { residence: '150' },
+    };
+    const made = planFromFields(f);
+    expect(made.ok).toBe(true);
+    if (!made.ok) return;
+    const features = parseFeatures(made.body.features);
+    expect(typeof features).toBe('object');
+    if (typeof features === 'string') return;
+    expect(parsePrices(made.body.prices, features)).toEqual({
+      session: 500,
+      managed_review: 2000,
+      documents: { residence: 15000 },
+    });
+    expect(planFromFields({ ...f, documentPrices: {} })).toEqual({
+      ok: false,
+      error: 'prices.documents.residence',
+    });
+    expect(planFromFields({ ...f, modes: [] })).toEqual({ ok: false, error: 'review_modes' });
+    expect(planFromFields({ ...f, maxOpen: '0' })).toEqual({ ok: false, error: 'max_open_tasks' });
   });
 });
