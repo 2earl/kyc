@@ -282,20 +282,63 @@ describe('self-service sign-up (CCR-13)', () => {
     ).toBe(409);
   });
 
-  it('without development mode and without PayPal live, paid plans are not sold by self-service', async () => {
-    const admin = await seedStaff(`pay${rnd()}`, ['platform_admin']);
+  it('outside development mode a lira plan is paid by bank transfer, which staff confirm', async () => {
+    const admin = await seedStaff(`pay${rnd()}`, ['platform_admin', 'finance']);
     await call('/admin/v1/settings/payments', json('PUT', { development_mode: false }, admin));
     try {
+      expect(
+        await code(
+          await call('/admin/v1/settings/bank', json('PUT', { iban: 'TR12 nope' }, admin)),
+        ),
+      ).toBe('invalid_field');
+      await call(
+        '/admin/v1/settings/bank',
+        json(
+          'PUT',
+          { iban: 'TR33 0006 1005 1978 6457 8413 26', bank_name: 'Örnek Bankası' },
+          admin,
+        ),
+      );
       const paid = await plan(99900);
       const p = await person();
+      const r = await j<{ tenant_id: string; status: string; checkout_url: string }>(
+        await call(
+          '/console/v1/signup',
+          json('POST', { company_name: 'TL Co', plan_id: paid, ...agree }, p.write),
+        ),
+      );
+      expect(r.status).toBe('pending');
+      const id = /\/checkout\/(cko_[0-9a-z]{26})$/.exec(r.checkout_url)?.[1] ?? '';
+      const co = await j<{
+        provider: string;
+        transfer: { reference: string; iban: string; holder: string };
+      }>(await call(`/console/v1/t/${r.tenant_id}/checkouts/${id}`, { headers: p.read }));
+      expect(co).toMatchObject({
+        provider: 'transfer',
+        transfer: { iban: 'TR330006100519786457841326', holder: 'Operator A.Ş.' },
+      });
+      expect(co.transfer.reference).toMatch(/^KYC-[0-9A-Z]{8}$/);
+      // The customer cannot mark a real transfer as paid.
       expect(
         await code(
           await call(
-            '/console/v1/signup',
-            json('POST', { company_name: 'No Pay', plan_id: paid, ...agree }, p.write),
+            `/console/v1/t/${r.tenant_id}/checkouts/${id}/complete`,
+            json('POST', { outcome: 'paid' }, p.write),
           ),
         ),
-      ).toBe('payments_unavailable');
+      ).toBe('not_a_test_checkout');
+      const waiting = await j<{ data: { id: string; reference: string }[] }>(
+        await call('/admin/v1/checkouts', { headers: admin }),
+      );
+      expect(waiting.data.find((w) => w.id === id)?.reference).toBe(co.transfer.reference);
+      expect(
+        (await call(`/admin/v1/checkouts/${id}/settle`, json('POST', { outcome: 'paid' }, admin)))
+          .status,
+      ).toBe(200);
+      const t = await env.DB.prepare('SELECT status FROM tenants WHERE id = ?')
+        .bind(r.tenant_id)
+        .first<{ status: string }>();
+      expect(t?.status).toBe('active');
     } finally {
       await call('/admin/v1/settings/payments', json('PUT', { development_mode: true }, admin));
     }
@@ -412,18 +455,18 @@ describe('PayPal (CCR-13)', () => {
     expect(now).toEqual({ payment_status: 'past_due' });
   });
 
-  it('refuses a lira plan on PayPal (PayPal does not take TRY)', async () => {
+  it('a lira plan never goes to PayPal (PayPal does not take TRY): the test checkout in development', async () => {
     extra = { MAILER, ...creds };
-    paypal({ status: 'ACTIVE' });
+    const seen = paypal({ status: 'ACTIVE' });
     const tl = await plan(99900, { currency: 'TRY' });
     const p = await person();
-    expect(
-      await code(
-        await call(
-          '/console/v1/signup',
-          json('POST', { company_name: 'TL Co', plan_id: tl, ...agree }, p.write),
-        ),
+    const r = await j<{ checkout_url: string }>(
+      await call(
+        '/console/v1/signup',
+        json('POST', { company_name: 'TL Co', plan_id: tl, ...agree }, p.write),
       ),
-    ).toBe('currency_not_supported');
+    );
+    expect(r.checkout_url).toMatch(/\/checkout\/cko_/);
+    expect(seen.some((x) => x.includes('/v1/billing/'))).toBe(false);
   });
 });

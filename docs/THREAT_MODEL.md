@@ -85,6 +85,7 @@ tenant only), 2earl staff (trusted per role), login (trusted identity provider),
 | F10 | Login's `KycDirectory.search` covers every 2earl account, not only KYC's                                               | low      | owner-requested (CCR-9); limited to platform admins, rate-limited, audited                                                                |
 | F11 | Permissions now come from login (CCR-12): a login outage stops KYC's permission checks                                 | medium   | by design: fail closed (503), tested in `admin.test.ts`                                                                                   |
 | F12 | Anyone with a 2earl account can sign up and create a customer (CCR-13)                                                 | medium   | owner-requested; 3 organizations a day per account in login, 10 attempts a day in KYC, nothing live without a plan, review is the default |
+| F14 | A bank transfer is confirmed by a person                                                                               | low      | only staff with `kyc:subscriptions.write`; audited (`payment.succeeded`, actor `staff:…`)                                                 |
 | F13 | Payment state must not come from the browser                                                                           | high     | handled: only PayPal's API answer or a verified webhook settles a checkout; the test checkout exists only in development mode             |
 
 Checks with no finding: dependency audit (`pnpm audit`: no known vulnerabilities, production and
@@ -103,7 +104,7 @@ and process, not compute.
 **Signed off by the owner, 2026-11-28:** A5, A6 and A7 accepted. A1–A4 stay open until WP-40 is
 in; human review remains the default workflow meanwhile.
 
-**WP-40 as built (2026-11-28, `VERIFIER` off until AC2 passes):** once on, the server compares
+**WP-40 as built (2026-11-28; `VERIFIER` on since the same day):** once on, the server compares
 the reference face with the card portrait and with the liveness frames. That lowers **A4** (an
 impostor's face does not match the portrait, and swapping the reference for the portrait breaks
 the match with the frames) and **A3** for face scores (a client's similarity no longer decides,

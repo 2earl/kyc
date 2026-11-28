@@ -1,6 +1,8 @@
 import { WorkerEntrypoint } from 'cloudflare:workers';
 import { systemClock } from './adapters/system';
 import { appendAudit, safeKey } from './audit';
+import { purgeSession } from './purge';
+import { sessionStub } from './session-do';
 
 /**
  * What login calls when a 2earl account is deleted or exported (login src/deletion-notices.ts,
@@ -54,7 +56,80 @@ export async function exportUserData(env: Env, userId: string): Promise<unknown>
 
 const USER_ID = /^[\x21-\x7e]{1,128}$/;
 
+/**
+ * login deleted a customer's organization (KYC_ON_LOGIN K5): the customer stops at once (sessions
+ * in progress are cancelled, its webhooks and service accounts stop working), and the personal
+ * data of every session is erased now instead of at the end of its retention. What stays holds no
+ * personal data: decisions, usage, statements and the audit trail, which the law and the
+ * operator's books need. Safe to repeat.
+ */
+export async function deleteOrganizationData(env: Env, orgId: string, now: number): Promise<void> {
+  const t = await env.DB.prepare('SELECT id FROM tenants WHERE id = ?')
+    .bind(orgId)
+    .first<{ id: string }>();
+  if (!t) return;
+  await env.DB.batch([
+    env.DB.prepare("UPDATE tenants SET status = 'suspended', updated_at = ? WHERE id = ?").bind(
+      now,
+      orgId,
+    ),
+    env.DB.prepare(
+      "UPDATE subscriptions SET status = 'ended', ended_at = ? WHERE tenant_id = ? AND status IN ('active','pending')",
+    ).bind(now, orgId),
+    env.DB.prepare(
+      "UPDATE checkouts SET status = 'cancelled', completed_at = ? WHERE tenant_id = ? AND status = 'open'",
+    ).bind(now, orgId),
+    env.DB.prepare("UPDATE webhook_endpoints SET status = 'disabled' WHERE tenant_id = ?").bind(
+      orgId,
+    ),
+    env.DB.prepare('DELETE FROM sandbox_service_accounts WHERE tenant_id = ?').bind(orgId),
+    env.DB.prepare('DELETE FROM document_links WHERE tenant_id = ?').bind(orgId),
+  ]);
+  const open = await env.DB.prepare(
+    `SELECT id FROM sessions WHERE tenant_id = ?
+       AND state IN ('created','opened','consented','liveness','document','processing','review')`,
+  )
+    .bind(orgId)
+    .all<{ id: string }>();
+  for (const s of open.results) {
+    try {
+      await sessionStub(env, s.id).transition('cancelled', now);
+    } catch {
+      // handled below in D1
+    }
+  }
+  // A session the Durable Object could not move still counts as finished for erasure.
+  await env.DB.prepare(
+    `UPDATE sessions SET state = 'cancelled' WHERE tenant_id = ?
+       AND state IN ('created','opened','consented','liveness','document','processing','review')`,
+  )
+    .bind(orgId)
+    .run();
+  const all = await env.DB.prepare(
+    'SELECT id FROM sessions WHERE tenant_id = ? AND purged_at IS NULL',
+  )
+    .bind(orgId)
+    .all<{ id: string }>();
+  for (const s of all.results)
+    await purgeSession(env, orgId, s.id, 'login:account-events', 'data.erased', now);
+  await appendAudit(env.DB, {
+    tenant_id: orgId,
+    at: now,
+    actor: 'login:account-events',
+    action: 'tenant.suspended',
+    target: safeKey('organization_deleted'),
+    detail: { erased: all.results.length },
+  });
+}
+
+const ORG_ID = /^org_[A-Za-z0-9_-]{8,40}$/;
+
 export class AccountEvents extends WorkerEntrypoint<Env> {
+  async deleteOrganization(orgId: string): Promise<void> {
+    if (!ORG_ID.test(orgId)) throw new Error('invalid organization id');
+    await deleteOrganizationData(this.env, orgId, systemClock.now());
+  }
+
   async deleteUser(userId: string): Promise<void> {
     if (!USER_ID.test(userId)) throw new Error('invalid user id');
     await deleteUserData(this.env, userId, systemClock.now());

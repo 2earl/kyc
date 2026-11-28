@@ -921,7 +921,8 @@ async function billingSection(ctx: DashCtx, base: string): Promise<Node[]> {
       ]
     : [[t('b_status'), status]];
   const continueBtn =
-    b.open_checkout && b.open_checkout.provider === 'dev'
+    b.open_checkout &&
+    (b.open_checkout.provider === 'dev' || b.open_checkout.provider === 'transfer')
       ? linkButton(
           t('b_continue_payment'),
           `#/${ctx.route[0] ?? ''}/checkout/${b.open_checkout.id}`,
@@ -996,8 +997,43 @@ async function checkoutPage(ctx: DashCtx, base: string, id: string): Promise<Nod
     amount_minor: number;
     currency: string;
     plan_name: string;
+    transfer?: {
+      reference: string;
+      iban: string | null;
+      holder: string | null;
+      bank_name: string | null;
+    };
   }>(`${base}/checkouts/${encodeURIComponent(id)}`);
   const back = `#/${ctx.route[0] ?? ''}/plan`;
+  if (co.provider === 'transfer' && co.status === 'open' && co.transfer) {
+    const tr = co.transfer;
+    const copy = (v: string) => {
+      const b = button(t('copy'), { kind: 'ghost' });
+      b.addEventListener('click', () => {
+        void navigator.clipboard.writeText(v).then(() => toast(t('copied')));
+      });
+      return h('span', { class: 'copy-line' }, h('span', { class: 'mono' }, v), b);
+    };
+    return [
+      pageHeader({ title: t('b_transfer_title'), subtitle: t('b_transfer_lead') }),
+      card(null, [
+        facts([
+          [t('a_plan'), co.plan_name],
+          [t('b_amount'), `${money(co.amount_minor, co.currency)} + ${t('b_vat')}`],
+          [t('b_reference'), copy(tr.reference)],
+          ...(tr.iban
+            ? ([
+                [t('b_holder'), tr.holder ?? '–'],
+                ...(tr.bank_name ? ([[t('b_bank'), tr.bank_name]] as [string, string][]) : []),
+                ['IBAN', copy(tr.iban)],
+              ] as [string, Node | string][])
+            : []),
+        ]),
+        h('p', { class: 'muted' }, tr.iban ? t('b_transfer_note') : t('b_transfer_invoice')),
+      ]),
+      linkButton(t('b_back_to_plan'), back, { kind: 'secondary' }),
+    ];
+  }
   if (co.provider !== 'dev' || co.status !== 'open')
     return [
       pageHeader({ title: t('b_checkout') }),

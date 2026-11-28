@@ -261,3 +261,19 @@ describe('WP-40 container adapter', () => {
     ).rejects.toThrow('verifier_malformed');
   });
 });
+
+describe('WP-40 self-test', () => {
+  it('answers that the verifier is off where it is off (tests, local)', async () => {
+    const { seedStaff } = await import('./helpers');
+    const { exports } = await import('cloudflare:workers');
+    const admin = await seedStaff(`vt${Math.random().toString(36).slice(2, 8)}`, [
+      'platform_admin',
+    ]);
+    const r = await exports.default.fetch('https://kyc.2earl.com/admin/v1/verifier/selftest', {
+      method: 'POST',
+      headers: { ...admin, 'content-type': 'application/json' },
+      body: '{}',
+    });
+    expect(await r.json()).toEqual({ enabled: false });
+  });
+});

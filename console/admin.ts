@@ -533,7 +533,68 @@ async function tenantsTab(ctx: AdminCtx): Promise<Node[]> {
     }),
     ...(tenants.data.length ? [filterBar(t('a_search_tenants'), table)] : []),
     table,
+    ...(await transfersSection(ctx)),
     ...(await invitationsSection(ctx)),
+  ];
+}
+
+/** Bank transfers customers said they would make: staff confirm when the money is in. */
+async function transfersSection(ctx: AdminCtx): Promise<Node[]> {
+  const { api, t, me } = ctx;
+  if (!has(me, 'platform_admin', 'finance')) return [];
+  const list = await api.get<{
+    data: {
+      id: string;
+      display_name: string;
+      plan_name: string;
+      amount_minor: number;
+      currency: string;
+      reference: string;
+      created_at: number;
+    }[];
+  }>('/admin/v1/checkouts');
+  if (list.data.length === 0) return [];
+  const settle = (id: string, outcome: 'paid' | 'cancelled') => async () => {
+    try {
+      await api.post(`/admin/v1/checkouts/${id}/settle`, { outcome });
+      toast(t('a_saved'));
+      void renderAdmin(ctx);
+    } catch (e) {
+      toast(problemText(t, e), 'danger');
+    }
+  };
+  return [
+    h('h2', { class: 'section-title' }, t('a_transfers')),
+    h('p', { class: 'muted' }, t('a_transfers_hint')),
+    dataTable(
+      [
+        { label: t('a_customer') },
+        { label: t('b_reference') },
+        { label: t('b_amount'), align: 'right' },
+        { label: t('a_invite_expires') },
+        { label: '', align: 'right' },
+      ],
+      list.data.map((x) => [
+        twoLine(x.display_name, x.plan_name),
+        h('span', { class: 'mono' }, x.reference),
+        h('span', { class: 'num' }, formatMoney(x.amount_minor, x.currency)),
+        h('span', { class: 'mono muted' }, date(x.created_at)),
+        menu(t('a_actions'), [
+          {
+            label: t('a_transfer_received'),
+            icon: Power,
+            onSelect: () => void settle(x.id, 'paid')(),
+          },
+          {
+            label: t('a_transfer_cancel'),
+            icon: Ban,
+            danger: true,
+            onSelect: () => void settle(x.id, 'cancelled')(),
+          },
+        ]),
+      ]),
+      emptyState({ icon: Building2, title: t('a_none') }),
+    ),
   ];
 }
 
@@ -841,10 +902,11 @@ async function settingsTab(ctx: AdminCtx): Promise<Node[]> {
       throw e;
     }
   };
-  const [legal, support, bo, pay] = await Promise.all([
+  const [legal, support, bo, bank, pay] = await Promise.all([
     load('legal_entity'),
     load('support'),
     load('backoffice'),
+    load('bank'),
     api.get<Payments>('/admin/v1/payments'),
   ]);
 
@@ -939,12 +1001,45 @@ async function settingsTab(ctx: AdminCtx): Promise<Node[]> {
         (b) => api.put('/admin/v1/settings/backoffice', b),
       ),
     ),
-    paymentsSection(ctx, pay, form),
+    paymentsSection(ctx, pay, bank, form),
+    verifierSection(ctx),
   ];
+}
+
+/** The face verifier (WP-40): is it on, does it answer, how long does it take. */
+function verifierSection(ctx: AdminCtx): HTMLElement {
+  const { api, t } = ctx;
+  const out = h('p', { class: 'muted', role: 'status' });
+  const run = button(t('ver_test'), { kind: 'secondary' });
+  run.addEventListener('click', () => {
+    run.disabled = true;
+    out.textContent = t('ver_running');
+    api
+      .post<{ enabled: boolean; ok?: boolean; ms?: number; error?: string }>(
+        '/admin/v1/verifier/selftest',
+        {},
+      )
+      .then(
+        (r) => {
+          run.disabled = false;
+          out.textContent = !r.enabled
+            ? t('ver_off')
+            : r.ok
+              ? t('ver_ok').replace('{ms}', String(r.ms ?? 0))
+              : `${t('ver_failed')} (${r.error ?? '?'}, ${String(r.ms ?? 0)} ms)`;
+        },
+        (e: unknown) => {
+          run.disabled = false;
+          out.textContent = problemText(t, e);
+        },
+      );
+  });
+  return section(t('ver_title'), t('ver_about'), h('div', { class: 'form-foot' }, out, run));
 }
 
 interface Payments {
   development_mode: boolean;
+  try_provider: string;
   provider: string | null;
   environment: string | null;
   paypal: {
@@ -958,6 +1053,7 @@ interface Payments {
 function paymentsSection(
   ctx: AdminCtx,
   pay: Payments,
+  bank: Record<string, string | null>,
   form: (
     fields: Node[],
     build: () => Made,
@@ -966,6 +1062,9 @@ function paymentsSection(
 ): HTMLElement {
   const { api, t } = ctx;
   const dev = check('development_mode', t('pay_dev_mode'), pay.development_mode);
+  const iban = text('iban', bank.iban ?? '', { spellcheck: 'false', autocomplete: 'off' });
+  const bankName = text('bank_name', bank.bank_name ?? '');
+  const holder = text('holder', bank.holder ?? '');
   const yes = (ok: boolean) =>
     badge(ok ? t('pay_configured') : t('pay_not_configured'), ok ? 'success' : 'neutral');
   return section(
@@ -977,12 +1076,16 @@ function paymentsSection(
         h('p', { class: 'field-hint' }, t('pay_dev_mode_hint')),
         facts([
           [
-            t('pay_now'),
-            pay.provider === null
-              ? t('pay_none')
-              : pay.provider === 'dev'
-                ? t('pay_dev_checkout')
+            t('pay_now_eur'),
+            pay.provider === 'dev'
+              ? t('pay_dev_checkout')
+              : pay.provider === 'transfer'
+                ? t('pay_transfer')
                 : `PayPal · ${pay.environment ?? ''}`,
+          ],
+          [
+            t('pay_now_try'),
+            pay.try_provider === 'dev' ? t('pay_dev_checkout') : t('pay_transfer'),
           ],
           ['PayPal sandbox', yes(pay.paypal.sandbox_configured)],
           ['PayPal live', yes(pay.paypal.live_configured)],
@@ -994,6 +1097,26 @@ function paymentsSection(
       ],
       () => ({ ok: true, body: { development_mode: dev.box.checked } }),
       (b) => api.put('/admin/v1/settings/payments', b),
+    ),
+    form(
+      [
+        h('h3', { class: 'subsection' }, t('pay_bank')),
+        h('p', { class: 'field-hint' }, t('pay_bank_hint')),
+        h('div', { class: 'grid-2' }, field('IBAN', iban), field(t('b_bank'), bankName)),
+        field(t('b_holder'), holder, t('pay_holder_hint')),
+      ],
+      () =>
+        iban.value.trim() === ''
+          ? { ok: false, error: 'iban' }
+          : {
+              ok: true,
+              body: {
+                iban: iban.value,
+                ...(holder.value.trim() ? { holder: holder.value.trim() } : {}),
+                ...(bankName.value.trim() ? { bank_name: bankName.value.trim() } : {}),
+              },
+            },
+      (b) => api.put('/admin/v1/settings/bank', b),
     ),
   );
 }

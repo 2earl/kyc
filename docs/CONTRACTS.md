@@ -628,3 +628,27 @@ first plan is active, the operator's legal entity is on file and the agreement i
 one checkout is open per customer. PayPal takes EUR and USD, not TRY. Audit actions:
 `invitation.created|resent|revoked|accepted`, `tenant.signed_up`, `payment.checkout_started|
 succeeded|failed|renewed|past_due|cancelled`, `plan.visibility_changed`. Problem codes above.
+
+## 21. Bank transfers, the agreement, organization deletion, verifier on (2026-11-28)
+
+Owner: "decide, leave no open points". Migration `0011_transfers_and_plans.sql`.
+
+- **Who takes the money** (`providerFor` in `src/payments`): development mode → PayPal sandbox for
+  EUR/USD when its secrets are set, else the test checkout; otherwise → PayPal live for EUR/USD
+  when its secrets are set, else **bank transfer**. `payments_unavailable` and
+  `currency_not_supported` are no longer answered at sign-up.
+- **Bank transfer**: checkout `provider: 'transfer'`; `GET /console/v1/t/:tenant/checkouts/:id`
+  adds `transfer { reference, iban, holder, bank_name }` (reference `KYC-XXXXXXXX`); setting
+  `bank { iban, holder?, bank_name? }`; `GET /admin/v1/checkouts` (open transfers,
+  `subscriptions.write` or `tenants.read`); `POST /admin/v1/checkouts/:id/settle { outcome:
+  'paid'|'cancelled' }` (`subscriptions.write`; a paid transfer runs 30 days).
+- **Catalogue**: plans `deneme` (free, public), `baslangic`, `isletme` (TRY, public),
+  `business-eur` (EUR, public, PayPal), `kurumsal` (TRY, private).
+- **Agreement**: `GET /legal/agreement` (latest) and `/legal/agreement/:version`, Turkish and
+  English, operator from `legal_entity`; version `2026-11-28` (`AGREEMENT_VERSION`).
+- **Organization deletion** (K5): `AccountEvents.deleteOrganization(orgId)` suspends the customer,
+  ends its subscriptions and open checkouts, disables its webhooks, cancels sessions in progress
+  and erases every session's personal data (`data.erased`); audit `tenant.suspended`
+  (`organization_deleted`). login sends it once 2earl/login#104 is deployed.
+- **Verifier**: var `VERIFIER: "on"`; `POST /admin/v1/verifier/selftest` (`operator.settings`) →
+  `{ enabled, ok, ms, error? }` with a blank test image.

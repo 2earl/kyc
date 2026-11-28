@@ -4,10 +4,12 @@ import { ApiError, type AppEnv, isObject, problem, readJson } from '../http';
 import {
   type PlanRow,
   PaymentRefused,
+  bankDetails,
   loadCheckout,
   paymentsConfig,
   settleCheckout,
   subscribe,
+  transferReference,
 } from '../payments';
 
 /**
@@ -49,8 +51,8 @@ billing.get('/billing', async (c) => {
     may_change: mayPay(c.get('memberRoles')),
     payments: {
       development_mode: cfg.developmentMode,
-      provider: cfg.provider?.kind ?? null,
-      environment: cfg.provider?.environment ?? null,
+      provider: cfg.provider.kind,
+      environment: cfg.provider.environment,
     },
   });
 });
@@ -96,7 +98,27 @@ billing.get('/checkouts/:id', async (c) => {
   )
     .bind(co.id)
     .first();
-  return c.json(detail);
+  if (co.provider !== 'transfer') return c.json(detail);
+  // A transfer: where to send it and what to write on it. The operator's name is the holder
+  // unless staff entered another; without bank details the operator sends an invoice.
+  const [bank, operator] = await Promise.all([
+    bankDetails(c.env.DB),
+    c.env.DB.prepare(
+      "SELECT value FROM platform_settings WHERE key = 'legal_entity' ORDER BY version DESC LIMIT 1",
+    ).first<{ value: string }>(),
+  ]);
+  return c.json({
+    ...detail,
+    transfer: {
+      reference: transferReference(co.id),
+      iban: bank?.iban ?? null,
+      holder:
+        bank?.holder ??
+        (operator ? (JSON.parse(operator.value) as { name?: string }).name : null) ??
+        null,
+      bank_name: bank?.bank_name ?? null,
+    },
+  });
 });
 
 /**

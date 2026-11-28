@@ -23,14 +23,32 @@ import {
 } from './paypal';
 
 export type Provider =
-  { kind: 'dev'; environment: 'dev' } | { kind: 'paypal'; environment: PayPalEnv };
+  | { kind: 'dev'; environment: 'dev' }
+  | { kind: 'paypal'; environment: PayPalEnv }
+  | { kind: 'transfer'; environment: 'live' };
 
 export interface PaymentsConfig {
   developmentMode: boolean;
-  /** Who takes the money now; null: paid plans are not sold by self-service. */
-  provider: Provider | null;
+  /** Who takes the money for a EUR or USD plan now (display; see `providerFor`). */
+  provider: Provider;
   sandboxConfigured: boolean;
   liveConfigured: boolean;
+}
+
+/**
+ * Who takes the money for a plan in this currency (owner's decision, 2026-11-28): PayPal where it
+ * can (EUR, USD, with its secrets set), otherwise a bank transfer that staff confirm. Development
+ * mode never takes real money: PayPal sandbox or the built-in test checkout.
+ */
+export function providerFor(cfg: PaymentsConfig, currency: string): Provider {
+  const paypal = (PAYPAL_CURRENCIES as readonly string[]).includes(currency);
+  if (cfg.developmentMode)
+    return paypal && cfg.sandboxConfigured
+      ? { kind: 'paypal', environment: 'sandbox' }
+      : { kind: 'dev', environment: 'dev' };
+  return paypal && cfg.liveConfigured
+    ? { kind: 'paypal', environment: 'live' }
+    : { kind: 'transfer', environment: 'live' };
 }
 
 export async function paymentsConfig(env: Env): Promise<PaymentsConfig> {
@@ -41,14 +59,11 @@ export async function paymentsConfig(env: Env): Promise<PaymentsConfig> {
   const developmentMode = v.development_mode !== 'false';
   const sandbox = paypalCreds(env, 'sandbox') !== null;
   const live = paypalCreds(env, 'live') !== null;
-  const provider: Provider | null = developmentMode
-    ? sandbox
-      ? { kind: 'paypal', environment: 'sandbox' }
-      : { kind: 'dev', environment: 'dev' }
-    : live
-      ? { kind: 'paypal', environment: 'live' }
-      : null;
-  return { developmentMode, provider, sandboxConfigured: sandbox, liveConfigured: live };
+  const base = { developmentMode, sandboxConfigured: sandbox, liveConfigured: live };
+  return {
+    ...base,
+    provider: providerFor({ ...base, provider: { kind: 'dev', environment: 'dev' } }, 'EUR'),
+  };
 }
 
 export interface PlanRow {
@@ -59,6 +74,22 @@ export interface PlanRow {
   currency: string;
   monthly_fee_minor: number;
   public: number;
+}
+
+/** What a customer writes on a bank transfer so staff can match it: KYC-XXXXXXXX. */
+export const transferReference = (checkoutId: string) =>
+  `KYC-${checkoutId.slice(-8).toUpperCase()}`;
+
+/** The operator's bank details for transfers, or null until staff enter them. */
+export async function bankDetails(
+  db: D1Database,
+): Promise<{ iban: string; holder: string | null; bank_name: string | null } | null> {
+  const row = await db
+    .prepare("SELECT value FROM platform_settings WHERE key = 'bank' ORDER BY version DESC LIMIT 1")
+    .first<{ value: string }>();
+  return row
+    ? (JSON.parse(row.value) as { iban: string; holder: string | null; bank_name: string | null })
+    : null;
 }
 
 export class PaymentRefused extends Error {
@@ -100,18 +131,6 @@ function activateStatements(
       )
       .bind(now, tenantId),
   ];
-}
-
-/** Refuses a plan that cannot be paid now, before anything is made for the customer. */
-export async function assertSellable(env: Env, plan: PlanRow, tenantKind: string): Promise<void> {
-  if (plan.monthly_fee_minor === 0 || tenantKind === 'internal') return;
-  const cfg = await paymentsConfig(env);
-  if (!cfg.provider) throw new PaymentRefused(409, 'payments_unavailable');
-  if (
-    cfg.provider.kind === 'paypal' &&
-    !(PAYPAL_CURRENCIES as readonly string[]).includes(plan.currency)
-  )
-    throw new PaymentRefused(409, 'currency_not_supported');
 }
 
 /**
@@ -158,14 +177,7 @@ export async function subscribe(
     return { subscription_id: subId, status: 'active', checkout_url: null };
   }
 
-  const cfg = await paymentsConfig(env);
-  if (!cfg.provider) throw new PaymentRefused(409, 'payments_unavailable');
-  const provider = cfg.provider;
-  if (
-    provider.kind === 'paypal' &&
-    !(PAYPAL_CURRENCIES as readonly string[]).includes(a.plan.currency)
-  )
-    throw new PaymentRefused(409, 'currency_not_supported');
+  const provider = providerFor(await paymentsConfig(env), a.plan.currency);
   const checkoutId = newId('cko', systemClock, systemRandom);
   await db.batch([
     db
@@ -193,7 +205,8 @@ export async function subscribe(
       ),
   ]);
   let url: string;
-  if (provider.kind === 'dev') {
+  if (provider.kind === 'dev' || provider.kind === 'transfer') {
+    // The test checkout, or the bank details and reference for a transfer.
     url = `${a.origin}/console#/${a.tenantId}/checkout/${checkoutId}`;
   } else {
     const creds = paypalCreds(env, provider.environment);
@@ -227,7 +240,7 @@ interface CheckoutRow {
   id: string;
   tenant_id: string;
   subscription_id: string;
-  provider: 'dev' | 'paypal';
+  provider: 'dev' | 'paypal' | 'transfer';
   environment: 'dev' | PayPalEnv;
   provider_ref: string | null;
   status: string;

@@ -45,8 +45,8 @@ const drawer = (p) => p.locator('dialog.drawer[open] form');
 // 1. Finance offers a free and a paid plan to customers.
 const f = await as('u_fin', 'en-US');
 for (const [code, name, fee] of [
-  ['start-free', 'Başlangıç', '0'],
-  ['business', 'İşletme', '1500'],
+  ['start-free', 'E2E Ücretsiz', '0'],
+  ['business', 'E2E Paket', '1500'],
 ]) {
   await f.goto(`${BASE}/admin#/plans`);
   await f.getByRole('button', { name: 'New plan' }).first().click();
@@ -71,7 +71,7 @@ await n.waitForSelector('.plan-grid');
 await shot(n, '21-signup');
 step(`dev banner: ${(await n.locator('.alert.warning').count()) > 0}`);
 await n.locator('input[name=company_name]').fill('Yeni Müşteri A.Ş.');
-await n.locator('label.plan-card', { hasText: 'İşletme' }).click();
+await n.locator('label.plan-card', { hasText: 'E2E Paket' }).click();
 await n.locator('input[name=agree]').check();
 await n.locator('form.onboard-form button[type=submit]').click();
 await n.waitForURL(/checkout\/cko_/);
@@ -91,7 +91,7 @@ const i = await as('u_inv', 'tr-TR', 390);
 await i.goto(url);
 await i.waitForSelector('.plan-grid');
 await shot(i, '24-join-mobile');
-await i.locator('label.plan-card', { hasText: 'Başlangıç' }).click();
+await i.locator('label.plan-card', { hasText: 'E2E Ücretsiz' }).click();
 await i.locator('input[name=agree]').check();
 await i.locator('form.onboard-form button[type=submit]').click();
 await i.waitForURL(/\/console#\/org_/);

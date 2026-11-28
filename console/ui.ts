@@ -297,7 +297,13 @@ export function menu(
     if (list.matches(':popover-open')) list.hidePopover();
   };
   trigger.addEventListener('click', () => {
-    list.togglePopover();
+    if (list.matches(':popover-open')) {
+      list.hidePopover();
+      return;
+    }
+    // Placed in the same task as it opens, so it never shows at the corner first.
+    list.showPopover();
+    place();
   });
   list.addEventListener('toggle', (e) => {
     const open = (e as ToggleEvent).newState === 'open';

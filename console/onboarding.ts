@@ -91,11 +91,7 @@ function agreement(t: T, version: string): { el: HTMLElement; box: HTMLInputElem
       {},
       t('o_agree_before'),
       ' ',
-      h(
-        'a',
-        { href: 'https://2earl.com/dpa', target: '_blank', rel: 'noopener' },
-        t('o_agreement'),
-      ),
+      h('a', { href: '/legal/agreement', target: '_blank', rel: 'noopener' }, t('o_agreement')),
       ` (${t('o_version')} ${version}). `,
       t('o_agree_after'),
     ),

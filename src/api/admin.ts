@@ -6,8 +6,15 @@ import { statementCsv, statementPdf } from '../domain/statement-doc';
 import { personFields, profilesOf, searchPeople } from '../people';
 import { hit, LIMITS } from '../limits';
 import { b64u, sha256Hex } from '../crypto';
+import { containerVerifier } from '../adapters/verifier';
 import { invitationMail, sendMail } from '../mail';
-import { paymentsConfig } from '../payments';
+import {
+  loadCheckout,
+  paymentsConfig,
+  providerFor,
+  settleCheckout,
+  transferReference,
+} from '../payments';
 import { PAYPAL_CURRENCIES } from '../payments/paypal';
 import { requireStaff } from '../auth/staff';
 import { orgPeople, orgs } from '../authz';
@@ -59,6 +66,17 @@ function parseSetting(key: string, b: Record<string, unknown>): Record<string, s
   }
   if (key === 'support') {
     return { email: text(b.email, 'email', 200, true), hours: text(b.hours, 'hours', 200) };
+  }
+  if (key === 'bank') {
+    // Where customers send a transfer for a plan PayPal cannot take (TRY). Shown to customers.
+    const iban = (text(b.iban, 'iban', 42, true) ?? '').replace(/\s+/g, '').toUpperCase();
+    if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban))
+      throw new ApiError(422, 'invalid_field', 'iban');
+    return {
+      iban,
+      holder: text(b.holder, 'holder', 200),
+      bank_name: text(b.bank_name, 'bank_name', 120),
+    };
   }
   if (key === 'payments') {
     // Development mode takes no real money (src/payments). Stored as a string like every value.
@@ -324,8 +342,9 @@ admin.get('/payments', requireStaff('kyc:operator.read'), async (c) => {
   const cfg = await paymentsConfig(c.env);
   return c.json({
     development_mode: cfg.developmentMode,
-    provider: cfg.provider?.kind ?? null,
-    environment: cfg.provider?.environment ?? null,
+    provider: cfg.provider.kind,
+    environment: cfg.provider.environment,
+    try_provider: providerFor(cfg, 'TRY').kind,
     paypal: {
       sandbox_configured: cfg.sandboxConfigured,
       live_configured: cfg.liveConfigured,
@@ -336,6 +355,69 @@ admin.get('/payments', requireStaff('kyc:operator.read'), async (c) => {
       },
     },
   });
+});
+
+/** Transfers waiting for staff to see the money arrive (bank transfers only). */
+admin.get('/checkouts', requireStaff('kyc:subscriptions.write', 'kyc:tenants.read'), async (c) => {
+  const rows = await c.env.DB.prepare(
+    `SELECT k.id, k.tenant_id, t.display_name, p.name AS plan_name, k.amount_minor, k.currency,
+            k.created_at, k.status
+     FROM checkouts k JOIN tenants t ON t.id = k.tenant_id JOIN plans p ON p.id = k.plan_id
+     WHERE k.provider = 'transfer' AND k.status = 'open' ORDER BY k.created_at`,
+  ).all<{ id: string }>();
+  return c.json({ data: rows.results.map((r) => ({ ...r, reference: transferReference(r.id) })) });
+});
+
+/** The transfer arrived (or will not): the plan goes live, or the choice is dropped. */
+admin.post('/checkouts/:id/settle', requireStaff('kyc:subscriptions.write'), async (c) => {
+  const b = await body(c);
+  if (b.outcome !== 'paid' && b.outcome !== 'cancelled')
+    throw new ApiError(422, 'invalid_field', 'outcome');
+  const co = await loadCheckout(c.env.DB, c.req.param('id'));
+  if (co?.provider !== 'transfer') return problem(c, 404, 'not_found');
+  const r = await settleCheckout(
+    c.env,
+    co,
+    b.outcome,
+    actor(c.get('userId')),
+    b.outcome === 'paid' ? systemClock.now() + 30 * 86400 : null,
+  );
+  if (r === 'already') return problem(c, 409, 'invalid_state');
+  await c.env.DB.prepare('UPDATE checkouts SET settled_by = ? WHERE id = ?')
+    .bind(c.get('userId'), co.id)
+    .run();
+  return c.json({ id: co.id, status: r });
+});
+
+// ── Face verifier (WP-40) ────────────────────────────────────────────────────────────────────
+/** A 16×16 grey JPEG: no face, no person. Only to see the container answer and how fast. */
+const TEST_IMAGE =
+  '/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDABALDA4MChAODQ4SERATGCgaGBYWGDEjJR0oOjM9PDkzODdASFxOQERXRTc4UG1RV19iZ2hnPk1xeXBkeFxlZ2P/wAALCAAQABABAREA/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/9oACAEBAAA/ACiiiv/Z';
+
+/**
+ * Asks the verifier container to compare two blank images and reports how long it took: the
+ * first call after an idle period includes the container's start (AC3 cold start).
+ */
+admin.post('/verifier/selftest', requireStaff('kyc:operator.settings'), async (c) => {
+  const v = containerVerifier(c.env);
+  if (!v) return c.json({ enabled: false });
+  const img = Uint8Array.from(atob(TEST_IMAGE), (ch) => ch.charCodeAt(0));
+  const started = Date.now();
+  try {
+    const r = await v.compare(img, [img]);
+    return c.json({
+      enabled: true,
+      ok: !r.reference_face,
+      ms: Date.now() - started,
+    });
+  } catch (e) {
+    return c.json({
+      enabled: true,
+      ok: false,
+      ms: Date.now() - started,
+      error: e instanceof Error ? e.message.slice(0, 40) : 'error',
+    });
+  }
 });
 
 // ── Invitations (CCR-13) ─────────────────────────────────────────────────────────────────────

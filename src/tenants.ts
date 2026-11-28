@@ -1,10 +1,10 @@
 import { systemClock, systemRandom } from './adapters/system';
 import { newId } from './domain/ids';
 
-/** The version of the service and processing agreement a customer accepts online (CCR-13). */
-export const AGREEMENT_VERSION = '2026-11-28-draft';
+/** The version of `/legal/agreement` (src/legal.ts) a customer accepts online (CCR-13). */
+export const AGREEMENT_VERSION = '2026-11-28';
 /** The same version as an audit key (lower case, no hyphens). */
-export const AGREEMENT_KEY = 'agreement_20261128_draft';
+export const AGREEMENT_KEY = 'agreement_20261128';
 
 /**
  * A new customer row for a login organization, with its default workflow (human review by its

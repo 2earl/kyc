@@ -134,6 +134,8 @@ export default defineConfig(async () => {
             TEST_MIGRATIONS: migrations,
             MASTER_KEY: 'dGVzdC1tYXN0ZXIta2V5LXRlc3QtbWFzdGVyLWtleS0wMQ',
             TURNSTILE_SECRET: '1x0000000000000000000000000000000AA',
+            // No containers in tests (test/face-verifier.test.ts stubs the verifier).
+            VERIFIER: 'off',
           },
           workers: [loginStandIn],
         },

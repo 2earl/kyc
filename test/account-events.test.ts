@@ -1,6 +1,8 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { deleteUserData, exportUserData } from '../src/account-events';
+import { deleteOrganizationData, deleteUserData, exportUserData } from '../src/account-events';
+import { seedTenant } from './helpers';
+import { seedReviewSession } from './seed-session';
 import { verifyChain } from '../src/audit';
 
 const now = () => Math.floor(Date.now() / 1000);
@@ -38,5 +40,31 @@ describe('login AccountEvents', () => {
   it('is harmless for a user KYC never saw', async () => {
     await deleteUserData(env, 'user_never_seen', now());
     expect(await exportUserData(env, 'user_never_seen')).toMatchObject({ console_sessions: [] });
+  });
+
+  it('a deleted organization stops at once and its people’s data is erased (K5)', async () => {
+    const t = await seedTenant();
+    const s = await seedReviewSession(t);
+    await deleteOrganizationData(env, t.tenant, now());
+    const row = await env.DB.prepare(
+      'SELECT s.state, s.purged_at, s.wrapped_key, s.identity_sealed, x.status FROM sessions s JOIN tenants x ON x.id = s.tenant_id WHERE s.id = ?',
+    )
+      .bind(s.id)
+      .first<{
+        state: string;
+        purged_at: number | null;
+        wrapped_key: string | null;
+        identity_sealed: string | null;
+        status: string;
+      }>();
+    expect(row).toMatchObject({
+      state: 'cancelled',
+      wrapped_key: null,
+      identity_sealed: null,
+      status: 'suspended',
+    });
+    expect(row?.purged_at).not.toBeNull();
+    expect(await verifyChain(env.DB, t.tenant)).toBeNull();
+    await deleteOrganizationData(env, t.tenant, now()); // a repeat is harmless
   });
 });

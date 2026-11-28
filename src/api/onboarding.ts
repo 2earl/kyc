@@ -8,7 +8,6 @@ import { hit, LIMITS } from '../limits';
 import {
   type PlanRow,
   PaymentRefused,
-  assertSellable,
   loadCheckout,
   paymentsConfig,
   settleFromPayPal,
@@ -41,8 +40,8 @@ onboarding.get('/plans', async (c) => {
     data: rows.results.map((p) => ({ ...p, features: JSON.parse(p.features) as unknown })),
     payments: {
       development_mode: cfg.developmentMode,
-      provider: cfg.provider?.kind ?? null,
-      environment: cfg.provider?.environment ?? null,
+      provider: cfg.provider.kind,
+      environment: cfg.provider.environment,
     },
     agreement_version: AGREEMENT_VERSION,
     operator: op ? ((JSON.parse(op.value) as { name?: string }).name ?? null) : null,
@@ -161,11 +160,6 @@ onboarding.post('/join/:token', async (c) => {
   if (inv.status !== 'pending' || inv.expires_at < systemClock.now())
     return problem(c, 410, 'invitation_expired');
   const { plan } = await choice(c, await bodyOf(c), inv.plan_id);
-  try {
-    await assertSellable(c.env, plan, inv.kind);
-  } catch (e) {
-    return refused(c, e);
-  }
   const p = provisioning(c.env);
   if (!p) return problem(c, 503, 'auth_unavailable');
   // One claim: two tabs cannot make two organizations.
@@ -239,11 +233,6 @@ onboarding.post('/signup', async (c) => {
   const name = typeof b.company_name === 'string' ? b.company_name.trim().slice(0, 120) : '';
   if (name.length < 2) throw new ApiError(422, 'invalid_field', 'company_name');
   const { plan } = await choice(c, b, null);
-  try {
-    await assertSellable(c.env, plan, 'external');
-  } catch (e) {
-    return refused(c, e);
-  }
   const p = provisioning(c.env);
   if (!p) return problem(c, 503, 'auth_unavailable');
   let made: Awaited<ReturnType<typeof p.createSelfService>>;

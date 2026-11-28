@@ -1,5 +1,7 @@
 import { Hono } from 'hono';
-import { ApiError, type AppEnv } from './http';
+import { setting, supportContact } from './api/admin';
+import { ApiError, type AppEnv, type Ctx } from './http';
+import { AGREEMENT_VERSIONS, LEGAL_CSS, agreementHtml } from './legal';
 
 /**
  * The capture page and its static files. The link in /s/:link is a secret, so the page is never
@@ -109,6 +111,48 @@ pages.get('/admin', consoleIndex);
 pages.get('/join/:token', consoleIndex);
 pages.get('/signup', consoleIndex);
 pages.get('/admin/', consoleIndex);
+
+// The agreement customers accept (CCR-13): the latest at /legal/agreement, each version kept.
+const LEGAL_CSP =
+  "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+async function agreement(c: Ctx, version: string) {
+  if (!(AGREEMENT_VERSIONS as readonly string[]).includes(version))
+    throw new ApiError(404, 'not_found');
+  const op = await setting(c.env.DB, 'legal_entity');
+  const v = op?.value ?? {};
+  const html = agreementHtml(
+    version as (typeof AGREEMENT_VERSIONS)[number],
+    {
+      name: v.name ?? null,
+      address: v.address ?? null,
+      mersis_no: v.mersis_no ?? null,
+      kep: v.kep ?? null,
+      email: v.email ?? null,
+    },
+    await supportContact(c.env.DB),
+  );
+  return new Response(html, {
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': LEGAL_CSP,
+      'cache-control': 'public, max-age=300',
+    },
+  });
+}
+pages.get('/legal/agreement', (c) =>
+  agreement(c, AGREEMENT_VERSIONS[AGREEMENT_VERSIONS.length - 1] ?? ''),
+);
+pages.get('/legal/agreement/:version', (c) => agreement(c, c.req.param('version')));
+pages.get(
+  '/legal/legal.css',
+  () =>
+    new Response(LEGAL_CSS, {
+      headers: {
+        'content-type': 'text/css; charset=utf-8',
+        'cache-control': 'public, max-age=3600',
+      },
+    }),
+);
 
 pages.get('/console-app/*', async (c) => {
   const res = await c.env.ASSETS.fetch(c.req.raw);

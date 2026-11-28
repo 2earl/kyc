@@ -1902,3 +1902,13 @@ ul.people-list li + li {
 .check-line a {
   color: var(--link);
 }
+.copy-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.subsection {
+  font-size: 14px;
+  margin: 8px 0 0;
+}

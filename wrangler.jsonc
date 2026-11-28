@@ -109,7 +109,9 @@
     "LOGIN_ORIGIN": "https://login.2earl.com",
     "TURNSTILE_SITE_KEY": "",
     // "on": face checks run on the server before every decision (WP-40). Anything else: off.
-    "VERIFIER": "off",
+    // On since 2026-11-28 (owner: decide): it can only add doubts, which send a session to a
+    // person; it never approves. Admin → Operator → "Test the face verifier" measures it.
+    "VERIFIER": "on",
   },
 
   // Every 5 minutes: webhook retries, expiry sweep, retention purge.

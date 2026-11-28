@@ -115,6 +115,14 @@ step(`plan rows: ${(await f.locator('tbody tr').allTextContents()).join(' | ')}`
 await f.goto(`${BASE}/admin#/tenants`);
 await f.waitForSelector('table.data');
 await rowAction(f, 'Emanet', 'Subscription');
+await drawer(f)
+  .locator('select[name=plan]')
+  .selectOption({
+    label:
+      (await drawer(f)
+        .locator('select[name=plan] option', { hasText: 'internal v1' })
+        .textContent()) ?? '',
+  });
 await shot(f, '04a-finance-subscription');
 await submitDrawer(f);
 step(`subscription: ${await outcome(f)}`);
@@ -197,7 +205,7 @@ console.log('\nPROBLEMS:\n' + (problems.length ? problems.join('\n') : 'none'));
 await browser.close();
 // Only 404s for settings that were never set are expected.
 const unexpected = problems.filter(
-  (p) => !/settings\/(legal_entity|support|backoffice)|status of 404/.test(p),
+  (p) => !/settings\/(legal_entity|support|backoffice|bank)|status of 404/.test(p),
 );
 const expected = [
   'legal entity: toast: Saved.',

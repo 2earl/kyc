@@ -63,3 +63,22 @@ describe('capture pages', () => {
     expect((await get('/admin/v1/tenants')).status).toBe(401);
   });
 });
+
+describe('the agreement customers accept (CCR-13)', () => {
+  it('publishes each version with the operator on file, without scripts', async () => {
+    await env.DB.prepare(
+      'INSERT INTO platform_settings (key, version, value, set_by, set_at) VALUES (\'legal_entity\', 900, \'{"name":"Örnek İşletmeci A.Ş.","mersis_no":"0123456789012345"}\', \'t\', 1)',
+    ).run();
+    const r = await get('/legal/agreement');
+    expect(r.status).toBe(200);
+    const html = await r.text();
+    expect(html).toContain('Sürüm / Version 2026-11-28');
+    expect(html).toContain('Örnek İşletmeci A.Ş.');
+    expect(html).toContain('information@2earl.com');
+    expect(html).not.toContain('<script');
+    expect(r.headers.get('content-security-policy')).toContain("default-src 'none'");
+    expect((await get('/legal/agreement/2026-11-28')).status).toBe(200);
+    expect((await get('/legal/agreement/1999-01-01')).status).toBe(404);
+    expect((await get('/legal/legal.css')).headers.get('content-type')).toContain('text/css');
+  });
+});
