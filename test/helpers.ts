@@ -32,7 +32,7 @@ export async function seedPlan(p: PlanSeed = {}) {
   )
     .bind(
       id,
-      `t_${id.slice(4, 16)}`,
+      `t_${id.slice(-16)}`,
       p.fee ?? 100000,
       p.included ?? 1_000_000,
       JSON.stringify(prices),
