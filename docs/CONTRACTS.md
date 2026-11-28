@@ -709,3 +709,33 @@ KYC until login enrols it (`org_services`). Nothing in KYC enrolled; every sign-
   since login #110), so `POST /console/v1/t/:tenant/sessions` starts a verification from the
   console. `identity.read` and `evidence.read` stay server-only.
 
+
+## 25. API keys in the console; the public API reference (CCR-16, 2026-11-28)
+
+Owner request: customers see how to integrate and define their own machine clients, with a public
+key, from outside. login phase 14 (2earl/login#115) gives service accounts several credentials
+(`secret`, `public_key`, `jwks_uri`, `federated`), RFC 8693 token exchange for workload identity
+(GitHub Actions, GitLab, Google, Kubernetes), a network allowlist, and the `ServiceAccounts`
+entrypoint. KYC uses it through the binding `SA` (props `{ service: 'kyc' }`).
+
+- Routes, under `/console/v1/t/:tenant/developers/keys` (cookie, CSRF):
+  - `GET /` → `{ data: Key[], scopes, token_endpoint, resource, api_base, organization_id,
+    step_up_until }`; `Key` is login's account view plus `environment: 'sandbox'|'live'`.
+  - `POST /` `{ name, environment, scopes?, credential, networks? }` → `201 { account, secret }`
+    (`secret` only for `kind: 'secret'`, shown once); `scopes` default to all seven `/v1`
+    scopes.
+  - `POST /:sa/credentials` `{ credential }`, `DELETE /:sa/credentials/:cred`,
+    `PATCH /:sa` `{ name?, scopes?, networks?, status?, environment? }`, `DELETE /:sa`.
+  - `credential`: `{ kind: 'secret' }`, `{ kind: 'public_key', key }` (PEM, certificate, JWK or
+    JWKS), `{ kind: 'jwks_uri', uri }`, `{ kind: 'federated', issuer, subject, audience? }`;
+    optional `label`, `expires` (`YYYY-MM-DD`, end of that day UTC).
+  - login decides who may: owners and admins; every change needs a second factor in the last
+    15 minutes (`403 second_factor_required`; the console signs in again with `aal2=1`, which
+    sends `acr_values=urn:2earl:aal2`). Other refusals: `403 not_admin`, `404 not_found`, `409 too_many` (login's limit on accounts or credentials), `409 too_many_secrets`, `409 last_credential`; any other login reason as `422` with login's code (for example `invalid_keys`, `invalid_scopes`, `invalid_networks`); `503 auth_unavailable` when login cannot be reached.
+  - `environment` is KYC's: `sandbox` puts the account in `sandbox_service_accounts`. Customers
+    choose it themselves; asking 2earl is no longer needed.
+  - Audit: `developer.key_created`, `developer.key_changed`, `developer.key_deleted` (account id
+    only, never a secret or a key).
+- `GET /docs` (TR default, `?lang=en`) and `GET /openapi.json` (OpenAPI 3.1, CORS `*`): public,
+  server-rendered, no script, the front page's CSP. They describe §7 as it is; they add nothing
+  to it.

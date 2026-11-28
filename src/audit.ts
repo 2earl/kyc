@@ -15,6 +15,11 @@ export function safeId(value: string): Safe {
   if (!ID_PATTERN.test(value)) throw new Error('not an id');
   return value as Safe;
 }
+/** A login service account's ID (`sa_…`): an opaque key name, never personal data (CCR-16). */
+export function safeServiceAccount(value: string): Safe {
+  if (!/^sa_[A-Za-z0-9_-]{8,40}$/.test(value)) throw new Error('not a service account id');
+  return value as Safe;
+}
 /** A short token for logs only: a request id or an error class name. Longer or odd input is masked. */
 export function safeToken(value: string): Safe {
   return (/^[A-Za-z0-9_.-]{1,48}$/.test(value) ? value : 'invalid_token') as Safe;
@@ -80,6 +85,9 @@ export type AuditAction =
   | 'invitation.accepted'
   | 'tenant.signed_up'
   | 'tenant.login_enrolment'
+  | 'developer.key_created'
+  | 'developer.key_changed'
+  | 'developer.key_deleted'
   | 'payment.checkout_started'
   | 'payment.succeeded'
   | 'payment.failed'

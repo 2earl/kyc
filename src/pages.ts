@@ -3,6 +3,7 @@ import { setting, supportContact } from './api/admin';
 import { ApiError, type AppEnv, type Ctx } from './http';
 import { FAVICON_SVG } from './brand';
 import { type LandingPlan, landingHtml, pickLang } from './landing';
+import { docsHtml, openApi } from './docs';
 import { AGREEMENT_VERSIONS, LEGAL_CSS, agreementHtml } from './legal';
 
 /**
@@ -161,6 +162,25 @@ pages.get('/', async (c) => {
     },
   );
 });
+// The API reference (CCR-16): public, no script; and its OpenAPI twin.
+pages.get('/docs', (c) => {
+  const lang = pickLang(c.req.query('lang'), c.req.header('accept-language') ?? null);
+  return new Response(docsHtml(lang, c.env.ORIGIN, c.env.LOGIN_ORIGIN, c.env.RESOURCE), {
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'content-language': lang,
+      'content-security-policy': LANDING_CSP,
+      'cache-control': 'public, max-age=300',
+      vary: 'Accept-Language',
+    },
+  });
+});
+pages.get('/openapi.json', (c) =>
+  c.json(openApi(c.env.ORIGIN, c.env.LOGIN_ORIGIN, c.env.RESOURCE), 200, {
+    'cache-control': 'public, max-age=300',
+    'access-control-allow-origin': '*',
+  }),
+);
 // Its stylesheet, font and pattern (public/site): not hashed, so cached for an hour only.
 pages.get('/site/*', async (c) => {
   const res = await c.env.ASSETS.fetch(c.req.raw);

@@ -140,6 +140,10 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   customer, repair on the owner's sign-in, the console explains what blocks a customer, sign-up
   with an organization one has, New verification in the dashboard. Needs 2earl/login#110.
   CONTRACTS.md §24.
+- CCR-16 (owner request 2026-11-28, implemented): API keys made and rotated in the console
+  (public key, JWKS URL, federated workload identity, secret), test or live chosen by the
+  customer, step-up before changes, a public API reference at `/docs` and `/openapi.json`.
+  Needs 2earl/login#115 deployed first. CONTRACTS.md §25.
 - CCR-14 (owner 2026-11-28, implemented): PayPal first; public paid plans in EUR; a plan paid with
   test money runs no live sessions (`plan_paid_in_test_mode`); PayPal connection check.
   CONTRACTS.md §22.
@@ -179,6 +183,11 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 2026-11-28, CCR-15: login only lets people into KYC for organizations it enrolled there; the
 test stand-ins (vitest.config.ts, e2e/login-stub) now refuse permissions otherwise, which is why
 the sign-up lockout went unnoticed before. `src/enrolment.ts` is the one place that asks.
+
+2026-11-28, CCR-16: login owns service accounts; KYC only asks `env.SA` (`src/api/developers.ts`)
+and keeps `sandbox_service_accounts`. Stand-ins: `vitest.config.ts` and `e2e/login-stub` both
+have `ServiceAccounts`. `/docs` must only name routes and codes that exist (test/pages.test.ts
+checks a few); update it with any §7 change.
 
 2026-11-28, front page: `/` is a corporate page (`src/landing.ts`, `public/site/`); every claim on
 it is true today and planned things say so (no logos, testimonials or certifications we lack).

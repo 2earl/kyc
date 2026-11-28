@@ -7,6 +7,7 @@ import { TENANT_ID } from './admin';
 import { type AppEnv, problem } from '../http';
 import { billing } from './billing';
 import { data } from './data';
+import { developers } from './developers';
 import { review } from './review';
 import { sessions } from './sessions';
 import { webhooks } from './webhooks';
@@ -55,6 +56,7 @@ export const requireMember: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set('scopes', browserScopes(p));
   c.set('permissions', p);
   c.set('memberRoles', roles);
+  c.set('aal2At', s.aal2At);
   await next();
 };
 
@@ -133,3 +135,4 @@ dashboard.route('/workflows', workflows);
 dashboard.route('/webhook-endpoints', webhooks);
 dashboard.route('/usage', usage);
 dashboard.route('/', data);
+dashboard.route('/developers', developers);

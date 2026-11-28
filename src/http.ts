@@ -14,6 +14,8 @@ export interface Vars {
   permissions: ReadonlySet<string>;
   /** login's KYC roles of a customer member in the tenant (`kyc:owner`, …). */
   memberRoles: readonly string[];
+  /** When the console person last confirmed a second factor (CCR-16); null: not in this session. */
+  aal2At: number | null;
 }
 export type AppEnv = { Bindings: Env; Variables: Vars };
 export type Ctx = Context<AppEnv>;

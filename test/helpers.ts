@@ -198,12 +198,12 @@ function jar(res: Response): string {
     .join('; ');
 }
 /** Signs in through the console's code flow against the login stand-in (`user_<name>`). */
-export async function consoleSignIn(name: string, area: 'staff' | 'tenant') {
+export async function consoleSignIn(name: string, area: 'staff' | 'tenant', aal2 = true) {
   const { app } = await import('../src/app');
   const call = (path: string, init: RequestInit = {}) => app.request(`${HOST}${path}`, init, env);
   const r1 = await call(`/console/login?area=${area}&next=/console`);
   const state = new URL(r1.headers.get('location') ?? '').searchParams.get('state') ?? '';
-  const code = encodeURIComponent(`c:${name}:kyc:console,aal2`);
+  const code = encodeURIComponent(`c:${name}:kyc:console${aal2 ? ',aal2' : ''}`);
   const r2 = await call(
     `/console/callback?code=${code}&state=${state}&iss=${encodeURIComponent(ISS)}`,
     { headers: { cookie: jar(r1) } },

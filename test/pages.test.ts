@@ -164,3 +164,61 @@ describe('the front page (src/landing.ts)', () => {
     expect(css.headers.get('content-type')).toContain('text/css');
   });
 });
+
+describe('API reference (CCR-16)', () => {
+  it('is public, server-rendered and script-free, in Turkish first', async () => {
+    const res = await get('/docs');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-language')).toBe('tr');
+    const csp = res.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).not.toContain('script-src');
+    const html = await res.text();
+    expect(html).not.toContain('<script');
+    expect(html).toContain('API belgeleri');
+    // Only names that really exist in the API, the token endpoint of login and the resource.
+    for (const s of [
+      '/v1/sessions',
+      'X-2earl-Signature',
+      'kyc-attestation+jwt',
+      'urn:ietf:params:oauth:grant-type:token-exchange',
+      'urn:ietf:params:oauth:client-assertion-type:jwt-bearer',
+      `${env.LOGIN_ORIGIN}/oauth/token`,
+      `resource=${env.RESOURCE}`,
+      'sandbox_approve',
+      'workflow_not_in_plan',
+    ])
+      expect(html, s).toContain(s.replace(/&/g, '&amp;'));
+    const en = await (await get('/docs?lang=en')).text();
+    expect(en).toContain('API reference');
+  });
+
+  it('publishes OpenAPI 3.1 with login as the token issuer and every scope it grants', async () => {
+    const res = await get('/openapi.json');
+    expect(res.status).toBe(200);
+    const doc = await res.json<{
+      openapi: string;
+      servers: { url: string }[];
+      components: {
+        securitySchemes: {
+          login: {
+            flows: { clientCredentials: { tokenUrl: string; scopes: Record<string, string> } };
+          };
+        };
+      };
+      paths: Record<string, unknown>;
+    }>();
+    expect(doc.openapi).toBe('3.1.0');
+    expect(doc.servers[0]?.url).toBe(`${env.ORIGIN}/v1`);
+    const flow = doc.components.securitySchemes.login.flows.clientCredentials;
+    expect(flow.tokenUrl).toBe(`${env.LOGIN_ORIGIN}/oauth/token`);
+    const { FULL_SCOPES } = await import('../src/api/developers');
+    expect(Object.keys(flow.scopes).sort()).toEqual([...FULL_SCOPES].sort());
+    expect(Object.keys(doc.paths)).toContain('/sessions/{id}');
+  });
+
+  it('is linked from the front page', async () => {
+    const html = await (await get('/')).text();
+    expect(html).toContain('href="/docs?lang=tr"');
+  });
+});

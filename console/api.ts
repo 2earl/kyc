@@ -81,6 +81,28 @@ export class Api {
     return (await r.json()) as T;
   }
 
+  async patch<T>(path: string, body: unknown): Promise<T> {
+    return this.send<T>('PATCH', path, body);
+  }
+
+  async delete<T>(path: string): Promise<T> {
+    return this.send<T>('DELETE', path, undefined);
+  }
+
+  private async send<T>(method: string, path: string, body: unknown): Promise<T> {
+    const r = await fetch(path, {
+      method,
+      credentials: 'same-origin',
+      headers: {
+        'x-csrf-token': this.csrf,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    if (!r.ok) return this.fail(r);
+    return (await r.json()) as T;
+  }
+
   /** A file as an object URL; the caller revokes it. */
   async fileUrl(path: string, type: string): Promise<string> {
     // Console data is live; never a cached copy (/operator is cacheable for the public).

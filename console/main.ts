@@ -31,6 +31,17 @@ import { icon, initialsOf, mark } from './ui';
 /** One app, three areas: the customer dashboard, staff administration and the back office. */
 type Area = 'home' | 'dashboard' | 'admin' | 'backoffice' | 'join' | 'signup';
 type Place = Exclude<Area, 'home' | 'join' | 'signup'>;
+// Back from confirming a second factor (CCR-16): the page that asked for it.
+try {
+  const back = sessionStorage.getItem('kyc_return');
+  if (back !== null) {
+    sessionStorage.removeItem('kyc_return');
+    if (location.pathname === '/console' && /^#\/[A-Za-z0-9_\/-]+$/.test(back))
+      location.hash = back;
+  }
+} catch {
+  /* storage off */
+}
 const AREA: Area =
   location.pathname === '/start'
     ? 'home'

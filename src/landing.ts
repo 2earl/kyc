@@ -140,7 +140,7 @@ const T = {
     dev2: 'İmzalı webhook ile sonucu alın; HMAC-SHA256 imzası.',
     dev3: 'Her kararla gelen tutanağı (JWS, ES256) çevrimdışı doğrulayın.',
     dev4: 'Sandbox’ta özel konu adlarıyla onay, inceleme ve red akışlarını deneyin.',
-    dev_guide: 'Entegrasyon rehberi',
+    dev_guide: 'API belgeleri',
     price_title: 'Fiyatlar',
     price_lede:
       'Kurulum ücreti yok. Aylık ücrete dahil doğrulamalar, fazlası tane başına. Fiyatlara KDV dahil değildir.',
@@ -293,7 +293,7 @@ const T = {
     dev2: 'Receive the result by a signed webhook (HMAC-SHA256).',
     dev3: 'Verify the record that comes with every decision (JWS, ES256) offline.',
     dev4: 'In the sandbox, special subject names walk through approval, review and decline.',
-    dev_guide: 'Integration guide',
+    dev_guide: 'API reference',
     price_title: 'Pricing',
     price_lede:
       'No setup fee. Verifications included in the monthly fee, then per verification. Prices exclude VAT.',
@@ -360,7 +360,7 @@ export function pickLang(query: string | undefined, acceptLanguage: string | nul
   return 'en';
 }
 
-function sealSvg(cls: string, rim = true): string {
+export function sealSvg(cls: string, rim = true): string {
   const parts = seal(rim)
     .map(
       (s) =>
@@ -460,7 +460,7 @@ export function landingHtml(d: LandingData): string {
 <div class="wrap bar">
 <a class="brand" href="/?lang=${lang}">${sealSvg('brand-mark')}<span class="brand-name">2earl <span>KYC</span></span></a>
 <nav class="nav" aria-label="${lang === 'tr' ? 'Bölümler' : 'Sections'}">
-<a href="#how">${s('nav_how')}</a><a href="#what">${s('nav_what')}</a><a href="#security">${s('nav_security')}</a><a href="#developers">${s('nav_dev')}</a><a href="#pricing">${s('nav_pricing')}</a>
+<a href="#how">${s('nav_how')}</a><a href="#what">${s('nav_what')}</a><a href="#security">${s('nav_security')}</a><a href="/docs?lang=${lang}">${s('nav_dev')}</a><a href="#pricing">${s('nav_pricing')}</a>
 </nav>
 <div class="actions">
 <a class="lang" href="/?lang=${other}" hreflang="${other}" lang="${other}">${s('other_lang')}</a>
@@ -550,7 +550,7 @@ ${level('AL4', 'lv4', 'st_enterprise', false)}
 <h2 id="dev-t">${s('dev_title')}</h2>
 <p class="section-lede">${s('dev_lede')}</p>
 <ul class="checks">${(['dev1', 'dev2', 'dev3', 'dev4'] as const).map((k) => `<li>${TICK}<span>${s(k)}</span></li>`).join('')}</ul>
-<p class="more"><a href="https://github.com/2earl/kyc/blob/main/docs/INTEGRATION.md">${s('dev_guide')} →</a></p>
+<p class="more"><a href="/docs?lang=${lang}">${s('dev_guide')} →</a></p>
 </div>
 <pre class="code" tabindex="0" aria-label="curl"><code><span class="c"># POST /v1/sessions</span>
 curl https://kyc.2earl.com/v1/sessions \\
@@ -608,7 +608,7 @@ ${faq('q1', 'a1')}${faq('q2', 'a2')}${faq('q3', 'a3')}${faq('q4', 'a4')}${faq('q
 </dl>
 <nav class="foot-links" aria-label="${lang === 'tr' ? 'Bağlantılar' : 'Links'}">
 <a href="/legal/agreement">${s('footer_legal')}</a>
-<a href="https://github.com/2earl/kyc/blob/main/docs/INTEGRATION.md">${s('dev_guide')}</a>
+<a href="/docs?lang=${lang}">${s('dev_guide')}</a>
 <a href="https://2earl.com">2earl.com</a>
 <a href="/start">${s('footer_staff')}</a>
 </nav>

@@ -3,14 +3,25 @@
 For developers of a tenant. Everything here is tested: `test/capture-flow.test.ts`, "quick start",
 runs these steps against the Worker and uses `examples/verify.ts` unchanged.
 
-## 1. Get a sandbox service account
+## 1. Make a test API key
 
-Your organization on login.2earl.com is the KYC customer (CCR-12). An owner of the organization
-creates a service account under the organization's Settings on login and gives it the
-**KYC integration** role. Ask 2earl to mark it as sandbox: tokens of a sandbox service account
-create sessions with `mode: "sandbox"`: no camera is needed, no evidence or identity is stored,
-and results are never mixed with live ones (`GET /v1/usage` groups by mode). Tokens of people
-are refused by `/v1`; people use the console.
+The full reference is at <https://kyc.2earl.com/docs> (machine-readable: `/openapi.json`).
+
+Your organization on login.2earl.com is the KYC customer (CCR-12). An owner or admin opens the
+console, **Developers → Create an API key**, chooses **Test** and how the server proves who it
+is (CCR-16; login asks for a second factor first):
+
+- **Public key** (recommended): paste a PEM, certificate, JWK or JWKS. Your server signs a short
+  JWT (`private_key_jwt`, RFC 7523) for each token; 2earl stores no secret.
+- **JWK set URL**: login fetches your keys from an `https://` address, so you rotate on your side.
+- **Federated identity**: GitHub Actions, GitLab CI, Google Cloud or Kubernetes. Your workload
+  exchanges its own OIDC token for a 2earl token (RFC 8693); no secret anywhere.
+- **Secret**: shown once; a key may hold two at a time so you can rotate without downtime.
+
+A key can also be limited to IP ranges (CIDR). Test keys create sessions with
+`mode: "sandbox"`: no camera is needed, no evidence or identity is stored, and results are never
+mixed with live ones (`GET /v1/usage` groups by mode). Tokens of people are refused by `/v1`;
+people use the console.
 
 ## 2. Create a session
 
@@ -96,6 +107,6 @@ read and not a registry lookup, and the `checks` list says so (`document_authent
 
 ## 5. Go live
 
-Use a service account that is not marked as sandbox. The flow, webhooks and attestation are identical; sessions then need a
+Make a second key and choose **Live** (or switch the test key's environment). The flow, webhooks and attestation are identical; sessions then need a
 camera, and by default every session is reviewed by a person (`review_policy: "always"`).
 Switching a workflow to `auto` needs the typed confirmation described in CONTRACTS §7.

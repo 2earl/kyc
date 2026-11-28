@@ -101,7 +101,9 @@ consoleAuth.get('/login', async (c) => {
   q.set('code_challenge', challenge);
   q.set('code_challenge_method', 'S256');
   q.set('resource', c.env.RESOURCE);
-  if (area === 'staff') q.set('acr_values', 'urn:2earl:aal2');
+  // Staff always; a customer when a change asks for a fresh second factor (`aal2=1`, CCR-16:
+  // their API keys).
+  if (area === 'staff' || c.req.query('aal2') === '1') q.set('acr_values', 'urn:2earl:aal2');
   return c.redirect(url.toString(), 302);
 });
 

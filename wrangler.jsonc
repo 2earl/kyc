@@ -97,6 +97,14 @@
     },
     { "binding": "ORGS", "service": "login", "entrypoint": "OrganizationDirectory" },
     { "binding": "PROVISION", "service": "login", "entrypoint": "OrganizationProvisioning" },
+    // SA: the customer's API keys for KYC (login service accounts, KYC's resource only), made and
+    // rotated from the console's developer area (CCR-16, login #115).
+    {
+      "binding": "SA",
+      "service": "login",
+      "entrypoint": "ServiceAccounts",
+      "props": { "service": "kyc" },
+    },
   ],
 
   // Invitations to become a customer (CCR-13), from the address login also sends from.

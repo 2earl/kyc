@@ -88,6 +88,17 @@ await drawer().locator('button[type=submit]').click();
 await toast();
 await p.waitForSelector('.alert.secret');
 step(`webhook secret shown: ${/whsec_/.test(await text('main'))}`);
+await p.keyboard.press('Escape');
+// An API key (login's ServiceAccounts, CCR-16): the owner signed in with a second factor.
+await p.getByRole('button', { name: 'API anahtarı oluştur' }).first().click();
+await drawer().locator('input[name=name]').fill('Sunucu');
+await drawer().locator('select[name=credential_kind]').selectOption('secret');
+await drawer().locator('button[type=submit]').click();
+await p.waitForSelector('text=2earl_sa_');
+step(`api key secret shown: ${/2earl_sa_/.test(await text('body'))}`);
+await p.keyboard.press('Escape');
+await p.waitForSelector('.key-card');
+step(`api keys: ${await p.locator('.key-card').count()}`);
 await shot('d4-developers');
 
 await p.goto(`${BASE}/console#/acme/plan`);
@@ -130,6 +141,8 @@ const expected = [
   'workflow create: Oluşturuldu',
   'auto asks for sentence: true',
   'webhook secret shown: true',
+  'api key secret shown: true',
+  'api keys: 1',
   'decline without reason: Bir neden seçin.',
   'review page shows identity heading: 1',
   'owner at /admin: YönetimKurum üyesi olarak giriş yaptınız.',

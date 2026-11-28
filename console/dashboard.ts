@@ -15,6 +15,7 @@ import {
 } from 'lucide';
 import { type Api, ApiProblem, type Me } from './api';
 import { devBanner, money, planPicker, type PublicInfo } from './onboarding';
+import { keysPart } from './developers';
 import { h } from './dom';
 import type { T } from './i18n';
 import {
@@ -757,9 +758,17 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
   // Shown once, then forgotten: the next draw has no secret to show.
   const secret = ctx.secret;
   ctx.secret = undefined;
-  const add = () => button(t('d_new_endpoint'), { kind: 'primary', icon: Plus, onClick: create });
+  // API keys first (CCR-16); webhooks below them, their add button secondary.
+  const keys = await keysPart(ctx, base, redraw, list.data.length);
+  const add = () => button(t('d_new_endpoint'), { kind: 'secondary', icon: Plus, onClick: create });
   return [
-    pageHeader({ title: t('d_developers'), subtitle: t('d_lead_developers'), actions: [add()] }),
+    pageHeader({
+      title: t('d_developers'),
+      subtitle: t('d_lead_developers'),
+      actions: keys.actions,
+    }),
+    ...keys.nodes,
+    h('div', { class: 'section-actions' }, add()),
     ...(secret
       ? [
           h(

@@ -52,7 +52,7 @@ for (const [user, roles] of Object.entries(users)) {
   sql += `INSERT INTO plans (id, code, version, name, monthly_fee_minor, included_sessions, prices, features, status, created_at) VALUES ('pln_e2e', 'pro', 1, 'Pro', 99900, 100, '${prices}', '${features}', 'active', ${now});\n`;
   sql += `INSERT INTO subscriptions (id, tenant_id, plan_id, status, quota_mode, billing, started_at) VALUES ('sub_e2e', 'acme', 'pln_e2e', 'active', 'hard', 'invoice', ${now});\n`;
   sql += `INSERT INTO tenant_members (tenant_id, user_id, role, created_at) VALUES ('acme', 'u_owner', 'owner', ${now});\n`;
-  sql += `INSERT INTO console_sessions (id_hash, user_id, area, csrf, aal2_at, created_at, last_seen_at, expires_at) VALUES ('${hash}', 'u_owner', 'tenant', '${csrf}', NULL, ${now}, ${now}, ${now + 8 * 3600});\n`;
+  sql += `INSERT INTO console_sessions (id_hash, user_id, area, csrf, aal2_at, created_at, last_seen_at, expires_at) VALUES ('${hash}', 'u_owner', 'tenant', '${csrf}', ${now}, ${now}, ${now}, ${now + 8 * 3600});\n`;
   const rows = [
     ['approved', 'approved', 120],
     ['approved', 'approved', 300],
