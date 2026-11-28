@@ -18,6 +18,8 @@ export function safeId(value: string): Safe {
 /** A code from a closed vocabulary; the compiler, not a pattern, keeps free text out. */
 export const safeCode = (code: ReasonCode | SessionState | Decision | AssuranceLevel): Safe =>
   code as Safe;
+/** Fixed labels for targets that are not a record (the review queue as a whole). */
+export const safeLabel = (label: 'review_queue'): Safe => label as Safe;
 export type AuditDetail = Record<string, Safe | number | boolean>;
 
 export type AuditAction =

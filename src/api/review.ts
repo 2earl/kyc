@@ -1,0 +1,224 @@
+import { Hono } from 'hono';
+import type { MiddlewareHandler } from 'hono';
+import { systemClock, systemRandom } from '../adapters/system';
+import { appendAudit, safeCode, safeId, safeLabel } from '../audit';
+import type { ReasonCode, Role } from '../contracts';
+import { Keyring } from '../crypto';
+import { newId } from '../domain/ids';
+import { REASON_CLASS } from '../domain/reasons';
+import { finalize, putCheck } from '../finalize';
+import { ApiError, type AppEnv, isObject, problem, readJson } from '../http';
+import { loadSession, toResource } from '../resource';
+import { sessionStub } from '../session-do';
+import { readEvidence } from './data';
+
+/** Reviewers are people, not API clients: the token's user must hold a role in the tenant (CCR-2). */
+export function requireRole(...roles: Role[]): MiddlewareHandler<AppEnv> {
+  return async (c, next) => {
+    const m = await c.env.DB.prepare(
+      'SELECT role FROM tenant_members WHERE tenant_id = ? AND user_id = ?',
+    )
+      .bind(c.get('tenantId'), c.get('userId'))
+      .first<{ role: Role }>();
+    if (!m || !roles.includes(m.role)) return problem(c, 403, 'insufficient_role');
+    await next();
+  };
+}
+
+export const review = new Hono<AppEnv>();
+review.use('*', requireRole('reviewer', 'admin', 'owner'));
+
+review.get('/queue', async (c) => {
+  const tenantId = c.get('tenantId');
+  const rows = await c.env.DB.prepare(
+    "SELECT id, created_at, mode FROM sessions WHERE tenant_id = ? AND state = 'review' AND purged_at IS NULL ORDER BY created_at LIMIT 100",
+  )
+    .bind(tenantId)
+    .all<{ id: string; created_at: number; mode: string }>();
+  await appendAudit(c.env.DB, {
+    tenant_id: tenantId,
+    at: systemClock.now(),
+    actor: `user:${c.get('userId')}`,
+    action: 'review.queue_viewed',
+    target: safeLabel('review_queue'),
+  });
+  // No names in the queue: a list is not the place for personal data.
+  return c.json({
+    data: rows.results.map((r) => ({
+      session_id: r.id,
+      mode: r.mode,
+      waiting_since: new Date(r.created_at * 1000).toISOString(),
+    })),
+  });
+});
+
+review.get('/:id', async (c) => {
+  const tenantId = c.get('tenantId');
+  const id = c.req.param('id');
+  const loaded = await loadSession(c.env.DB, tenantId, id);
+  if (!loaded) return problem(c, 404, 'not_found');
+  if (loaded.row.state !== 'review') return problem(c, 409, 'not_in_review');
+  const raw = await c.env.DB.prepare(
+    'SELECT identity_sealed, expect_sealed FROM sessions WHERE tenant_id = ? AND id = ?',
+  )
+    .bind(tenantId, id)
+    .first<{ identity_sealed: string | null; expect_sealed: string | null }>();
+  const ring = Keyring.parse(c.env.MASTER_KEY);
+  const unseal = async (v: string | null | undefined, purpose: string) =>
+    v ? (JSON.parse(await ring.unseal(tenantId, purpose, v)) as unknown) : null;
+  const ev = await c.env.DB.prepare(
+    'SELECT id, kind, challenge_id FROM evidence WHERE tenant_id = ? AND session_id = ? AND deleted_at IS NULL ORDER BY created_at',
+  )
+    .bind(tenantId, id)
+    .all<{ id: string; kind: string; challenge_id: string | null }>();
+  const prior = await c.env.DB.prepare(
+    'SELECT reviewer_id, outcome FROM reviews WHERE tenant_id = ? AND session_id = ? ORDER BY created_at',
+  )
+    .bind(tenantId, id)
+    .all<{ reviewer_id: string; outcome: string }>();
+  await appendAudit(c.env.DB, {
+    tenant_id: tenantId,
+    at: systemClock.now(),
+    actor: `user:${c.get('userId')}`,
+    action: 'identity.viewed',
+    target: safeId(id),
+  });
+  return c.json({
+    session: toResource(loaded.row, loaded.checks),
+    identity: await unseal(raw?.identity_sealed, 'identity'),
+    expected: await unseal(raw?.expect_sealed, 'expect'),
+    evidence: ev.results,
+    reviews: prior.results,
+  });
+});
+
+review.get('/:id/evidence/:eid', async (c) => {
+  const tenantId = c.get('tenantId');
+  const s = await c.env.DB.prepare('SELECT state FROM sessions WHERE tenant_id = ? AND id = ?')
+    .bind(tenantId, c.req.param('id'))
+    .first<{ state: string }>();
+  if (s?.state !== 'review') return problem(c, 404, 'not_found'); // reviewers see evidence of sessions in review only
+  const out = await readEvidence(c.env, tenantId, c.req.param('id'), c.req.param('eid'));
+  if (out === 'not_found') return problem(c, 404, 'not_found');
+  if (out === 'gone') return problem(c, 410, 'data_deleted');
+  await appendAudit(c.env.DB, {
+    tenant_id: tenantId,
+    at: systemClock.now(),
+    actor: `user:${c.get('userId')}`,
+    action: 'evidence.viewed',
+    target: safeId(c.req.param('eid')),
+  });
+  return new Response(out, {
+    headers: { 'content-type': 'image/jpeg', 'cache-control': 'no-store' },
+  });
+});
+
+const OUTCOMES = ['approved', 'declined', 'retry'] as const;
+
+review.post('/:id/decision', async (c) => {
+  const tenantId = c.get('tenantId');
+  const userId = c.get('userId');
+  const id = c.req.param('id');
+  const b = await readJson(c);
+  if (!isObject(b) || !OUTCOMES.includes(b.outcome as (typeof OUTCOMES)[number]))
+    throw new ApiError(422, 'invalid_field', 'outcome');
+  const outcome = b.outcome as (typeof OUTCOMES)[number];
+  let reason: ReasonCode | null = null;
+  if (b.reason !== undefined) {
+    if (typeof b.reason !== 'string' || !(b.reason in REASON_CLASS))
+      throw new ApiError(422, 'invalid_field', 'reason');
+    reason = b.reason as ReasonCode;
+  }
+  if (outcome === 'declined' && reason === null) throw new ApiError(422, 'reason_required');
+  if (typeof b.note === 'string' && b.note.length > 1000)
+    throw new ApiError(422, 'invalid_field', 'note');
+  const note = typeof b.note === 'string' && b.note.length > 0 ? b.note : null;
+
+  const loaded = await loadSession(c.env.DB, tenantId, id);
+  if (!loaded) return problem(c, 404, 'not_found');
+  if (loaded.row.state !== 'review') return problem(c, 409, 'not_in_review');
+  const wf = await c.env.DB.prepare(
+    'SELECT w.four_eyes FROM workflows w JOIN sessions s ON s.workflow_id = w.id WHERE s.tenant_id = ? AND s.id = ?',
+  )
+    .bind(tenantId, id)
+    .first<{ four_eyes: number }>();
+
+  const now = systemClock.now();
+  const already = await c.env.DB.prepare(
+    'SELECT 1 AS ok FROM reviews WHERE tenant_id = ? AND session_id = ? AND reviewer_id = ?',
+  )
+    .bind(tenantId, id, userId)
+    .first();
+  if (already) return problem(c, 409, 'already_reviewed');
+  const ring = Keyring.parse(c.env.MASTER_KEY);
+  const revId = newId('rev', systemClock, systemRandom);
+  await c.env.DB.prepare(
+    'INSERT INTO reviews (id, tenant_id, session_id, reviewer_id, outcome, reason, note_sealed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  )
+    .bind(
+      revId,
+      tenantId,
+      id,
+      userId,
+      outcome,
+      reason,
+      note ? await ring.seal(tenantId, 'review-note', note) : null,
+      now,
+    )
+    .run();
+  await appendAudit(c.env.DB, {
+    tenant_id: tenantId,
+    at: now,
+    actor: `user:${userId}`,
+    action: 'review.decided',
+    target: safeId(id),
+    detail: { outcome: safeCode(outcome === 'retry' ? 'review' : outcome) },
+  });
+  await c.env.DB.prepare(
+    'INSERT INTO usage_events (id, tenant_id, session_id, mode, kind, at) VALUES (?, ?, ?, ?, ?, ?)',
+  )
+    .bind(
+      newId('whd', systemClock, systemRandom),
+      tenantId,
+      id,
+      loaded.row.mode,
+      'review_performed',
+      now,
+    )
+    .run();
+
+  if (outcome === 'approved' && wf?.four_eyes === 1) {
+    const n = await c.env.DB.prepare(
+      "SELECT COUNT(DISTINCT reviewer_id) AS n FROM reviews WHERE tenant_id = ? AND session_id = ? AND outcome = 'approved'",
+    )
+      .bind(tenantId, id)
+      .first<{ n: number }>();
+    if ((n?.n ?? 0) < 2) return c.json({ status: 'awaiting_second_reviewer' });
+  }
+
+  if (outcome === 'retry') {
+    const r = await sessionStub(c.env, id).reopen(now);
+    if (!r.ok) return problem(c, r.status, r.code);
+    return c.json({ status: 'retry_requested' });
+  }
+  await putCheck(
+    c.env.DB,
+    tenantId,
+    id,
+    {
+      kind: 'human_review',
+      status: outcome === 'approved' ? 'pass' : 'fail',
+      source: 'reviewer',
+      score: null,
+      reasons: outcome === 'declined' && reason ? [reason] : [],
+    },
+    now,
+  );
+  const result = await finalize(c.env, tenantId, id, `user:${userId}`, now);
+  const after = await loadSession(c.env.DB, tenantId, id);
+  return c.json({
+    status: 'decided',
+    decision: result.decision,
+    session: after ? toResource(after.row, after.checks) : null,
+  });
+});

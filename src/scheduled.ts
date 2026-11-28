@@ -1,0 +1,35 @@
+import { systemClock } from './adapters/system';
+import { purgeSession } from './purge';
+import { sessionStub } from './session-do';
+import { deliver } from './queue';
+
+/** Every five minutes: expire what ran out, purge what is due, resend what is stuck. */
+export async function scheduled(
+  env: Env,
+): Promise<{ expired: number; purged: number; resent: number }> {
+  const now = systemClock.now();
+  const stale = await env.DB.prepare(
+    "SELECT id FROM sessions WHERE state IN ('created','opened','consented','liveness','document') AND expires_at < ? LIMIT 50",
+  )
+    .bind(now)
+    .all<{ id: string }>();
+  for (const s of stale.results) await sessionStub(env, s.id).sweep(now);
+
+  const due = await env.DB.prepare(
+    "SELECT id, tenant_id FROM sessions WHERE purge_at IS NOT NULL AND purge_at <= ? AND purged_at IS NULL AND state IN ('approved','declined','expired','abandoned','cancelled') LIMIT 25",
+  )
+    .bind(now)
+    .all<{ id: string; tenant_id: string }>();
+  let purged = 0;
+  for (const s of due.results)
+    if ((await purgeSession(env, s.tenant_id, s.id, 'system', 'data.purged', now)) === 'purged')
+      purged++;
+
+  const stuck = await env.DB.prepare(
+    "SELECT id FROM webhook_deliveries WHERE status = 'pending' AND next_attempt_at <= ? LIMIT 25",
+  )
+    .bind(now - 60)
+    .all<{ id: string }>();
+  for (const d of stuck.results) await deliver(env, d.id);
+  return { expired: stale.results.length, purged, resent: stuck.results.length };
+}

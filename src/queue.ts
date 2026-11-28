@@ -1,0 +1,142 @@
+import { systemClock } from './adapters/system';
+import { Keyring, hex } from './crypto';
+import { loadSession, toResource } from './resource';
+import type { WebhookEvent } from './contracts';
+import type { DeliveryMessage } from './webhooks';
+import { iso } from './adapters/system';
+
+const MAX_ATTEMPTS = 8;
+const TIMEOUT_MS = 10_000;
+/** 30 s, 2 min, 8 min, 32 min, ~2 h, ~8.5 h, ~34 h: a tenant outage over a weekend still recovers. */
+export const backoff = (attempt: number) => Math.min(30 * 4 ** (attempt - 1), 86400);
+
+/** https only, a real DNS name, no credentials, no ports other than 443 (SSRF guard, WP-14). */
+export function endpointAllowed(raw: string): boolean {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || (u.port && u.port !== '443'))
+    return false;
+  const h = u.hostname.toLowerCase();
+  if (
+    !h.includes('.') ||
+    h.endsWith('.local') ||
+    h.endsWith('.internal') ||
+    h.endsWith('.localhost') ||
+    h === 'localhost'
+  )
+    return false;
+  if (/^[\d.]+$/.test(h) || h.includes(':') || h.startsWith('[')) return false; // IP literals
+  return true;
+}
+
+export async function sign(secret: string, t: number, id: string, body: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  return hex(
+    new Uint8Array(
+      await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${t}.${id}.${body}`)),
+    ),
+  );
+}
+
+interface Row {
+  id: string;
+  tenant_id: string;
+  endpoint_id: string;
+  session_id: string;
+  type: WebhookEvent['type'];
+  attempt: number;
+  status: string;
+  created_at: number;
+  url: string;
+  secret_sealed: string;
+  ep_status: string;
+}
+
+/** Sends one delivery. The body is built now, from the session as it is now (CONTRACTS §7.3). */
+export async function deliver(env: Env, deliveryId: string): Promise<'done' | 'retry' | 'failed'> {
+  const d = await env.DB.prepare(
+    `SELECT d.id, d.tenant_id, d.endpoint_id, d.session_id, d.type, d.attempt, d.status, d.created_at,
+            e.url, e.secret_sealed, e.status AS ep_status
+     FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id = d.endpoint_id WHERE d.id = ?`,
+  )
+    .bind(deliveryId)
+    .first<Row>();
+  if (!d || d.status === 'delivered' || d.status === 'failed') return 'done';
+  const now = systemClock.now();
+  const attempt = d.attempt + 1;
+  let code: number | null = null;
+  if (d.ep_status === 'active' && endpointAllowed(d.url)) {
+    const loaded = await loadSession(env.DB, d.tenant_id, d.session_id);
+    if (loaded) {
+      const event: WebhookEvent = {
+        id: d.id,
+        type: d.type,
+        created_at: iso(d.created_at),
+        data: { session: toResource(loaded.row, loaded.checks) },
+      };
+      const body = JSON.stringify(event);
+      const secret = await Keyring.parse(env.MASTER_KEY).unseal(
+        d.tenant_id,
+        'webhook-secret',
+        d.secret_sealed,
+      );
+      try {
+        const r = await fetch(d.url, {
+          method: 'POST',
+          redirect: 'manual',
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+          headers: {
+            'content-type': 'application/json',
+            'user-agent': '2earl-kyc-webhooks/1',
+            'x-2earl-signature': `t=${now},v1=${await sign(secret, now, d.id, body)}`,
+          },
+          body,
+        });
+        code = r.status;
+        await r.body?.cancel();
+      } catch {
+        code = null;
+      }
+    }
+  }
+  if (code !== null && code >= 200 && code < 300) {
+    await env.DB.prepare(
+      "UPDATE webhook_deliveries SET status = 'delivered', attempt = ?, response_code = ?, next_attempt_at = NULL WHERE id = ?",
+    )
+      .bind(attempt, code, d.id)
+      .run();
+    return 'done';
+  }
+  if (attempt >= MAX_ATTEMPTS || d.ep_status !== 'active') {
+    await env.DB.prepare(
+      "UPDATE webhook_deliveries SET status = 'failed', attempt = ?, response_code = ?, next_attempt_at = NULL WHERE id = ?",
+    )
+      .bind(attempt, code, d.id)
+      .run();
+    return 'failed';
+  }
+  await env.DB.prepare(
+    "UPDATE webhook_deliveries SET status = 'pending', attempt = ?, response_code = ?, next_attempt_at = ? WHERE id = ?",
+  )
+    .bind(attempt, code, now + backoff(attempt), d.id)
+    .run();
+  return 'retry';
+}
+
+export async function queue(batch: MessageBatch<DeliveryMessage>, env: Env): Promise<void> {
+  for (const m of batch.messages) {
+    const outcome = await deliver(env, m.body.delivery_id);
+    if (outcome === 'retry') m.retry({ delaySeconds: backoff(m.attempts) });
+    else m.ack();
+  }
+}

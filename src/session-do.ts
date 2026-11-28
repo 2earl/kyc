@@ -94,11 +94,21 @@ export class SessionDO extends DurableObject<Env> {
 
   /** Mirrors the state into D1, which is what lists and the tenant API read. */
   private async mirror(doc: Doc, now: number): Promise<void> {
+    // Sessions that end without a decision keep what they captured for a week at most.
+    const noDecision = ['expired', 'abandoned', 'cancelled'].includes(doc.state);
     await this.env.DB.prepare(
-      `UPDATE sessions SET state = ?1, completed_at = CASE WHEN ?2 THEN ?3 ELSE completed_at END
-       WHERE id = ?4 AND tenant_id = ?5`,
+      `UPDATE sessions SET state = ?1, completed_at = CASE WHEN ?2 THEN ?3 ELSE completed_at END,
+         purge_at = CASE WHEN ?5 THEN COALESCE(purge_at, ?3 + 604800) ELSE purge_at END
+       WHERE id = ?4 AND tenant_id = ?6`,
     )
-      .bind(doc.state, isFinal(doc.state) ? 1 : 0, now, doc.sessionId, doc.tenantId)
+      .bind(
+        doc.state,
+        isFinal(doc.state) ? 1 : 0,
+        now,
+        doc.sessionId,
+        noDecision ? 1 : 0,
+        doc.tenantId,
+      )
       .run();
   }
 
@@ -411,6 +421,14 @@ export class SessionDO extends DurableObject<Env> {
     if (!isActive(d.state)) return;
     await this.move(d, 'expired', now);
     await emitEvent(this.env, d.tenantId, d.sessionId, 'session.expired', now);
+  }
+
+  /** The cron sweep's way to expire a session whose alarm did not run. */
+  async sweep(now: number): Promise<SessionState | null> {
+    const d = this.load();
+    if (!d) return null;
+    if (isActive(d.state) && now >= d.expiresAt) await this.expire(d, now);
+    return d.state;
   }
 
   override async alarm(): Promise<void> {

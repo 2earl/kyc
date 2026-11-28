@@ -1,5 +1,9 @@
 import { Hono } from 'hono';
 import { capture } from './api/capture';
+import { data } from './api/data';
+import { review } from './api/review';
+import { usage, workflows } from './api/workflows';
+import { webhooks } from './api/webhooks';
 import { jwks } from './attestation';
 import { sessions } from './api/sessions';
 import { requireToken } from './auth/login-token';
@@ -19,6 +23,11 @@ app.route('/c/v1', capture);
 const v1 = new Hono<AppEnv>();
 v1.use('*', requireToken);
 v1.route('/sessions', sessions);
+v1.route('/', data);
+v1.route('/reviews', review);
+v1.route('/workflows', workflows);
+v1.route('/webhook-endpoints', webhooks);
+v1.route('/usage', usage);
 app.route('/v1', v1);
 
 app.notFound((c) => problem(c, 404, 'not_found'));
