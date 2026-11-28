@@ -6,6 +6,7 @@ import { usage, workflows } from './api/workflows';
 import { webhooks } from './api/webhooks';
 import { jwks } from './attestation';
 import { sessions } from './api/sessions';
+import { pages } from './pages';
 import { requireToken } from './auth/login-token';
 import { ApiError, type AppEnv, problem, requestId, securityHeaders } from './http';
 
@@ -19,6 +20,7 @@ app.get('/.well-known/jwks.json', async (c) => {
   return c.json(body, 200, { 'cache-control': 'public, max-age=300' });
 });
 app.route('/c/v1', capture);
+app.route('/', pages);
 
 const v1 = new Hono<AppEnv>();
 v1.use('*', requireToken);

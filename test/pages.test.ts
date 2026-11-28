@@ -1,0 +1,29 @@
+import { env, exports } from 'cloudflare:workers';
+import { describe, expect, it } from 'vitest';
+
+const get = (path: string) => exports.default.fetch(new Request(`https://kyc.test${path}`));
+
+describe('capture pages', () => {
+  it('serves the page for any link with a strict CSP and no caching', async () => {
+    const res = await get('/s/abc');
+    // The assets directory only exists after `pnpm client:build`; CI builds first.
+    if (res.status === 503) return;
+    expect(res.status).toBe(200);
+    const csp = res.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).not.toContain('unsafe-inline');
+    expect(csp).not.toContain("'unsafe-eval'");
+    expect(res.headers.get('cache-control')).toBe('no-store');
+    expect(res.headers.get('referrer-policy')).toBe('no-referrer');
+  });
+
+  it('serves models from R2 only for plain names', async () => {
+    await env.MODELS.put('face_landmarker.task', new Uint8Array([1, 2, 3]));
+    const ok = await get('/models/face_landmarker.task');
+    expect(ok.status).toBe(200);
+    expect((await ok.arrayBuffer()).byteLength).toBe(3);
+    expect((await get('/models/missing.task')).status).toBe(404);
+    expect((await get('/models/..%2Fsecret')).status).toBe(404);
+    expect((await get('/models/UPPER.task')).status).toBe(404);
+  });
+});
