@@ -18,3 +18,4 @@ trap 'kill $DEV 2>/dev/null || true; pkill -P $DEV 2>/dev/null || true; pkill -f
 for _ in $(seq 1 40); do curl -sf -o /dev/null localhost:8787/healthz && break; sleep 1; done
 node e2e/admin.e2e.mjs
 node e2e/dashboard.e2e.mjs
+node e2e/backoffice.e2e.mjs

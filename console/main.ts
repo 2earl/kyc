@@ -1,12 +1,36 @@
-import { ADMIN_ROLES, renderAdmin } from './admin';
+import '@fontsource-variable/inter/wght.css';
+import {
+  Building2,
+  ClipboardCheck,
+  Gauge,
+  Inbox,
+  type IconNode,
+  Languages,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  Package,
+  Receipt,
+  ScanFace,
+  Settings,
+  ShieldCheck,
+  UserCog,
+  Users,
+  Webhook,
+  Workflow,
+} from 'lucide';
+import { ADMIN_ROLES, adminTabs, renderAdmin } from './admin';
 import { Api, ApiProblem, type Me } from './api';
-import { type Ctx, renderQueue, renderSample, renderTask } from './backoffice';
+import { type Ctx, renderQuality, renderQueue, renderSample, renderTask } from './backoffice';
 import { type DashCtx, renderDashboard } from './dashboard';
 import { h } from './dom';
 import { type Lang, pickLang, strings } from './i18n';
+import { dashTabs } from './logic';
+import { icon } from './ui';
 
 /** One app, three areas: the customer dashboard, staff administration and the back office. */
 type Area = 'home' | 'dashboard' | 'admin' | 'backoffice';
+type Place = Exclude<Area, 'home'>;
 const AREA: Area =
   location.pathname === '/'
     ? 'home'
@@ -16,8 +40,36 @@ const AREA: Area =
         ? 'backoffice'
         : 'dashboard';
 const BACKOFFICE_ROLES = ['backoffice_reviewer', 'sensitive_reviewer', 'backoffice_lead'];
-const AREA_PATH = { dashboard: '/console', admin: '/admin', backoffice: '/backoffice' } as const;
-const AREA_LABEL = { dashboard: 'ar_console', admin: 'ar_admin', backoffice: 'ar_backoffice' };
+const AREA_PATH: Record<Place, string> = {
+  dashboard: '/console',
+  admin: '/admin',
+  backoffice: '/backoffice',
+};
+const AREA_LABEL: Record<Place, string> = {
+  dashboard: 'ar_console',
+  admin: 'ar_admin',
+  backoffice: 'ar_backoffice',
+};
+const AREA_ICON: Record<Place, IconNode> = {
+  dashboard: LayoutDashboard,
+  admin: Building2,
+  backoffice: Inbox,
+};
+const SECTION_ICON: Record<string, IconNode> = {
+  tenants: Building2,
+  plans: Package,
+  staff: UserCog,
+  settings: Settings,
+  queue: Inbox,
+  quality: Gauge,
+  overview: LayoutDashboard,
+  sessions: ScanFace,
+  reviews: ClipboardCheck,
+  workflows: Workflow,
+  developers: Webhook,
+  team: Users,
+  plan: Receipt,
+};
 
 // The person's choice of language wins over the browser's; storage may be unavailable.
 function savedLang(): Lang | null {
@@ -32,31 +84,11 @@ const lang: Lang = savedLang() ?? pickLang(navigator.language);
 document.documentElement.lang = lang;
 const t = strings(lang);
 const api = new Api();
-const rootEl = document.getElementById('app');
-if (!rootEl) throw new Error('no root');
-const root: HTMLElement = rootEl;
+const appEl = document.getElementById('app');
+if (!appEl) throw new Error('no root');
+const app: HTMLElement = appEl;
 document.title = AREA === 'home' ? '2earl KYC' : `${t(AREA_LABEL[AREA])} · 2earl KYC`;
 
-/** The MRZ strip under the header: the area's name in the alphabet of an ID card's bottom lines. */
-function mrz(label: string): string {
-  const fold = label
-    .toLocaleUpperCase('tr')
-    .replace(
-      /[ÇĞİÖŞÜÂÎÛ]/g,
-      (c) => ({ Ç: 'C', Ğ: 'G', İ: 'I', Ö: 'O', Ş: 'S', Ü: 'U', Â: 'A', Î: 'I', Û: 'U' })[c] ?? '<',
-    )
-    .replace(/[^A-Z0-9]+/g, '<');
-  return `KYC<<2EARL<<${fold}`.padEnd(160, '<');
-}
-
-const failed = (e: unknown) =>
-  root.replaceChildren(
-    h(
-      'p',
-      { class: 'flash error', role: 'alert' },
-      `${t('failed')}: ${e instanceof ApiProblem ? e.code : 'error'}`,
-    ),
-  );
 const go = (hash: string) => {
   if (location.hash === hash) void route();
   else location.hash = hash;
@@ -68,102 +100,263 @@ let cleanup: (() => void) | null = null;
 let dash: DashCtx | null = null;
 
 /** Areas this session may open: staff areas by role, the dashboard for customer members. */
-function areasOf(m: Me | null): (keyof typeof AREA_PATH)[] {
+function areasOf(m: Me | null): Place[] {
   if (!m) return [];
   if (m.area === 'tenant') return ['dashboard'];
-  const out: (keyof typeof AREA_PATH)[] = [];
+  const out: Place[] = [];
   if (m.staff_roles.some((r) => ADMIN_ROLES.includes(r))) out.push('admin');
   if (m.staff_roles.some((r) => BACKOFFICE_ROLES.includes(r))) out.push('backoffice');
   return out;
 }
 
-function header(m: Me | null): HTMLElement {
-  const label = AREA === 'home' ? 'h_title' : AREA_LABEL[AREA];
+function switchLang(): void {
+  try {
+    localStorage.setItem('kyc.lang', lang === 'tr' ? 'en' : 'tr');
+  } catch {
+    // Without storage the choice lasts until the next page load.
+  }
+  location.reload();
+}
+const signOut = () => {
+  void api.post('/console/logout').finally(() => location.assign('/'));
+};
+const langButton = () =>
+  h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn ghost sm',
+      onclick: switchLang,
+      lang: lang === 'tr' ? 'en' : 'tr',
+    },
+    icon(Languages),
+    lang === 'tr' ? 'English' : 'Türkçe',
+  );
+const signOutButton = () =>
+  h(
+    'button',
+    { type: 'button', class: 'btn ghost sm', onclick: signOut },
+    icon(LogOut),
+    t('signOut'),
+  );
+
+const brand = () =>
+  h(
+    'a',
+    { class: 'brand', href: '/' },
+    h('span', { class: 'brand-mark' }, icon(ShieldCheck, 18)),
+    h('span', { class: 'brand-name' }, '2earl ', h('span', {}, 'KYC')),
+  );
+
+// ── Signed-in shell: sidebar, top bar, content ───────────────────────────────────────────────
+interface NavItem {
+  key: string;
+  href: string;
+  label: string;
+}
+
+const content = h('main', { class: 'content', id: 'content', tabindex: '-1' });
+const nav = h('nav', { class: 'side-nav', 'aria-label': t('s_sections') });
+const crumbs = h('div', { class: 'crumbs' });
+const sidebar = h('aside', { class: 'sidebar' });
+const hashParts = () =>
+  location.hash
+    .replace(/^#\/?/, '')
+    .split('/')
+    .filter((x) => x !== '');
+
+/** Sections of the current area; for the dashboard they belong to the chosen organisation. */
+function sections(m: Me): { items: NavItem[]; active: string } {
+  const parts = hashParts();
+  if (AREA === 'admin') {
+    const tabs = adminTabs(m);
+    const active = tabs.includes(parts[0] ?? '') ? (parts[0] ?? '') : (tabs[0] ?? '');
+    return { items: tabs.map((k) => ({ key: k, href: `#/${k}`, label: t(`a_${k}`) })), active };
+  }
+  if (AREA === 'backoffice') {
+    const items: NavItem[] = [{ key: 'queue', href: '#/', label: t('queue') }];
+    if (m.staff_roles.includes('backoffice_lead'))
+      items.push({ key: 'quality', href: '#/quality', label: t('l_title') });
+    const active = parts[0] === 'quality' || parts[0] === 'sample' ? 'quality' : 'queue';
+    return { items, active };
+  }
+  const tenant = m.tenants.find((x) => x.id === parts[0] && x.status === 'active');
+  if (!tenant) return { items: [], active: '' };
+  const tabs = dashTabs(tenant.role);
+  const active = tabs.includes(parts[1] ?? '') ? (parts[1] ?? '') : 'overview';
+  return {
+    items: tabs.map((k) => ({ key: k, href: `#/${tenant.id}/${k}`, label: t(`d_${k}`) })),
+    active,
+  };
+}
+
+let tenantSelect: HTMLSelectElement | null = null;
+function tenantSwitch(m: Me): HTMLElement | null {
+  if (AREA !== 'dashboard' || m.tenants.length < 2) return null;
+  const s = h(
+    'select',
+    { class: 'tenant-switch', 'aria-label': t('s_org') },
+    h('option', { value: '' }, t('d_pickTenant')),
+    ...m.tenants.map((x) =>
+      h(
+        'option',
+        { value: x.id, ...(x.status === 'active' ? {} : { disabled: true }) },
+        x.status === 'active' ? x.id : `${x.id} · ${t('d_tenantInactive')}`,
+      ),
+    ),
+  );
+  s.addEventListener('change', () => go(s.value === '' ? '#/' : `#/${s.value}/overview`));
+  tenantSelect = s;
+  return h('div', { class: 'side-block' }, h('span', { class: 'side-label' }, t('s_org')), s);
+}
+
+function drawNav(m: Me): void {
+  const { items, active } = sections(m);
+  const area = AREA as Place;
+  nav.replaceChildren(
+    ...(items.length ? [h('span', { class: 'side-label' }, t('s_sections'))] : []),
+    ...items.map((it) =>
+      h(
+        'a',
+        {
+          href: it.href,
+          class: 'nav-item',
+          ...(it.key === active ? { 'aria-current': 'page' } : {}),
+          onclick: () => sidebar.classList.remove('open'),
+        },
+        icon(SECTION_ICON[it.key] ?? LayoutDashboard),
+        h('span', {}, it.label),
+      ),
+    ),
+  );
+  const here = items.find((it) => it.key === active);
+  crumbs.replaceChildren(
+    h('span', {}, t(AREA_LABEL[area])),
+    ...(here
+      ? [h('span', { class: 'sep', 'aria-hidden': 'true' }, '/'), h('strong', {}, here.label)]
+      : []),
+  );
+  if (tenantSelect) {
+    const current = hashParts()[0] ?? '';
+    tenantSelect.value = m.tenants.some((x) => x.id === current) ? current : '';
+  }
+}
+
+const initials = (id: string) =>
+  id
+    .replace(/[^A-Za-z0-9]/g, '')
+    .slice(0, 2)
+    .toUpperCase() || '?';
+
+function shell(m: Me): void {
+  const mine = areasOf(m);
+  sidebar.replaceChildren(
+    h('div', { class: 'side-top' }, brand()),
+    mine.length > 1
+      ? h(
+          'div',
+          { class: 'area-switch', role: 'group', 'aria-label': t('s_areas') },
+          ...mine.map((a) =>
+            h(
+              'a',
+              { href: AREA_PATH[a], ...(a === AREA ? { 'aria-current': 'page' } : {}) },
+              icon(AREA_ICON[a], 15),
+              h('span', {}, t(AREA_LABEL[a])),
+            ),
+          ),
+        )
+      : h(
+          'div',
+          { class: 'area-name' },
+          icon(AREA_ICON[AREA as Place], 15),
+          t(AREA_LABEL[AREA as Place]),
+        ),
+    tenantSwitch(m) ?? '',
+    nav,
+    h(
+      'div',
+      { class: 'side-foot' },
+      h(
+        'div',
+        { class: 'user' },
+        h('span', { class: 'avatar', 'aria-hidden': 'true' }, initials(m.user_id)),
+        h(
+          'div',
+          { class: 'user-text' },
+          h('span', { class: 'user-id mono', title: m.user_id }, m.user_id),
+          h('span', { class: 'user-kind' }, m.area === 'staff' ? t('s_staff') : t('s_member')),
+        ),
+      ),
+      h('div', { class: 'side-actions' }, langButton(), signOutButton()),
+    ),
+  );
   const toggle = h(
     'button',
     {
       type: 'button',
-      class: 'quiet',
-      'aria-label': lang === 'tr' ? 'Switch to English' : 'Türkçeye geç',
-      onclick: () => {
-        try {
-          localStorage.setItem('kyc.lang', lang === 'tr' ? 'en' : 'tr');
-        } catch {
-          // Without storage the choice lasts until the next page load.
-        }
-        location.reload();
-      },
+      class: 'btn ghost icon-only menu-toggle',
+      'aria-label': t('s_menu'),
+      onclick: () => sidebar.classList.toggle('open'),
     },
-    lang === 'tr' ? 'EN' : 'TR',
+    icon(Menu, 18),
   );
-  return h(
-    'header',
-    { class: 'shell' },
-    h(
-      'div',
-      { class: 'shell-row' },
-      h('a', { class: 'brand', href: '/' }, '2earl KYC'),
-      h(
-        'nav',
-        { class: 'areas', 'aria-label': t('h_title') },
-        ...areasOf(m).map((a) =>
-          h(
-            'a',
-            { href: AREA_PATH[a], ...(a === AREA ? { 'aria-current': 'page' } : {}) },
-            t(AREA_LABEL[a]),
-          ),
-        ),
-      ),
-      h(
-        'div',
-        { class: 'who' },
-        toggle,
-        m ? h('span', { class: 'id', title: m.user_id }, m.user_id.slice(0, 8)) : null,
-        m
-          ? h(
-              'button',
-              {
-                type: 'button',
-                onclick: () => {
-                  void api.post('/console/logout').finally(() => location.reload());
-                },
-              },
-              t('signOut'),
-            )
-          : null,
-      ),
-    ),
-    h('div', { class: 'mrz', 'aria-hidden': 'true' }, mrz(t(label))),
+  const main = h(
+    'div',
+    { class: 'main' },
+    h('header', { class: 'topbar' }, toggle, crumbs),
+    content,
   );
+  // On a small screen the sidebar lies over the page; a tap on the page closes it.
+  main.addEventListener('click', (e) => {
+    if (sidebar.classList.contains('open') && !toggle.contains(e.target as Node))
+      sidebar.classList.remove('open');
+  });
+  app.className = 'app';
+  app.replaceChildren(h('a', { class: 'skip', href: '#content' }, t('s_skip')), sidebar, main);
 }
 
 async function route(): Promise<void> {
   cleanup?.();
   cleanup = null;
   if (!me) return;
+  drawNav(me);
+  content.replaceChildren(h('div', { class: 'loading', 'aria-busy': 'true' }, t('s_loading')));
   try {
     if (AREA === 'admin') {
-      await renderAdmin({ api, me, t, root, tab: /^#\/([a-z]+)$/.exec(location.hash)?.[1] ?? '' });
+      await renderAdmin({
+        api,
+        me,
+        t,
+        root: content,
+        tab: /^#\/([a-z]+)$/.exec(location.hash)?.[1] ?? '',
+      });
     } else if (AREA === 'dashboard') {
-      dash ??= { api, me, t, root, route: [], go };
-      dash.route = location.hash
-        .replace(/^#\/?/, '')
-        .split('/')
-        .filter((x) => x !== '');
+      dash ??= { api, me, t, root: content, route: [], go };
+      dash.route = hashParts();
       await renderDashboard(dash);
     } else {
-      const ctx: Ctx = { api, me, t, root, go };
+      const ctx: Ctx = { api, me, t, root: content, go };
       const m = /^#\/task\/([A-Za-z0-9_-]{1,64})$/.exec(location.hash);
       const sample = /^#\/sample\/([A-Za-z0-9_-]{1,64})$/.exec(location.hash);
       if (m?.[1]) cleanup = await renderTask(ctx, m[1]);
       else if (sample?.[1]) cleanup = await renderSample(ctx, sample[1]);
+      else if (location.hash === '#/quality' && me.staff_roles.includes('backoffice_lead'))
+        await renderQuality(ctx);
       else await renderQueue(ctx);
     }
   } catch (e) {
-    failed(e);
+    content.replaceChildren(
+      h(
+        'div',
+        { class: 'alert danger', role: 'alert' },
+        `${t('failed')}: ${e instanceof ApiProblem ? e.code : 'error'}`,
+      ),
+    );
   }
+  window.scrollTo(0, 0);
 }
 
+// ── Pages outside the shell: sign in, wrong kind of session, no role, home ───────────────────
 /** A failed sign-in comes back with `?e=<code>`; say what happened, then drop it from the URL. */
 const signInError = (() => {
   const e = new URLSearchParams(location.search).get('e');
@@ -175,8 +368,8 @@ const errorLine = () => {
   if (signInError === null) return null;
   const key = `e_${signInError}`;
   return h(
-    'p',
-    { class: 'flash error', role: 'alert' },
+    'div',
+    { class: 'alert danger', role: 'alert' },
     t(key) === key ? t('e_sign_in_failed') : t(key),
   );
 };
@@ -184,42 +377,53 @@ const errorLine = () => {
 const signInHref = (area: 'staff' | 'tenant', next: string) =>
   `/console/login?area=${area}&next=${next}`;
 
-/** A centred card for everything that is not the area itself: sign in, wrong kind of session, no role. */
-function gate(title: string, ...body: (Node | string | null)[]): void {
-  root.replaceChildren(
+function gateFrame(wide: boolean, ...body: (Node | null)[]): void {
+  app.className = 'gate-page';
+  app.replaceChildren(
     h(
-      'section',
-      { class: 'gate' },
-      h('h1', {}, title),
-      errorLine(),
-      ...body.filter((b): b is Node | string => b !== null),
+      'div',
+      { class: `gate-wrap${wide ? ' wide' : ''}` },
+      brand(),
+      h('section', { class: 'gate card' }, ...body.filter((b): b is Node => b !== null)),
+      h('div', { class: 'gate-foot' }, langButton(), me ? signOutButton() : null),
     ),
   );
 }
 
+function gate(title: string, lead: string, ...body: (Node | null)[]): void {
+  gateFrame(
+    false,
+    h('div', { class: 'gate-icon' }, icon(AREA_ICON[AREA as Place], 20)),
+    h('h1', {}, title),
+    h('p', { class: 'gate-lead' }, lead),
+    errorLine(),
+    h('div', { class: 'gate-actions' }, ...body),
+  );
+}
+
 function home(): void {
-  const card = (area: keyof typeof AREA_PATH, about: string) =>
+  const mine = areasOf(me);
+  const card = (area: Place, about: string) =>
     h(
-      'li',
-      {},
-      h('h2', {}, t(AREA_LABEL[area])),
-      h('p', {}, t(about)),
+      'a',
+      { class: 'area-card', href: AREA_PATH[area] },
+      h('span', { class: 'area-icon' }, icon(AREA_ICON[area], 18)),
       h(
-        'a',
-        { class: `button${areasOf(me).includes(area) ? ' primary' : ''}`, href: AREA_PATH[area] },
-        t('h_open'),
+        'span',
+        { class: 'area-text' },
+        h('strong', {}, t(AREA_LABEL[area])),
+        h('span', {}, t(about)),
       ),
+      mine.includes(area) ? h('span', { class: 'badge success' }, t('s_yours')) : null,
     );
-  root.replaceChildren(
+  gateFrame(
+    true,
+    h('h1', {}, t('h_title')),
+    h('p', { class: 'gate-lead' }, t('h_lead')),
+    errorLine(),
     h(
       'div',
-      { class: 'page-head' },
-      h('div', {}, h('h1', {}, t('h_title')), h('p', {}, t('h_lead'))),
-    ),
-    errorLine() ?? '',
-    h(
-      'ul',
-      { class: 'areas' },
+      { class: 'area-list' },
       card('dashboard', 'h_console'),
       card('admin', 'h_admin'),
       card('backoffice', 'h_backoffice'),
@@ -229,7 +433,6 @@ function home(): void {
 
 async function boot(): Promise<void> {
   me = await api.me().catch(() => null);
-  document.body.prepend(header(me));
   if (AREA === 'home') {
     home();
     return;
@@ -237,41 +440,28 @@ async function boot(): Promise<void> {
   const title = t(AREA_LABEL[AREA]);
   const wantStaff = AREA !== 'dashboard';
   const next = AREA_PATH[AREA];
+  const primary = (href: string, label: string) =>
+    h('a', { class: 'btn primary block', href }, label);
   if (!me) {
     gate(
       title,
-      h('p', { class: 'muted' }, t(wantStaff ? 'signInNote' : 'd_signInNote')),
-      h(
-        'a',
-        { class: 'button primary', href: signInHref(wantStaff ? 'staff' : 'tenant', next) },
-        t('signIn'),
-      ),
+      t(wantStaff ? 'signInNote' : 'd_signInNote'),
+      primary(signInHref(wantStaff ? 'staff' : 'tenant', next), t('signIn')),
     );
     return;
   }
   // Staff and customers sign in separately: say which kind this session is and offer the other.
   if (wantStaff && me.area !== 'staff') {
-    gate(
-      title,
-      h('p', {}, t('g_tenant_in_staff')),
-      h('a', { class: 'button primary', href: signInHref('staff', next) }, t('g_sign_in_staff')),
-    );
+    gate(title, t('g_tenant_in_staff'), primary(signInHref('staff', next), t('g_sign_in_staff')));
     return;
   }
   if (!wantStaff && me.area !== 'tenant') {
-    const mine = areasOf(me);
     gate(
       title,
-      h('p', {}, t('g_staff_in_console')),
-      h(
-        'div',
-        { class: 'row' },
-        h(
-          'a',
-          { class: 'button primary', href: signInHref('tenant', next) },
-          t('g_sign_in_member'),
-        ),
-        ...mine.map((a) => h('a', { class: 'button', href: AREA_PATH[a] }, t(AREA_LABEL[a]))),
+      t('g_staff_in_console'),
+      primary(signInHref('tenant', next), t('g_sign_in_member')),
+      ...areasOf(me).map((a) =>
+        h('a', { class: 'btn secondary block', href: AREA_PATH[a] }, t(AREA_LABEL[a])),
       ),
     );
     return;
@@ -279,23 +469,29 @@ async function boot(): Promise<void> {
   if (wantStaff) {
     const allowed = AREA === 'admin' ? ADMIN_ROLES : BACKOFFICE_ROLES;
     if (!me.staff_roles.some((r) => allowed.includes(r))) {
-      const isAdmin = me.staff_roles.includes('platform_admin');
       gate(
         title,
-        h('p', {}, t(AREA === 'admin' ? 'g_no_role_admin' : 'g_no_role_backoffice')),
+        t(AREA === 'admin' ? 'g_no_role_admin' : 'g_no_role_backoffice'),
         h(
-          'p',
-          { class: 'muted' },
-          `${t('g_your_roles')}: `,
-          h('code', {}, me.staff_roles.join(', ') || '–'),
+          'div',
+          { class: 'kv' },
+          h('span', {}, t('g_your_roles')),
+          h(
+            'div',
+            { class: 'tags' },
+            ...(me.staff_roles.length
+              ? me.staff_roles.map((r) => h('span', { class: 'tag' }, t(`role_${r}`)))
+              : ['–']),
+          ),
         ),
-        isAdmin
-          ? h('a', { class: 'button primary', href: '/admin#/staff' }, t('g_grant_roles'))
+        me.staff_roles.includes('platform_admin')
+          ? primary('/admin#/staff', t('g_grant_roles'))
           : h('p', { class: 'muted' }, t('g_ask_admin')),
       );
       return;
     }
   }
+  shell(me);
   window.addEventListener('hashchange', () => void route());
   await route();
 }

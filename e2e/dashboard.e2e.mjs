@@ -43,10 +43,18 @@ const shot = (n) => p.screenshot({ path: `e2e/.shots/${n}.png`, fullPage: true }
 const text = async (sel) =>
   (await p.locator(sel).allTextContents()).join(' | ').replace(/\s+/g, ' ');
 
+const toast = async () => {
+  await p.waitForSelector('.toast', { timeout: 4000 }).catch(() => undefined);
+  const t = (await p.locator('.toast').allTextContents()).join(' | ');
+  await p.evaluate(() => document.querySelectorAll('.toast').forEach((e) => e.remove()));
+  return t;
+};
+const drawer = () => p.locator('dialog.drawer[open] form');
+
 await p.goto(`${BASE}/console`);
-await p.waitForSelector('.stats');
+await p.waitForSelector('.kpi');
 step(`landing: ${p.url().split('#')[1]}`);
-step(`overview: ${await text('.stat')}`);
+step(`overview: ${await text('.kpi')}`);
 await shot('d1-overview');
 
 await p.goto(`${BASE}/console#/acme/sessions`);
@@ -58,44 +66,49 @@ step(`sessions show subject_ref: ${/ref-\d/.test(listText)}`);
 await shot('d2-sessions');
 
 await p.goto(`${BASE}/console#/acme/workflows`);
-await p.waitForSelector('form');
-await p.locator('input[name=name]').fill('Belgeli');
-await p.locator('select[name=mode]').selectOption('managed');
-await p.locator('input[name=doc_residence]').check();
-await p.locator('form button[type=submit]').click();
-await p.waitForTimeout(700);
-step(`workflow create: ${await text('p.flash')}`);
+await p.getByRole('button', { name: 'İş akışı oluştur' }).first().click();
+await drawer().locator('input[name=name]').fill('Belgeli');
+await drawer().locator('select[name=mode]').selectOption('managed');
+await drawer().locator('input[name=doc_residence]').check();
+await shot('d3a-new-workflow');
+await drawer().locator('button[type=submit]').click();
+step(`workflow create: ${await toast()}`);
+await p.waitForTimeout(300);
 step(`workflows: ${await text('tbody tr')}`);
-await p.locator('select[name=mode]').selectOption('auto');
-step(`auto asks for sentence: ${await p.locator('input[name=confirm]').isVisible()}`);
+await p.getByRole('button', { name: 'İş akışı oluştur' }).first().click();
+await drawer().locator('select[name=mode]').selectOption('auto');
+step(`auto asks for sentence: ${await drawer().locator('input[name=confirm]').isVisible()}`);
+await p.keyboard.press('Escape');
 await shot('d3-workflows');
 
 await p.goto(`${BASE}/console#/acme/developers`);
-await p.waitForSelector('form');
-await p.locator('input[name=url]').fill('https://hooks.example.test/kyc');
-await p.locator('form button[type=submit]').click();
-await p.waitForTimeout(700);
+await p.getByRole('button', { name: 'Uç nokta ekle' }).first().click();
+await drawer().locator('input[name=url]').fill('https://hooks.example.test/kyc');
+await drawer().locator('button[type=submit]').click();
+await toast();
+await p.waitForSelector('.alert.secret');
 step(`webhook secret shown: ${/whsec_/.test(await text('main'))}`);
 await shot('d4-developers');
 
 await p.goto(`${BASE}/console#/acme/plan`);
-await p.waitForSelector('.stats');
-step(`plan: ${await text('.stat')}`);
+await p.waitForSelector('.facts');
+step(`plan: ${await text('.facts')}`);
+await shot('d4b-plan');
 await p.goto(`${BASE}/console#/acme/team`);
 await p.waitForSelector('tbody tr');
 step(`team: ${await text('tbody tr')}`);
 
 await p.goto(`${BASE}/console#/acme/reviews`);
 await p.waitForSelector('tbody tr');
-await p.locator('a.button').first().click();
-await p.waitForSelector('select[name=outcome]');
+await p.locator('tbody a.btn').first().click();
+await p.waitForSelector('input[name=outcome]');
 await shot('d5-review');
 // The decision itself is not sent here: a session seeded in D1 has no Durable Object, so the
 // server could not finish it. test/dashboard.test.ts sends a decision through the cookie path.
-await p.locator('select[name=outcome]').selectOption('declined');
-await p.locator('form button[type=submit]').click();
+await p.locator('input[name=outcome][value=declined]').check();
+await p.locator('form.decision button[type=submit]').click();
 await p.waitForTimeout(300);
-step(`decline without reason: ${await text('form p[role=status]')}`);
+step(`decline without reason: ${await text('form.decision .alert.danger')}`);
 step(
   `review page shows identity heading: ${await p.getByRole('heading', { name: 'Kimlik bilgileri' }).count()}`,
 );
@@ -103,8 +116,9 @@ await shot('d6-after-review');
 
 // A customer session must not open the staff areas.
 await p.goto(`${BASE}/admin`);
-await p.waitForTimeout(800);
-step(`owner at /admin: ${await text('main')}`);
+await p.waitForSelector('.gate');
+step(`owner at /admin: ${await text('.gate')}`);
+await shot('d7-owner-admin-gate');
 
 console.log('\nPROBLEMS:\n' + (problems.length ? problems.join('\n') : 'none'));
 await browser.close();
@@ -113,10 +127,10 @@ const expected = [
   'landing: /acme/overview',
   'sessions rows: 4',
   'sessions show subject_ref: false',
-  'workflow create: Kaydedildi.',
+  'workflow create: Oluşturuldu',
   'auto asks for sentence: true',
   'webhook secret shown: true',
-  'decline without reason: Geçersiz alan: reason',
+  'decline without reason: Bir neden seçin.',
   'review page shows identity heading: 1',
   'owner at /admin: YönetimKurum üyesi olarak giriş yaptınız.',
 ];

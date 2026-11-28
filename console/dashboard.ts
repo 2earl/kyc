@@ -1,3 +1,18 @@
+import {
+  Activity,
+  CircleCheck,
+  ClipboardCheck,
+  Clock,
+  Copy,
+  Download,
+  Gauge,
+  Plus,
+  Receipt,
+  ScanFace,
+  Users,
+  Webhook,
+  Workflow,
+} from 'lucide';
 import { type Api, ApiProblem, type Me } from './api';
 import { h } from './dom';
 import type { T } from './i18n';
@@ -15,6 +30,24 @@ import {
   webhookBody,
   workflowBody,
 } from './logic';
+import {
+  badge,
+  button,
+  card,
+  choiceCards,
+  dataTable,
+  drawer,
+  emptyState,
+  errorText,
+  facts,
+  field,
+  icon,
+  kpi,
+  linkButton,
+  pageHeader,
+  toast,
+  twoLine,
+} from './ui';
 
 export interface DashCtx {
   api: Api;
@@ -24,7 +57,8 @@ export interface DashCtx {
   /** `#/<tenant>/<tab>[/<id>]` split into parts. */
   route: string[];
   go: (hash: string) => void;
-  flash?: { ok: boolean; text: string } | undefined;
+  /** A webhook signing secret, shown once on the next draw and then forgotten. */
+  secret?: string | undefined;
 }
 
 /** Identity keys with a translated label; anything else is shown by its key. */
@@ -32,42 +66,37 @@ const LABELS: Record<string, string> = {
   tckn: 'tckn',
   surname: 'surname',
   given_names: 'givenNames',
+  birth_date: 'f_birth_date',
+  expiry_date: 'f_expiry_date',
+  document_number: 'f_document_number',
 };
 const date = (iso: string | null) => (iso === null ? '–' : iso.slice(0, 16).replace('T', ' '));
 const fail = (t: T, e: unknown) => `${t('failed')}: ${e instanceof ApiProblem ? e.code : 'error'}`;
+const stateTone = (s: string) =>
+  s === 'approved' || s === 'completed'
+    ? 'success'
+    : s === 'declined' || s === 'failed' || s === 'expired'
+      ? 'danger'
+      : s === 'in_review' || s === 'review' || s === 'pending'
+        ? 'warning'
+        : 'neutral';
 
-function table(head: string[], rows: (Node | string)[][], empty: string): HTMLElement {
-  if (rows.length === 0) return h('div', { class: 'empty' }, h('strong', {}, empty));
-  return h(
-    'table',
-    {},
-    h('thead', {}, h('tr', {}, ...head.map((c) => h('th', {}, c)))),
-    h('tbody', {}, ...rows.map((r) => h('tr', {}, ...r.map((c) => h('td', {}, c))))),
-  );
-}
-const field = (label: string, input: HTMLElement) => h('label', {}, label, input);
-const stat = (label: string, value: string) =>
-  h('div', { class: 'stat' }, h('span', { class: 'muted' }, label), h('strong', {}, value));
-
-function send(
+async function run(
   ctx: DashCtx,
-  out: HTMLElement,
   made: Made,
   call: (b: Record<string, unknown>) => Promise<unknown>,
   after: (res: unknown) => void,
-): void {
-  if (!made.ok) {
-    out.className = 'error';
-    out.textContent = `${ctx.t('a_invalid')}: ${made.error}`;
-    return;
+): Promise<string | null> {
+  if (!made.ok) return errorText(ctx.t, made.error);
+  try {
+    after(await call(made.body));
+    return null;
+  } catch (e) {
+    return fail(ctx.t, e);
   }
-  call(made.body).then(after, (e: unknown) => {
-    out.className = 'error';
-    out.textContent = fail(ctx.t, e);
-  });
 }
 
-// ── Tabs ─────────────────────────────────────────────────────────────────────────────────────
+// ── Overview ─────────────────────────────────────────────────────────────────────────────────
 interface Overview {
   started: number;
   by_state: Record<string, number>;
@@ -76,31 +105,68 @@ interface Overview {
   median_completion_s: number | null;
   open_reviews: number;
 }
+
+/** A horizontal breakdown: one bar per key, length by share of the total. */
+function breakdown(t: T, rec: Record<string, number>, prefix: string): HTMLElement {
+  const rows = Object.entries(rec).sort((a, b) => b[1] - a[1]);
+  const total = rows.reduce((s, [, n]) => s + n, 0);
+  if (total === 0) return h('p', { class: 'muted pad' }, t('d_no_data'));
+  return h(
+    'ul',
+    { class: 'bars' },
+    ...rows.map(([k, n]) => {
+      const share = Math.round((n / total) * 100);
+      const bar = h('span', { class: `bar-fill ${stateTone(k)}` });
+      bar.style.width = `${Math.max(share, 2)}%`;
+      return h(
+        'li',
+        {},
+        h('span', { class: 'bar-label' }, t(`${prefix}${k}`)),
+        h('span', { class: 'bar-track' }, bar),
+        h(
+          'span',
+          { class: 'bar-value num' },
+          `${n}`,
+          h('span', { class: 'muted' }, ` · %${share}`),
+        ),
+      );
+    }),
+  );
+}
+
 async function overview(ctx: DashCtx, base: string): Promise<Node[]> {
   const { t } = ctx;
   const o = await ctx.api.get<Overview>(`${base}/overview`);
   const dur = duration(o.median_completion_s);
-  const kv = (rec: Record<string, number>, prefix: string) =>
-    Object.entries(rec)
-      .map(([k, n]) => `${t(`${prefix}${k}`)}: ${String(n)}`)
-      .join(' · ') || '–';
+  const tenant = ctx.route[0] ?? '';
   return [
+    pageHeader({ title: t('d_overview'), subtitle: t('d_lead_overview') }),
     h(
       'div',
-      { class: 'stats' },
-      stat(t('d_started'), String(o.started)),
-      stat(t('d_approvalRate'), percent(o.approval_rate)),
-      stat(
+      { class: 'kpis' },
+      kpi(t('d_started'), String(o.started), ScanFace, t('d_30d')),
+      kpi(t('d_approvalRate'), percent(o.approval_rate), CircleCheck),
+      kpi(
         t('d_median'),
         dur.length === 0 ? '–' : dur.map((d) => `${String(d.n)} ${t(`u_${d.unit}`)}`).join(' '),
+        Clock,
       ),
-      stat(t('d_openReviews'), String(o.open_reviews)),
+      kpi(t('d_openReviews'), String(o.open_reviews), ClipboardCheck),
     ),
-    h('p', {}, h('span', { class: 'muted' }, `${t('d_byState')}: `), kv(o.by_state, 'st_')),
-    h('p', {}, h('span', { class: 'muted' }, `${t('d_byDecision')}: `), kv(o.by_decision, 'dec_')),
+    h(
+      'div',
+      { class: 'grid-cards' },
+      card(
+        t('d_byState'),
+        [breakdown(t, o.by_state, 'st_')],
+        [linkButton(t('d_sessions'), `#/${tenant}/sessions`, { kind: 'ghost' })],
+      ),
+      card(t('d_byDecision'), [breakdown(t, o.by_decision, 'dec_')]),
+    ),
   ];
 }
 
+// ── Sessions ─────────────────────────────────────────────────────────────────────────────────
 interface SessionItem {
   id: string;
   state: string;
@@ -111,7 +177,7 @@ interface SessionItem {
 async function sessionsTab(ctx: DashCtx, base: string): Promise<Node[]> {
   const { t } = ctx;
   const body = h('tbody');
-  const more = h('button', { type: 'button' }, t('d_more'));
+  const more = button(t('d_more'), { kind: 'secondary' });
   const load = async (cursor: string | null) => {
     const r = await ctx.api.get<{ data: SessionItem[]; next_cursor: string | null }>(
       `${base}/sessions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`,
@@ -123,36 +189,58 @@ async function sessionsTab(ctx: DashCtx, base: string): Promise<Node[]> {
         h(
           'tr',
           {},
-          h('td', {}, h('code', {}, s.id)),
-          h('td', {}, t(`st_${s.state}`)),
-          h('td', {}, s.decision === null ? '–' : t(`dec_${s.decision}`)),
-          h('td', {}, date(s.created_at)),
+          h('td', {}, h('span', { class: 'mono' }, s.id)),
+          h('td', {}, badge(t(`st_${s.state}`), stateTone(s.state))),
+          h(
+            'td',
+            {},
+            s.decision === null
+              ? h('span', { class: 'muted' }, '–')
+              : badge(t(`dec_${s.decision}`), stateTone(s.decision), false),
+          ),
+          h('td', {}, h('span', { class: 'mono muted' }, s.workflow_id)),
+          h('td', {}, h('span', { class: 'mono' }, date(s.created_at))),
         ),
       );
     more.hidden = r.next_cursor === null;
     more.onclick = () => void load(r.next_cursor);
+    return r.data.length;
   };
-  await load(null);
+  const n = await load(null);
+  const head = pageHeader({ title: t('d_sessions'), subtitle: t('d_lead_sessions') });
+  if (n === 0)
+    return [
+      head,
+      emptyState({ icon: ScanFace, title: t('d_no_sessions'), text: t('d_no_sessions_hint') }),
+    ];
   return [
-    h('p', { class: 'muted' }, t('d_noPersonal')),
+    head,
+    h('div', { class: 'alert info' }, t('d_noPersonal')),
     h(
-      'table',
-      {},
+      'div',
+      { class: 'table-card' },
       h(
-        'thead',
-        {},
+        'table',
+        { class: 'data' },
         h(
-          'tr',
+          'thead',
           {},
-          ...[t('d_id'), t('d_state'), t('d_decision'), t('d_created')].map((x) => h('th', {}, x)),
+          h(
+            'tr',
+            {},
+            ...[t('d_id'), t('d_state'), t('d_decision'), t('d_workflow'), t('d_created')].map(
+              (x) => h('th', {}, x),
+            ),
+          ),
         ),
+        body,
       ),
-      body,
     ),
-    more,
+    h('div', { class: 'more' }, more),
   ];
 }
 
+// ── Reviews ──────────────────────────────────────────────────────────────────────────────────
 interface ReviewDetail {
   session: { id: string; checks: { kind: string; status: string; reasons: string[] }[] };
   identity: Record<string, unknown> | null;
@@ -167,29 +255,38 @@ async function reviewsTab(ctx: DashCtx, base: string, id: string | undefined): P
       `${base}/reviews/queue`,
     );
     return [
-      table(
-        [t('d_id'), t('d_waiting'), ''],
+      pageHeader({ title: t('d_reviews'), subtitle: t('d_lead_reviews') }),
+      dataTable(
+        [{ label: t('d_id') }, { label: t('d_waiting') }, { label: '', align: 'right' }],
         q.data.map((r) => [
-          h('code', {}, r.session_id),
-          date(r.waiting_since),
-          h('a', { class: 'button', href: `#/${tenant}/reviews/${r.session_id}` }, t('d_open')),
+          h('span', { class: 'mono' }, r.session_id),
+          h('span', { class: 'sla' }, icon(Clock, 14), date(r.waiting_since)),
+          linkButton(t('d_open'), `#/${tenant}/reviews/${r.session_id}`, { kind: 'primary' }),
         ]),
-        t('empty'),
+        emptyState({ icon: CircleCheck, title: t('empty'), text: t('d_reviews_empty') }),
       ),
     ];
   }
   const d = await api.get<ReviewDetail>(`${base}/reviews/${encodeURIComponent(id)}`);
   const urls: string[] = [];
-  const images = h('div', { class: 'images' });
+  const images = h('div', { class: 'evidence-grid' });
   for (const e of d.evidence) {
     try {
       const u = await api.fileUrl(`${base}/reviews/${id}/evidence/${e.id}`, 'image/jpeg');
       urls.push(u);
-      images.append(h('img', { class: 'evidence', src: u, alt: e.kind }));
+      images.append(
+        h(
+          'figure',
+          { class: 'evidence' },
+          h('img', { src: u, alt: e.kind }),
+          h('figcaption', {}, t(`ev_${e.kind}`) === `ev_${e.kind}` ? e.kind : t(`ev_${e.kind}`)),
+        ),
+      );
     } catch {
       images.append(h('p', { class: 'muted' }, `${e.kind}: –`));
     }
   }
+  if (d.evidence.length === 0) images.append(h('p', { class: 'muted' }, t('d_no_images')));
   // Object URLs hold decrypted images; drop them as soon as the page changes.
   window.addEventListener(
     'hashchange',
@@ -198,113 +295,143 @@ async function reviewsTab(ctx: DashCtx, base: string, id: string | undefined): P
     },
     { once: true },
   );
-  const facts = (o: Record<string, unknown> | null) =>
+  const factsOf = (o: Record<string, unknown> | null) =>
     o === null
       ? h('p', { class: 'muted' }, '–')
-      : h(
-          'dl',
-          {},
-          ...Object.entries(o).flatMap(([k, v]) => [
-            h('dt', {}, LABELS[k] ? t(LABELS[k]) : k),
-            h('dd', {}, typeof v === 'string' || typeof v === 'number' ? String(v) : '–'),
+      : facts(
+          Object.entries(o).map(([k, v]) => [
+            LABELS[k] ? t(LABELS[k]) : k,
+            typeof v === 'string' || typeof v === 'number' ? String(v) : '–',
           ]),
         );
-  const outcome = h(
-    'select',
-    { name: 'outcome' },
-    h('option', { value: '' }, '—'),
-    h('option', { value: 'approved' }, t('outcome_approved')),
-    h('option', { value: 'declined' }, t('outcome_declined')),
-    h('option', { value: 'retry' }, t('d_retry')),
-  );
+  let outcome = '';
   const reason = h(
     'select',
     { name: 'reason' },
-    h('option', { value: '' }, '—'),
+    h('option', { value: '' }, t('q_choose')),
     ...DECLINE_REASONS.map((r) => h('option', { value: r }, t(`r_${r}`))),
   );
+  const reasonRow = field(t('reason'), reason);
+  reasonRow.hidden = true;
   const note = h('textarea', { name: 'note', rows: '3', maxlength: '1000' });
-  const msg = h('p', { role: 'status' });
+  const out = h('div', { class: 'alert danger', role: 'alert', hidden: true });
+  const submit = button(t('submit'), { kind: 'primary', type: 'submit' });
+  submit.classList.add('block');
+  const tone = (s: string) =>
+    s === 'pass'
+      ? 'success'
+      : s === 'fail'
+        ? 'danger'
+        : s === 'inconclusive'
+          ? 'warning'
+          : 'neutral';
   return [
+    pageHeader({
+      title: t('d_review_case'),
+      back: { href: `#/${tenant}/reviews`, label: t('d_reviews') },
+      meta: [h('span', { class: 'mono muted' }, d.session.id)],
+    }),
     h(
       'div',
-      { class: 'page-head' },
+      { class: 'case' },
       h(
         'div',
-        {},
-        h('a', { href: `#/${tenant}/reviews` }, `← ${t('back')}`),
-        h('h1', {}, t('d_reviews')),
-      ),
-    ),
-    h(
-      'div',
-      { class: 'task-layout' },
-      h(
-        'div',
-        { class: 'card' },
-        h('h2', {}, t('evidence')),
-        images,
-        h('h2', {}, t('checks')),
-        table(
-          ['', t('d_state'), t('reason')],
-          d.session.checks.map((c) => [c.kind, c.status, c.reasons.join(', ') || '–']),
-          '–',
-        ),
+        { class: 'case-main' },
+        card(t('evidence'), [images]),
+        card(t('checks'), [
+          dataTable(
+            [{ label: t('checks') }, { label: t('d_state') }, { label: t('reason') }],
+            d.session.checks.map((c) => [
+              c.kind,
+              badge(c.status, tone(c.status)),
+              c.reasons.join(', ') || '–',
+            ]),
+            h('p', { class: 'muted pad' }, '–'),
+          ),
+        ]),
       ),
       h(
         'aside',
-        { class: 'task-side' },
-        h('section', { class: 'person' }, h('h3', {}, t('d_identity')), facts(d.identity)),
-        h('section', { class: 'person' }, h('h3', {}, t('d_expected')), facts(d.expected)),
+        { class: 'case-side' },
+        card(t('d_identity'), [factsOf(d.identity)]),
+        card(t('d_expected'), [factsOf(d.expected)]),
         h(
-          'form',
-          {
-            class: 'form',
-            onsubmit: (e) => {
-              e.preventDefault();
-              const o = outcome.value;
-              const made: Made =
-                o === ''
-                  ? { ok: false, error: 'outcome' }
-                  : o === 'declined' && reason.value === ''
-                    ? { ok: false, error: 'reason' }
-                    : {
-                        ok: true,
-                        body: {
-                          outcome: o,
-                          ...(o === 'declined' ? { reason: reason.value } : {}),
-                          ...(note.value.trim() === '' ? {} : { note: note.value.trim() }),
-                        },
-                      };
-              send(
-                ctx,
-                msg,
-                made,
-                (b) => api.post(`${base}/reviews/${encodeURIComponent(id)}/decision`, b),
-                (res) => {
-                  const st = (res as { status?: string }).status;
-                  ctx.flash = {
-                    ok: true,
-                    text:
+          'section',
+          { class: 'card sticky' },
+          h('header', { class: 'card-head' }, h('h2', {}, t('decision'))),
+          h(
+            'form',
+            {
+              class: 'card-body decision',
+              onsubmit: (e) => {
+                e.preventDefault();
+                out.hidden = true;
+                const made: Made =
+                  outcome === ''
+                    ? { ok: false, error: 'outcome' }
+                    : outcome === 'declined' && reason.value === ''
+                      ? { ok: false, error: 'reason' }
+                      : {
+                          ok: true,
+                          body: {
+                            outcome,
+                            ...(outcome === 'declined' ? { reason: reason.value } : {}),
+                            ...(note.value.trim() === '' ? {} : { note: note.value.trim() }),
+                          },
+                        };
+                void run(
+                  ctx,
+                  made,
+                  (b) => api.post(`${base}/reviews/${encodeURIComponent(id)}/decision`, b),
+                  (res) => {
+                    const st = (res as { status?: string }).status;
+                    toast(
                       st === 'awaiting_second_reviewer' ? t('d_awaitingSecond') : t('sent_decided'),
-                  };
-                  ctx.go(`#/${tenant}/reviews`);
-                },
-              );
+                    );
+                    ctx.go(`#/${tenant}/reviews`);
+                  },
+                ).then((err) => {
+                  if (err !== null) {
+                    out.textContent = err;
+                    out.hidden = false;
+                  }
+                });
+              },
             },
-          },
-          h('h2', {}, t('decision')),
-          field(t('decision'), outcome),
-          field(t('reason'), reason),
-          field(t('d_note'), note),
-          h('button', { type: 'submit' }, t('submit')),
-          msg,
+            choiceCards(
+              'outcome',
+              [
+                {
+                  value: 'approved',
+                  label: t('outcome_approved'),
+                  hint: t('q_hint_approved'),
+                  tone: 'success',
+                },
+                {
+                  value: 'declined',
+                  label: t('outcome_declined'),
+                  hint: t('q_hint_declined'),
+                  tone: 'danger',
+                },
+                { value: 'retry', label: t('d_retry'), hint: t('d_retry_hint'), tone: 'warning' },
+              ],
+              (o) => {
+                outcome = o;
+                reasonRow.hidden = o !== 'declined';
+              },
+            ),
+            reasonRow,
+            field(t('d_note'), note, t('d_note_hint')),
+            out,
+            submit,
+          ),
         ),
       ),
     ),
   ];
 }
 
+// ── Workflows ────────────────────────────────────────────────────────────────────────────────
 interface Workflow {
   id: string;
   name: string;
@@ -328,93 +455,113 @@ async function workflowsTab(ctx: DashCtx, base: string, redraw: () => void): Pro
     planLimits(ctx, base),
   ]);
   const docName = (d: string) => t(`doc_${d}`);
-  const name = h('input', { type: 'text', name: 'name', maxlength: '80' });
-  const level = h(
-    'select',
-    { name: 'level' },
-    ...levelsUpTo(plan?.max_level ?? 'AL1').map((l) => h('option', { value: l }, l)),
-  );
-  const modes = plan ? plan.review_modes : ['auto', 'tenant'];
-  const mode = h(
-    'select',
-    { name: 'mode' },
-    ...modes.map((m) => h('option', { value: m }, t(`d_mode_${m}`))),
-  );
-  const docs = (plan?.documents ?? []).map((d) => ({
-    d,
-    box: h('input', { type: 'checkbox', name: `doc_${d}` }),
-  }));
-  const confirm = h('input', { type: 'text', name: 'confirm', autocomplete: 'off' });
-  const confirmRow = h(
-    'label',
-    {},
-    h('span', {}, t('d_confirmAuto'), ' ', h('code', {}, AUTO_CONFIRMATION)),
-    confirm,
-  );
-  const sync = () => {
-    confirmRow.hidden = mode.value !== 'auto';
-  };
-  mode.addEventListener('change', sync);
-  sync();
-  const msg = h('p', { role: 'status' });
-  return [
-    table(
-      [t('d_name'), t('d_level'), t('d_mode'), t('d_documents')],
-      list.data.map((w) => [
-        w.is_default ? `${w.name} (${t('d_default')})` : w.name,
-        w.required_level,
-        t(`d_mode_${w.review_mode}`),
-        w.documents.map(docName).join(', ') || '–',
-      ]),
-      t('a_none'),
-    ),
-    ...(plan ? [] : [h('p', { class: 'muted' }, t('d_noPlan'))]),
-    h(
-      'form',
-      {
-        class: 'form',
-        onsubmit: (e) => {
-          e.preventDefault();
-          send(
-            ctx,
-            msg,
-            workflowBody(
-              {
-                name: name.value,
-                level: level.value,
-                mode: mode.value,
-                documents: docs.filter((x) => x.box.checked).map((x) => x.d),
-                confirm: confirm.value,
-              },
-              plan,
+  const create = () => {
+    const name = h('input', { type: 'text', name: 'name', maxlength: '80' });
+    const level = h(
+      'select',
+      { name: 'level' },
+      ...levelsUpTo(plan?.max_level ?? 'AL1').map((l) => h('option', { value: l }, l)),
+    );
+    const modes = plan ? plan.review_modes : ['auto', 'tenant'];
+    const mode = h(
+      'select',
+      { name: 'mode' },
+      ...modes.map((m) => h('option', { value: m }, t(`d_mode_${m}`))),
+    );
+    const docs = (plan?.documents ?? []).map((d) => {
+      const box = h('input', { type: 'checkbox', name: `doc_${d}` });
+      return { d, box, el: h('label', { class: 'check' }, box, h('span', {}, docName(d))) };
+    });
+    const confirm = h('input', { type: 'text', name: 'confirm', autocomplete: 'off' });
+    const confirmRow = field(t('d_confirmAuto'), confirm, `“${AUTO_CONFIRMATION}”`);
+    const sync = () => {
+      confirmRow.hidden = mode.value !== 'auto';
+    };
+    mode.addEventListener('change', sync);
+    sync();
+    drawer({
+      title: t('d_new_workflow'),
+      description: t('d_new_workflow_hint'),
+      body: [
+        field(t('d_name'), name),
+        h(
+          'div',
+          { class: 'grid-2' },
+          field(t('d_level'), level),
+          field(t('d_mode'), mode, t('d_mode_hint')),
+        ),
+        docs.length === 0
+          ? null
+          : h(
+              'fieldset',
+              { class: 'group' },
+              h('legend', {}, t('d_documents')),
+              ...docs.map((x) => x.el),
             ),
-            (b) => api.post(`${base}/workflows`, b),
-            () => {
-              ctx.flash = { ok: true, text: t('a_saved') };
-              redraw();
+        confirmRow,
+      ],
+      submitLabel: t('a_create'),
+      cancelLabel: t('cancel'),
+      onSubmit: () =>
+        run(
+          ctx,
+          workflowBody(
+            {
+              name: name.value,
+              level: level.value,
+              mode: mode.value,
+              documents: docs.filter((x) => x.box.checked).map((x) => x.d),
+              confirm: confirm.value,
             },
-          );
-        },
-      },
-      h('h2', {}, t('a_create')),
-      field(t('d_name'), name),
-      field(t('d_level'), level),
-      field(t('d_mode'), mode),
-      docs.length === 0
-        ? null
-        : h(
-            'fieldset',
-            {},
-            h('legend', {}, t('d_documents')),
-            ...docs.map((x) => h('label', {}, x.box, docName(x.d))),
+            plan,
           ),
-      confirmRow,
-      h('button', { type: 'submit' }, t('a_create')),
-      msg,
+          (b) => api.post(`${base}/workflows`, b),
+          () => {
+            toast(t('a_created'));
+            redraw();
+          },
+        ),
+    });
+  };
+  const add = () => button(t('d_new_workflow'), { kind: 'primary', icon: Plus, onClick: create });
+  return [
+    pageHeader({ title: t('d_workflows'), subtitle: t('d_lead_workflows'), actions: [add()] }),
+    ...(plan ? [] : [h('div', { class: 'alert warning' }, t('d_noPlan'))]),
+    dataTable(
+      [
+        { label: t('d_name') },
+        { label: t('d_level') },
+        { label: t('d_mode') },
+        { label: t('d_documents') },
+      ],
+      list.data.map((w) => [
+        h(
+          'div',
+          { class: 'tags' },
+          twoLine(w.name, w.id),
+          w.is_default ? badge(t('d_default'), 'info', false) : null,
+        ),
+        h('span', { class: 'mono' }, w.required_level),
+        t(`d_mode_${w.review_mode}`),
+        w.documents.length === 0
+          ? h('span', { class: 'muted' }, '–')
+          : h(
+              'div',
+              { class: 'tags' },
+              ...w.documents.map((d) => h('span', { class: 'tag' }, docName(d))),
+            ),
+      ]),
+      emptyState({
+        icon: Workflow,
+        title: t('a_none'),
+        text: t('d_workflows_empty'),
+        action: add(),
+      }),
     ),
   ];
 }
 
+// ── Developers ───────────────────────────────────────────────────────────────────────────────
 interface Endpoint {
   id: string;
   url: string;
@@ -433,120 +580,170 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
   const { t, api } = ctx;
   const list = await api.get<{ data: Endpoint[] }>(`${base}/webhook-endpoints`);
   const deliveries = h('div');
-  const showDeliveries = async (id: string) => {
+  const showDeliveries = async (w: Endpoint) => {
     try {
       const d = await api.get<{ data: Delivery[] }>(
-        `${base}/webhook-endpoints/${encodeURIComponent(id)}/deliveries`,
+        `${base}/webhook-endpoints/${encodeURIComponent(w.id)}/deliveries`,
       );
       deliveries.replaceChildren(
-        h('h2', {}, t('d_deliveries')),
-        table(
-          [t('d_created'), t('d_events'), t('d_attempt'), t('d_state'), t('d_code')],
-          d.data.map((x) => [
-            new Date(x.created_at * 1000).toISOString().slice(0, 16).replace('T', ' '),
-            x.type,
-            String(x.attempt),
-            x.status,
-            x.response_code === null ? '–' : String(x.response_code),
-          ]),
-          t('a_none'),
-        ),
+        card(`${t('d_deliveries')} · ${w.url}`, [
+          d.data.length === 0
+            ? h('p', { class: 'muted pad' }, t('a_none'))
+            : dataTable(
+                [
+                  { label: t('d_created') },
+                  { label: t('d_events') },
+                  { label: t('d_attempt'), align: 'right' },
+                  { label: t('d_state') },
+                  { label: t('d_code'), align: 'right' },
+                ],
+                d.data.map((x) => [
+                  h(
+                    'span',
+                    { class: 'mono' },
+                    new Date(x.created_at * 1000).toISOString().slice(0, 16).replace('T', ' '),
+                  ),
+                  h('span', { class: 'mono' }, x.type),
+                  String(x.attempt),
+                  badge(
+                    x.status,
+                    x.status === 'delivered'
+                      ? 'success'
+                      : x.status === 'failed'
+                        ? 'danger'
+                        : 'neutral',
+                  ),
+                  x.response_code === null ? '–' : String(x.response_code),
+                ]),
+                h('span'),
+              ),
+        ]),
       );
+      deliveries.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } catch (e) {
-      deliveries.replaceChildren(h('p', { class: 'error' }, fail(t, e)));
+      toast(fail(t, e), 'danger');
     }
   };
-  const url = h('input', { type: 'text', name: 'url', placeholder: 'https://' });
-  const boxes = WEBHOOK_EVENTS.map((ev) => ({
-    ev,
-    box: h('input', { type: 'checkbox', name: ev, checked: true }),
-  }));
-  const msg = h('p', { role: 'status' });
-  const secret = h('div');
-  return [
-    h('h2', {}, t('d_webhooks')),
-    table(
-      [t('d_url'), t('d_events'), t('d_state'), ''],
-      list.data.map((w) => [
-        h('code', {}, w.url),
-        w.events.join(', '),
-        w.status,
+  const create = () => {
+    const url = h('input', { type: 'url', name: 'url', placeholder: 'https://' });
+    const boxes = WEBHOOK_EVENTS.map((ev) => {
+      const box = h('input', { type: 'checkbox', name: ev, checked: true });
+      return { ev, box, el: h('label', { class: 'check' }, box, h('span', { class: 'mono' }, ev)) };
+    });
+    drawer({
+      title: t('d_new_endpoint'),
+      description: t('d_new_endpoint_hint'),
+      body: [
+        field(t('d_url'), url),
         h(
-          'button',
-          { type: 'button', onclick: () => void showDeliveries(w.id) },
-          t('d_deliveries'),
+          'fieldset',
+          { class: 'group' },
+          h('legend', {}, t('d_events')),
+          ...boxes.map((b) => b.el),
         ),
+      ],
+      submitLabel: t('a_create'),
+      cancelLabel: t('cancel'),
+      onSubmit: () =>
+        run(
+          ctx,
+          webhookBody(
+            url.value,
+            boxes.filter((b) => b.box.checked).map((b) => b.ev),
+          ),
+          (b) => api.post(`${base}/webhook-endpoints`, b),
+          (res) => {
+            ctx.secret = (res as { secret?: string }).secret ?? '';
+            toast(t('a_created'));
+            redraw();
+          },
+        ),
+    });
+  };
+  // Shown once, then forgotten: the next draw has no secret to show.
+  const secret = ctx.secret;
+  ctx.secret = undefined;
+  const add = () => button(t('d_new_endpoint'), { kind: 'primary', icon: Plus, onClick: create });
+  return [
+    pageHeader({ title: t('d_developers'), subtitle: t('d_lead_developers'), actions: [add()] }),
+    ...(secret
+      ? [
+          h(
+            'div',
+            { class: 'alert warning secret' },
+            h('strong', {}, t('d_secretOnce')),
+            h(
+              'div',
+              { class: 'copy-row' },
+              h('code', { class: 'id-number' }, secret),
+              button(t('copy'), {
+                kind: 'secondary',
+                icon: Copy,
+                onClick: () =>
+                  void navigator.clipboard.writeText(secret).then(() => toast(t('copied'))),
+              }),
+            ),
+          ),
+        ]
+      : []),
+    dataTable(
+      [
+        { label: t('d_url') },
+        { label: t('d_events') },
+        { label: t('d_state') },
+        { label: '', align: 'right' },
+      ],
+      list.data.map((w) => [
+        h('span', { class: 'mono' }, w.url),
+        h('div', { class: 'tags' }, ...w.events.map((e) => h('span', { class: 'tag mono' }, e))),
+        badge(w.status, w.status === 'active' ? 'success' : 'neutral'),
+        button(t('d_deliveries'), {
+          kind: 'ghost',
+          icon: Activity,
+          onClick: () => void showDeliveries(w),
+        }),
       ]),
-      t('a_none'),
+      emptyState({
+        icon: Webhook,
+        title: t('d_no_endpoints'),
+        text: t('d_no_endpoints_hint'),
+        action: add(),
+      }),
     ),
     deliveries,
-    secret,
-    h(
-      'form',
-      {
-        class: 'form',
-        onsubmit: (e) => {
-          e.preventDefault();
-          send(
-            ctx,
-            msg,
-            webhookBody(
-              url.value,
-              boxes.filter((b) => b.box.checked).map((b) => b.ev),
-            ),
-            (b) => api.post(`${base}/webhook-endpoints`, b),
-            (res) => {
-              // Shown once and never stored in the page after the next redraw.
-              const s = (res as { secret?: string }).secret ?? '';
-              msg.className = 'ok';
-              msg.textContent = t('a_saved');
-              secret.replaceChildren(
-                h(
-                  'p',
-                  { class: 'flash', role: 'status' },
-                  t('d_secretOnce'),
-                  ' ',
-                  h('code', {}, s),
-                ),
-                h('button', { type: 'button', onclick: redraw }, t('refresh')),
-              );
-            },
-          );
-        },
-      },
-      h('h2', {}, t('a_create')),
-      field(t('d_url'), url),
-      h(
-        'fieldset',
-        {},
-        h('legend', {}, t('d_events')),
-        ...boxes.map((b) => h('label', {}, b.box, b.ev)),
-      ),
-      h('button', { type: 'submit' }, t('a_create')),
-      msg,
-    ),
   ];
 }
 
+// ── Team ─────────────────────────────────────────────────────────────────────────────────────
 async function teamTab(ctx: DashCtx, base: string): Promise<Node[]> {
   const { t } = ctx;
   const r = await ctx.api.get<{ data: { user_id: string; role: string; created_at: number }[] }>(
     `${base}/members`,
   );
   return [
-    table(
-      [t('a_userId'), t('d_role'), t('d_since')],
+    pageHeader({ title: t('d_team'), subtitle: t('d_lead_team') }),
+    dataTable(
+      [{ label: t('a_userId') }, { label: t('d_role') }, { label: t('d_since') }],
       r.data.map((m) => [
-        m.user_id,
-        m.role,
-        new Date(m.created_at * 1000).toISOString().slice(0, 10),
+        h('span', { class: 'mono' }, m.user_id),
+        h(
+          'span',
+          { class: 'tag' },
+          t(`d_role_${m.role}`) === `d_role_${m.role}` ? m.role : t(`d_role_${m.role}`),
+        ),
+        h(
+          'span',
+          { class: 'mono muted' },
+          new Date(m.created_at * 1000).toISOString().slice(0, 10),
+        ),
       ]),
-      t('a_none'),
+      emptyState({ icon: Users, title: t('a_none') }),
     ),
-    h('p', { class: 'muted' }, t('d_teamNote')),
+    h('p', { class: 'muted note' }, t('d_teamNote')),
   ];
 }
 
+// ── Plan and statements ──────────────────────────────────────────────────────────────────────
 interface PlanView {
   plan: { code: string; version: number; name: string };
   monthly_fee_minor: number;
@@ -571,54 +768,90 @@ async function planTab(ctx: DashCtx, base: string): Promise<Node[]> {
     if (!(e instanceof ApiProblem && e.code === 'no_subscription')) throw e;
   }
   const st = await api.get<{ data: Statement[] }>(`${base}/statements`);
+  const usage = (p: PlanView) => {
+    const share =
+      p.included_sessions === 0 ? 0 : Math.round((p.sessions_started / p.included_sessions) * 100);
+    const fill = h('span', {
+      class: `bar-fill ${share >= 100 ? 'danger' : share >= 80 ? 'warning' : 'info'}`,
+    });
+    fill.style.width = `${Math.min(100, Math.max(share, 2))}%`;
+    return h(
+      'div',
+      { class: 'usage' },
+      h(
+        'div',
+        { class: 'usage-head' },
+        h('span', {}, `${t('d_used')} · ${p.period}`),
+        h(
+          'strong',
+          { class: 'num' },
+          `${p.sessions_started} / ${p.included_sessions}`,
+          h('span', { class: 'muted' }, ` · %${share}`),
+        ),
+      ),
+      h('span', { class: 'bar-track tall' }, fill),
+      h('p', { class: 'field-hint' }, t(`a_quota_${p.quota_mode}`)),
+    );
+  };
   return [
+    pageHeader({ title: t('d_plan'), subtitle: t('d_lead_plan') }),
     plan
       ? h(
           'div',
-          { class: 'stats' },
-          stat(t('a_plan'), `${plan.plan.name} (${plan.plan.code} v${String(plan.plan.version)})`),
-          stat(
-            t('d_fee'),
-            plan.billing === 'internal'
-              ? t('d_internal')
-              : `₺${minorToText(plan.monthly_fee_minor)}`,
-          ),
-          stat(t('d_included'), String(plan.included_sessions)),
-          stat(`${t('d_used')} (${plan.period})`, String(plan.sessions_started)),
-          stat(t('d_quota'), t(`a_quota_${plan.quota_mode}`)),
+          { class: 'grid-cards' },
+          card(t('a_plan'), [
+            facts([
+              [t('a_name'), plan.plan.name],
+              [
+                t('a_code'),
+                h('span', { class: 'mono' }, `${plan.plan.code} v${String(plan.plan.version)}`),
+              ],
+              [
+                t('d_fee'),
+                plan.billing === 'internal'
+                  ? t('d_internal')
+                  : `₺${minorToText(plan.monthly_fee_minor)}`,
+              ],
+              [t('d_included'), String(plan.included_sessions)],
+              [t('d_quota'), t(`a_quota_${plan.quota_mode}`)],
+            ]),
+          ]),
+          card(t('d_usage'), [usage(plan)]),
         )
-      : h('p', { class: 'muted' }, t('d_noPlan')),
-    h('h2', {}, t('d_statements')),
-    table(
-      [t('d_period'), t('d_total'), ''],
+      : h('div', { class: 'alert warning' }, t('d_noPlan')),
+    h('h2', { class: 'section-title' }, t('d_statements')),
+    dataTable(
+      [
+        { label: t('d_period') },
+        { label: t('d_total'), align: 'right' },
+        { label: '', align: 'right' },
+      ],
       st.data.map((s) => {
         const file = (format: 'pdf' | 'csv') =>
-          h(
-            'a',
-            {
-              class: 'button',
-              href: `${base}/statements/${encodeURIComponent(s.id)}/export?format=${format}`,
-              download: '',
-            },
+          linkButton(
             format.toUpperCase(),
+            `${base}/statements/${encodeURIComponent(s.id)}/export?format=${format}`,
+            { kind: 'ghost', icon: Download, download: true },
           );
         return [
-          s.period,
-          `₺${minorToText(s.total_minor)}`,
-          h('span', { class: 'row' }, file('pdf'), file('csv')),
+          h('span', { class: 'mono' }, s.period),
+          h('span', { class: 'num' }, `₺${minorToText(s.total_minor)}`),
+          h('div', { class: 'row-actions' }, file('pdf'), file('csv')),
         ];
       }),
-      t('a_none'),
+      emptyState({ icon: Receipt, title: t('d_no_statements'), text: t('d_no_statements_hint') }),
     ),
   ];
 }
 
-// ── Shell ────────────────────────────────────────────────────────────────────────────────────
+// ── Router ───────────────────────────────────────────────────────────────────────────────────
 export async function renderDashboard(ctx: DashCtx): Promise<void> {
   const { t, me } = ctx;
   const active = me.tenants.filter((x) => x.status === 'active');
   if (me.tenants.length === 0) {
-    ctx.root.replaceChildren(h('p', { class: 'muted' }, t('d_noTenant')));
+    ctx.root.replaceChildren(
+      emptyState({ icon: Gauge, title: t('d_noTenant'), text: t('d_noTenant_hint') }),
+    );
     return;
   }
   const [tenantId, tabWanted, id] = ctx.route;
@@ -630,25 +863,41 @@ export async function renderDashboard(ctx: DashCtx): Promise<void> {
       return;
     }
     ctx.root.replaceChildren(
-      h('h2', {}, t('d_pickTenant')),
+      pageHeader({ title: t('d_pickTenant'), subtitle: t('d_pickTenant_hint') }),
       h(
-        'ul',
-        {},
+        'div',
+        { class: 'area-list' },
         ...me.tenants.map((x) =>
-          h(
-            'li',
-            {},
-            x.status === 'active'
-              ? h('a', { href: `#/${x.id}/overview` }, x.id)
-              : h('span', { class: 'muted' }, `${x.id} (${t('d_tenantInactive')})`),
-          ),
+          x.status === 'active'
+            ? h(
+                'a',
+                { class: 'area-card', href: `#/${x.id}/overview` },
+                h('span', { class: 'area-icon' }, icon(Gauge, 18)),
+                h(
+                  'span',
+                  { class: 'area-text' },
+                  h('strong', {}, x.id),
+                  h('span', {}, t(`d_role_${x.role}`)),
+                ),
+              )
+            : h(
+                'div',
+                { class: 'area-card disabled' },
+                h('span', { class: 'area-icon' }, icon(Gauge, 18)),
+                h(
+                  'span',
+                  { class: 'area-text' },
+                  h('strong', {}, x.id),
+                  h('span', {}, t('d_tenantInactive')),
+                ),
+              ),
         ),
       ),
     );
     return;
   }
   if (tenant.status !== 'active') {
-    ctx.root.replaceChildren(h('p', { class: 'error' }, t('d_tenantInactive')));
+    ctx.root.replaceChildren(h('div', { class: 'alert danger' }, t('d_tenantInactive')));
     return;
   }
   const tabs = dashTabs(tenant.role);
@@ -672,39 +921,7 @@ export async function renderDashboard(ctx: DashCtx): Promise<void> {
                   ? await planTab(ctx, base)
                   : await overview(ctx, base);
   } catch (e) {
-    body = [h('p', { class: 'error', role: 'alert' }, fail(t, e))];
+    body = [h('div', { class: 'alert danger', role: 'alert' }, fail(t, e))];
   }
-  const flash = ctx.flash;
-  ctx.flash = undefined;
-  const showHead = !(tab === 'reviews' && id);
-  ctx.root.replaceChildren(
-    h(
-      'nav',
-      { class: 'bar', 'aria-label': t('d_title') },
-      ...(me.tenants.length > 1 ? [h('a', { href: '#/' }, tenant.id)] : []),
-      ...tabs.map((x) =>
-        h(
-          'a',
-          {
-            href: `#/${tenant.id}/${x}`,
-            ...(x === tab ? { 'aria-current': 'page' } : {}),
-          },
-          t(`d_${x}`),
-        ),
-      ),
-    ),
-    ...(showHead
-      ? [
-          h(
-            'div',
-            { class: 'page-head' },
-            h('div', {}, h('h1', {}, t(`d_${tab}`)), h('p', {}, t(`d_lead_${tab}`))),
-          ),
-        ]
-      : []),
-    ...(flash
-      ? [h('p', { class: `flash ${flash.ok ? 'ok' : 'error'}`, role: 'status' }, flash.text)]
-      : []),
-    ...body,
-  );
+  ctx.root.replaceChildren(...body);
 }

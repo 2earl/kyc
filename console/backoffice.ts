@@ -1,3 +1,18 @@
+import {
+  Activity,
+  CircleCheck,
+  Clock,
+  Copy,
+  ExternalLink,
+  FileText,
+  Gauge,
+  IdCard,
+  Inbox,
+  Play,
+  RefreshCw,
+  TriangleAlert,
+  Undo2,
+} from 'lucide';
 import { type Api, ApiProblem, type Me } from './api';
 import { h } from './dom';
 import type { T } from './i18n';
@@ -11,6 +26,22 @@ import {
   dueIn,
   reviewDecisionBody,
 } from './logic';
+import {
+  badge,
+  button,
+  card,
+  chips,
+  choiceCards,
+  dataTable,
+  emptyState,
+  facts,
+  field,
+  icon,
+  kpi,
+  linkButton,
+  pageHeader,
+  toast,
+} from './ui';
 
 interface QueueItem {
   id: string;
@@ -63,6 +94,7 @@ interface Metrics {
 
 const nowS = () => Math.floor(Date.now() / 1000);
 const BASE = '/backoffice/v1';
+const code = (e: unknown) => (e instanceof ApiProblem ? e.code : 'error');
 
 export interface Ctx {
   api: Api;
@@ -72,6 +104,15 @@ export interface Ctx {
   go(hash: string): void;
 }
 
+const docLabel = (t: T, type: string | null) => {
+  if (type === null) return '';
+  const k = `doc_${type}`;
+  return t(k) === k ? type : t(k);
+};
+const minutes = (t: T, s: number | null) =>
+  s === null ? '–' : `${Math.round(s / 60)} ${t('unit_m')}`;
+
+// ── Queue ────────────────────────────────────────────────────────────────────────────────────
 export async function renderQueue(x: Ctx): Promise<void> {
   const { api, t, root } = x;
   const list = await api.get<{ data: QueueItem[] }>(`${BASE}/tasks`);
@@ -80,188 +121,276 @@ export async function renderQueue(x: Ctx): Promise<void> {
   // The one thing this page is for: take the next task. Order is the server's (due time, age).
   const mine = list.data.find((q) => q.mine);
   const next = mine ?? list.data.find((q) => !q.claimed);
-  const rows = list.data.map((q) => {
-    const due = dueIn(q.due_at, nowS());
-    const label =
-      q.kind === 'document' && q.document_type !== null
-        ? `${t('kind_document')}: ${t(`doc_${q.document_type}`) === `doc_${q.document_type}` ? q.document_type : t(`doc_${q.document_type}`)}`
-        : t('kind_identity_review');
-    const action =
-      q.mine || !q.claimed
-        ? h(
-            'button',
-            { type: 'button', onclick: () => void claim(x, q) },
-            q.mine ? t('resume') : t('claim'),
-          )
-        : h('span', { class: 'muted' }, t('taken'));
-    return h(
-      'tr',
-      { class: q.overdue ? 'overdue' : '' },
-      h('td', {}, label),
-      h(
-        'td',
-        {},
-        q.sensitive ? h('span', { class: 'badge bad' }, t('sensitive')) : null,
-        q.needs_second_approval ? h('span', { class: 'badge info' }, t('secondApproval')) : null,
-        q.mine ? h('span', { class: 'badge ok' }, t('q_yours')) : null,
-      ),
-      h(
-        'td',
-        {},
+
+  const table = dataTable(
+    [
+      { label: t('q_task') },
+      { label: t('q_flags') },
+      { label: t('q_due_col') },
+      { label: t('a_status') },
+      { label: '', align: 'right' },
+    ],
+    list.data.map((q) => {
+      const due = dueIn(q.due_at, nowS());
+      return [
+        h(
+          'div',
+          { class: 'task-cell' },
+          h('span', { class: 'task-icon' }, icon(q.kind === 'document' ? FileText : IdCard)),
+          h(
+            'div',
+            { class: 'two-line' },
+            h(
+              'span',
+              {},
+              q.kind === 'document' ? docLabel(t, q.document_type) : t('kind_identity_review'),
+            ),
+            h('span', { class: 'mono sub' }, q.id),
+          ),
+        ),
+        h(
+          'div',
+          { class: 'tags' },
+          q.sensitive ? badge(t('sensitive'), 'danger', false) : null,
+          q.needs_second_approval ? badge(t('secondApproval'), 'info', false) : null,
+          !q.sensitive && !q.needs_second_approval ? h('span', { class: 'muted' }, '–') : null,
+        ),
         h(
           'span',
-          { class: `badge ${q.overdue ? 'warn' : ''}` },
-          `${q.overdue ? t('overdue') : t('due')}: ${due.n} ${t(`unit_${due.unit}`)}`,
+          { class: `sla${q.overdue ? ' late' : ''}` },
+          icon(q.overdue ? TriangleAlert : Clock, 14),
+          `${q.overdue ? t('q_late') : t('q_in')} ${due.n} ${t(`unit_${due.unit}`)}`,
         ),
-      ),
-      h('td', { class: 'num' }, action),
-    );
-  });
-  const parts: Node[] = [
-    h(
-      'div',
-      { class: 'page-head' },
-      h(
-        'div',
-        {},
-        h('h1', {}, t('queue')),
-        h(
-          'p',
-          {},
-          list.data.length === 0
-            ? t('q_none_lead')
-            : t('q_lead').replace('{n}', String(list.data.length)),
-        ),
-      ),
-      h(
-        'div',
-        { class: 'row' },
-        h('button', { type: 'button', class: 'quiet', onclick: () => x.go('#/') }, t('refresh')),
-        next
-          ? h(
-              'button',
-              { type: 'button', class: 'primary', onclick: () => void claim(x, next) },
-              mine ? t('resume') : t('q_next'),
-            )
+        q.mine
+          ? badge(t('q_yours'), 'success')
+          : q.claimed
+            ? badge(t('taken'), 'neutral')
+            : badge(t('q_open'), 'info'),
+        q.mine || !q.claimed
+          ? button(q.mine ? t('resume') : t('claim'), {
+              kind: q.mine ? 'primary' : 'secondary',
+              onClick: () => void claim(x, q),
+            })
           : null,
-      ),
-    ),
-  ];
-  if (m)
-    parts.push(
-      h(
-        'div',
-        { class: 'stats' },
-        stat(t('open'), String(m.open)),
-        stat(t('m_overdue'), String(m.overdue)),
-        stat(t('done7'), String(m.done_7d)),
-        stat(
-          t('avg'),
-          m.avg_handling_s_7d === null
-            ? '–'
-            : `${Math.round(m.avg_handling_s_7d / 60)} ${t('unit_m')}`,
-        ),
-      ),
-    );
-  parts.push(
-    rows.length === 0
-      ? h('div', { class: 'empty' }, h('strong', {}, t('empty')), h('span', {}, t('q_empty_hint')))
-      : h(
-          'table',
-          {},
-          h(
-            'thead',
-            {},
-            h(
-              'tr',
-              {},
-              h('th', {}, t('q_task')),
-              h('th', {}, ''),
-              h('th', {}, t('due')),
-              h('th', {}, ''),
-            ),
-          ),
-          h('tbody', {}, ...rows),
-        ),
+      ];
+    }),
+    emptyState({ icon: CircleCheck, title: t('empty'), text: t('q_empty_hint') }),
   );
-  if (m) parts.push(...(await leadSection(x, m)));
-  root.replaceChildren(...parts);
-}
+  // Each row carries what the chips filter on.
+  list.data.forEach((q, i) => {
+    const row = table.querySelectorAll('tbody tr')[i] as HTMLElement | undefined;
+    if (!row) return;
+    row.dataset.kind = q.kind;
+    row.dataset.overdue = String(q.overdue);
+    row.dataset.mine = String(q.mine);
+    if (q.overdue) row.classList.add('row-late');
+  });
+  const filter = (v: string) => {
+    for (const row of table.querySelectorAll<HTMLElement>('tbody tr'))
+      row.hidden =
+        v === 'all'
+          ? false
+          : v === 'overdue'
+            ? row.dataset.overdue !== 'true'
+            : v === 'mine'
+              ? row.dataset.mine !== 'true'
+              : row.dataset.kind !== v;
+  };
+  const count = (f: (q: QueueItem) => boolean) => list.data.filter(f).length;
 
-const stat = (label: string, value: string) =>
-  h('div', { class: 'stat' }, h('span', { class: 'muted' }, label), h('strong', {}, value));
+  root.replaceChildren(
+    pageHeader({
+      title: t('queue'),
+      subtitle:
+        list.data.length === 0
+          ? t('q_none_lead')
+          : t('q_lead').replace('{n}', String(list.data.length)),
+      actions: [
+        button(t('refresh'), { kind: 'ghost', icon: RefreshCw, onClick: () => x.go('#/') }),
+        next
+          ? button(mine ? t('resume') : t('q_next'), {
+              kind: 'primary',
+              icon: Play,
+              onClick: () => void claim(x, next),
+            })
+          : null,
+      ],
+    }),
+    m
+      ? h(
+          'div',
+          { class: 'kpis' },
+          kpi(t('open'), String(m.open), Inbox),
+          kpi(t('m_overdue'), String(m.overdue), TriangleAlert),
+          kpi(t('done7'), String(m.done_7d), CircleCheck),
+          kpi(t('avg'), minutes(t, m.avg_handling_s_7d), Activity),
+        )
+      : '',
+    list.data.length
+      ? h(
+          'div',
+          { class: 'toolbar' },
+          chips(
+            [
+              { value: 'all', label: t('q_all'), count: list.data.length },
+              {
+                value: 'document',
+                label: t('kind_document'),
+                count: count((q) => q.kind === 'document'),
+              },
+              {
+                value: 'identity_review',
+                label: t('kind_identity_review'),
+                count: count((q) => q.kind === 'identity_review'),
+              },
+              { value: 'overdue', label: t('m_overdue'), count: count((q) => q.overdue) },
+              { value: 'mine', label: t('q_yours'), count: count((q) => q.mine) },
+            ],
+            filter,
+          ),
+        )
+      : '',
+    table,
+  );
+}
 
 async function claim(x: Ctx, q: QueueItem): Promise<void> {
   try {
     await x.api.post(`${BASE}/tasks/${encodeURIComponent(q.id)}/claim`);
     x.go(`#/task/${q.id}`);
   } catch (e) {
-    x.root.prepend(h('p', { class: 'flash error', role: 'alert' }, `${x.t('failed')}: ${code(e)}`));
+    toast(`${x.t('failed')}: ${code(e)}`, 'danger');
   }
 }
 
-const code = (e: unknown) => (e instanceof ApiProblem ? e.code : 'error');
-
+// ── Quality (lead) ───────────────────────────────────────────────────────────────────────────
 /** What a lead watches (WP-57): capacity, per-reviewer counts, blind re-checks and disagreements. */
-async function leadSection(x: Ctx, m: Metrics): Promise<Node[]> {
-  const { t, api } = x;
-  const samples = await api.get<{
-    data: { id: string; document_type: string; created_at: number }[];
-  }>(`${BASE}/samples`);
+export async function renderQuality(x: Ctx): Promise<void> {
+  const { t, api, root } = x;
+  const [m, samples] = await Promise.all([
+    api.get<Metrics>(`${BASE}/metrics`),
+    api.get<{ data: { id: string; document_type: string; created_at: number }[] }>(
+      `${BASE}/samples`,
+    ),
+  ]);
   const q = m.quality_30d;
-  const table = (head: string[], rows: (string | Node)[][]) =>
-    rows.length === 0
-      ? h('p', { class: 'muted' }, t('a_none'))
-      : h(
-          'table',
-          {},
-          h('thead', {}, h('tr', {}, ...head.map((c) => h('th', {}, c)))),
-          h('tbody', {}, ...rows.map((r) => h('tr', {}, ...r.map((c) => h('td', {}, c))))),
-        );
-  return [
-    h('h2', { class: 'section-title' }, t('l_title')),
+  const cap = m.capacity?.max_open_tasks ?? null;
+  const used = cap === null ? null : Math.min(100, Math.round((m.open / cap) * 100));
+  const none = (text: string) => h('p', { class: 'muted pad' }, text);
+  root.replaceChildren(
+    pageHeader({ title: t('l_title'), subtitle: t('l_lead') }),
     h(
-      'p',
-      { class: 'metrics' },
-      `${t('l_capacity')}: ${m.open} / ${m.capacity?.max_open_tasks ?? '∞'} · ${t('l_sample')}: %${m.capacity?.sample_percent ?? 0}`,
+      'div',
+      { class: 'kpis' },
+      kpi(
+        t('l_capacity'),
+        `${m.open} / ${cap ?? '∞'}`,
+        Gauge,
+        used === null ? t('l_no_limit') : `%${used}`,
+      ),
+      kpi(t('l_sample'), `%${m.capacity?.sample_percent ?? 0}`, Activity),
+      kpi(t('l_checked'), String(q?.checked ?? 0), CircleCheck, t('l_30d')),
+      kpi(t('l_disagreed'), String(q?.disagreed ?? 0), TriangleAlert, t('l_30d')),
     ),
-    h('h3', {}, t('l_samples')),
-    table(
-      [t('document'), ''],
-      samples.data.map((s) => [
-        s.document_type,
-        h('a', { class: 'button', href: `#/sample/${s.id}` }, t('l_check')),
-      ]),
-    ),
-    h('h3', {}, t('l_quality')),
     h(
-      'p',
-      {},
-      `${t('l_checked')}: ${q?.checked ?? 0} · ${t('l_disagreed')}: ${q?.disagreed ?? 0} · ${t('l_waiting')}: ${q?.waiting ?? 0}`,
-    ),
-    table(
-      [t('document'), t('l_first'), t('l_second'), t('l_firstBy')],
-      (q?.disagreements ?? []).map((d) => [
-        d.document_type,
-        t(`outcome_${d.first_outcome}`),
-        t(`outcome_${d.second_outcome}`),
-        d.first_by.replace(/^staff:/, ''),
+      'div',
+      { class: 'grid-cards' },
+      card(
+        t('l_samples'),
+        [
+          samples.data.length === 0
+            ? none(t('l_no_samples'))
+            : dataTable(
+                [{ label: t('document') }, { label: '', align: 'right' }],
+                samples.data.map((s) => [
+                  docLabel(t, s.document_type),
+                  linkButton(t('l_check'), `#/sample/${s.id}`),
+                ]),
+                h('span'),
+              ),
+        ],
+        [badge(`${q?.waiting ?? 0} ${t('l_waiting')}`, 'neutral', false)],
+      ),
+      card(t('l_quality'), [
+        (q?.disagreements ?? []).length === 0
+          ? none(t('l_no_disagreements'))
+          : dataTable(
+              [
+                { label: t('document') },
+                { label: t('l_first') },
+                { label: t('l_second') },
+                { label: t('l_firstBy') },
+              ],
+              (q?.disagreements ?? []).map((d) => [
+                docLabel(t, d.document_type),
+                t(`outcome_${d.first_outcome}`),
+                t(`outcome_${d.second_outcome}`),
+                h('span', { class: 'mono' }, d.first_by.replace(/^staff:/, '')),
+              ]),
+              h('span'),
+            ),
       ]),
     ),
-    h('h3', {}, t('l_reviewers')),
-    table(
-      [t('l_reviewer'), t('l_decided'), t('outcome_rejected'), t('outcome_unusable')],
-      (m.reviewers_7d ?? []).map((r) => [
-        r.reviewer.replace(/^staff:/, ''),
-        String(r.decided),
-        String(r.rejected),
-        String(r.unusable),
-      ]),
-    ),
-  ];
+    card(t('l_reviewers'), [
+      (m.reviewers_7d ?? []).length === 0
+        ? none(t('a_none'))
+        : dataTable(
+            [
+              { label: t('l_reviewer') },
+              { label: t('l_decided'), align: 'right' },
+              { label: t('outcome_rejected'), align: 'right' },
+              { label: t('outcome_unusable'), align: 'right' },
+            ],
+            (m.reviewers_7d ?? []).map((r) => [
+              h('span', { class: 'mono' }, r.reviewer.replace(/^staff:/, '')),
+              String(r.decided),
+              String(r.rejected),
+              String(r.unusable),
+            ]),
+            h('span'),
+          ),
+    ]),
+  );
 }
 
-/** A lead's blind re-check of a decided document. It measures; it changes no decision. */
+// ── Task and sample pages ────────────────────────────────────────────────────────────────────
+type Send = (b: ReturnType<typeof docDecisionBody>, form: HTMLElement) => Promise<void>;
+interface View {
+  title: string;
+  icon: typeof FileText;
+  main: HTMLElement[];
+  side: HTMLElement[];
+}
+
+/** A tiled, non-interactive overlay with the reviewer's id: a screenshot says who took it. */
+function watermark(who: string): HTMLElement {
+  const w = h('div', { class: 'watermark', 'aria-hidden': 'true' });
+  for (let i = 0; i < 40; i++) w.append(h('span', {}, who));
+  return w;
+}
+
+function problem(x: Ctx, text: string): void {
+  x.root.replaceChildren(
+    h(
+      'div',
+      { class: 'empty-state' },
+      h('div', { class: 'empty-icon' }, icon(TriangleAlert, 22)),
+      h('strong', {}, text),
+      button(x.t('back'), { onClick: () => x.go('#/') }),
+    ),
+  );
+}
+
+/** The decision box's outcome line: what was sent, in the box itself. */
+function outcomeLine(): HTMLElement {
+  return h('div', { class: 'alert', role: 'status', hidden: true });
+}
+function say(el: HTMLElement, tone: 'success' | 'danger', text: string): void {
+  el.className = `alert ${tone}`;
+  el.textContent = text;
+  el.hidden = false;
+}
+
 export async function renderSample(x: Ctx, id: string): Promise<() => void> {
   const { api, t, root } = x;
   const urls: string[] = [];
@@ -272,17 +401,13 @@ export async function renderSample(x: Ctx, id: string): Promise<() => void> {
   try {
     task = await api.get<DocTask>(`${BASE}/samples/${encodeURIComponent(id)}`);
   } catch (e) {
-    root.replaceChildren(
-      h('p', { class: 'error', role: 'alert' }, `${t('failed')}: ${code(e)}`),
-      h('button', { type: 'button', onclick: () => x.go('#/') }, t('back')),
-    );
+    problem(x, `${t('failed')}: ${code(e)}`);
     return cleanup;
   }
-  const status = h('p', { role: 'status' });
+  const out = outcomeLine();
   const send: Send = async (built, form) => {
     if (!built.ok) {
-      status.textContent = t(`err_${built.error}`);
-      status.className = 'error';
+      say(out, 'danger', t(`err_${built.error}`));
       return;
     }
     try {
@@ -290,34 +415,27 @@ export async function renderSample(x: Ctx, id: string): Promise<() => void> {
         `${BASE}/samples/${encodeURIComponent(id)}/decision`,
         built.body,
       );
-      status.textContent = r.agrees ? t('l_agrees') : t('l_differs');
-      status.className = r.agrees ? 'ok' : 'error';
-      form.replaceChildren();
-      window.setTimeout(() => x.go('#/'), 2500);
+      say(out, r.agrees ? 'success' : 'danger', r.agrees ? t('l_agrees') : t('l_differs'));
+      form.replaceChildren(out);
+      window.setTimeout(() => x.go('#/quality'), 2500);
     } catch (e) {
-      status.textContent = `${t('failed')}: ${code(e)}`;
-      status.className = 'error';
+      say(out, 'danger', `${t('failed')}: ${code(e)}`);
     }
   };
-  const view = await documentView(x, task, urls, send, 'samples');
+  const view = await documentView(x, task, urls, send, out, 'samples');
   root.replaceChildren(
-    h(
-      'div',
-      { class: 'page-head' },
-      h(
-        'div',
-        {},
-        h('a', { href: '#/' }, `← ${t('back')}`),
-        h('h1', {}, view.title),
-        h('p', {}, t('l_blindNote')),
-      ),
-    ),
+    pageHeader({
+      title: view.title,
+      subtitle: t('l_blindNote'),
+      back: { href: '#/quality', label: t('l_title') },
+      meta: [h('span', { class: 'mono muted' }, task.id), badge(t('l_blind'), 'info')],
+    }),
     watermark(x.me.user_id),
     h(
       'div',
-      { class: 'task-layout' },
-      h('div', { class: 'card' }, ...view.main),
-      h('aside', { class: 'task-side' }, ...view.side, status),
+      { class: 'case' },
+      h('div', { class: 'case-main' }, ...view.main),
+      h('aside', { class: 'case-side' }, ...view.side),
     ),
   );
   return cleanup;
@@ -335,37 +453,33 @@ export async function renderTask(x: Ctx, id: string): Promise<() => void> {
   try {
     task = await api.get<DocTask | IdentityTask>(`${BASE}/tasks/${encodeURIComponent(id)}`);
   } catch (e) {
-    root.replaceChildren(
-      h(
-        'p',
-        { class: 'error', role: 'alert' },
-        e instanceof ApiProblem && e.code === 'task_not_held'
-          ? t('heldLost')
-          : `${t('failed')}: ${code(e)}`,
-      ),
-      h('button', { type: 'button', onclick: () => x.go('#/') }, t('back')),
+    problem(
+      x,
+      e instanceof ApiProblem && e.code === 'task_not_held'
+        ? t('heldLost')
+        : `${t('failed')}: ${code(e)}`,
     );
     return cleanup;
   }
 
-  const left = h('span', { class: 'countdown' }, countdown(task.claimed_until, nowS()));
+  const left = h('strong', {}, countdown(task.claimed_until, nowS()));
+  const hold = h(
+    'span',
+    { class: 'hold', title: t('holdLeft') },
+    icon(Clock, 14),
+    t('holdLeft'),
+    left,
+  );
   timer = window.setInterval(() => {
     left.textContent = countdown(task.claimed_until, nowS());
-    left.className = task.claimed_until - nowS() < 180 ? 'countdown low' : 'countdown';
+    hold.classList.toggle('low', task.claimed_until - nowS() < 180);
     if (task.claimed_until <= nowS()) x.go('#/');
   }, 1000);
-  const status = h('p', { role: 'status' });
-  const header = h(
-    'div',
-    { class: 'bar' },
-    h('span', { class: 'muted' }, `${t('holdLeft')}: `, left),
-    h('button', { type: 'button', onclick: () => void release(x, id) }, t('release')),
-  );
 
-  const send = async (built: ReturnType<typeof docDecisionBody>, form: HTMLElement) => {
+  const out = outcomeLine();
+  const send: Send = async (built, form) => {
     if (!built.ok) {
-      status.textContent = t(`err_${built.error}`);
-      status.className = 'error';
+      say(out, 'danger', t(`err_${built.error}`));
       return;
     }
     try {
@@ -373,80 +487,110 @@ export async function renderTask(x: Ctx, id: string): Promise<() => void> {
         `${BASE}/tasks/${encodeURIComponent(id)}/decision`,
         built.body,
       );
-      status.textContent = t(`sent_${r.status}`);
-      status.className = 'ok';
-      form.replaceChildren();
-      window.setTimeout(() => x.go('#/'), 1500);
+      window.clearInterval(timer);
+      toast(t(`sent_${r.status}`));
+      form.replaceChildren(out);
+      say(out, 'success', t(`sent_${r.status}`));
+      window.setTimeout(() => x.go('#/'), 1200);
     } catch (e) {
-      status.textContent = `${t('failed')}: ${code(e)}`;
-      status.className = 'error';
+      say(out, 'danger', `${t('failed')}: ${code(e)}`);
     }
   };
 
   const view =
     task.kind === 'document'
-      ? await documentView(x, task, urls, send)
-      : await identityView(x, task, urls, send);
+      ? await documentView(x, task, urls, send, out)
+      : await identityView(x, task, urls, send, out);
   root.replaceChildren(
-    h(
-      'div',
-      { class: 'page-head' },
-      h('div', {}, h('a', { href: '#/' }, `← ${t('back')}`), h('h1', {}, view.title)),
-      header,
-    ),
+    pageHeader({
+      title: view.title,
+      back: { href: '#/', label: t('queue') },
+      meta: [
+        h('span', { class: 'mono muted' }, task.id),
+        badge(
+          task.kind === 'document' ? t('kind_document') : t('kind_identity_review'),
+          'neutral',
+          false,
+        ),
+      ],
+      actions: [
+        hold,
+        button(t('release'), {
+          kind: 'secondary',
+          icon: Undo2,
+          onClick: () => void release(x, id),
+        }),
+      ],
+    }),
     watermark(x.me.user_id),
     h(
       'div',
-      { class: 'task-layout' },
-      h('div', { class: 'card' }, ...view.main),
-      h('aside', { class: 'task-side' }, ...view.side, status),
+      { class: 'case' },
+      h('div', { class: 'case-main' }, ...view.main),
+      h('aside', { class: 'case-side' }, ...view.side),
     ),
   );
   return cleanup;
 }
 
-/** A tiled, non-interactive overlay with the reviewer's id: a screenshot says who took it. */
-function watermark(who: string): HTMLElement {
-  const w = h('div', { class: 'watermark', 'aria-hidden': 'true' });
-  for (let i = 0; i < 40; i++) w.append(h('span', {}, who));
-  return w;
-}
-
 async function release(x: Ctx, id: string): Promise<void> {
   try {
     await x.api.post(`${BASE}/tasks/${encodeURIComponent(id)}/release`);
+    toast(x.t('q_released'));
   } finally {
     x.go('#/');
   }
 }
 
-type Send = (b: ReturnType<typeof docDecisionBody>, form: HTMLElement) => Promise<void>;
-interface View {
-  title: string;
-  main: HTMLElement[];
-  side: HTMLElement[];
-}
-
-function select(name: string, options: readonly string[], t: T): HTMLSelectElement {
+function reasonSelect(name: string, options: readonly string[], t: T): HTMLSelectElement {
   return h(
     'select',
     { name },
-    h('option', { value: '' }, '—'),
+    h('option', { value: '' }, t('q_choose')),
     ...options.map((o) => h('option', { value: o }, t(`r_${o}`))),
   );
 }
+
+function copyable(t: T, value: string): HTMLElement {
+  if (value === '') return h('span', { class: 'muted' }, '–');
+  const label = h('span', {}, t('copy'));
+  const b = h(
+    'button',
+    {
+      type: 'button',
+      class: 'btn ghost sm',
+      onclick: () => {
+        void navigator.clipboard.writeText(value).then(() => {
+          label.textContent = t('copied');
+          window.setTimeout(() => (label.textContent = t('copy')), 2000);
+        });
+      },
+    },
+    icon(Copy, 14),
+    label,
+  );
+  return h('div', { class: 'copy-row' }, h('span', { class: 'id-number mono' }, value), b);
+}
+
+const IDENTITY_LABELS: Record<string, string> = {
+  tckn: 'tckn',
+  surname: 'surname',
+  given_names: 'givenNames',
+  birth_date: 'f_birth_date',
+  expiry_date: 'f_expiry_date',
+  document_number: 'f_document_number',
+};
 
 async function documentView(
   x: Ctx,
   task: DocTask,
   urls: string[],
   send: Send,
+  out: HTMLElement,
   /** `samples` for a lead's blind re-check: the same screen over the sample's own routes. */
   path: 'tasks' | 'samples' = 'tasks',
 ): Promise<View> {
   const { t, api } = x;
-  const tckn = task.person.tckn ?? '';
-  const copied = h('span', { class: 'muted', role: 'status' });
   const url = await api.fileUrl(
     `${BASE}/${path}/${encodeURIComponent(task.id)}/evidence/${encodeURIComponent(task.document.evidence_id)}`,
     'application/pdf',
@@ -462,29 +606,27 @@ async function documentView(
   };
   const extra = h('div', { class: 'extra' });
   const redraw = () => {
-    const parts: (Node | null)[] = [];
+    const parts: Node[] = [];
     if (form.outcome === 'verified') {
       parts.push(
         h(
           'label',
-          {},
+          { class: 'check' },
           h('input', {
             type: 'checkbox',
             onchange: (e: Event) => (form.checkedAtSource = (e.target as HTMLInputElement).checked),
           }),
-          ` ${t('checkedAtSource')}`,
+          h('span', {}, t('checkedAtSource')),
         ),
       );
       if (task.document.finding === 'address')
         parts.push(
-          h(
-            'label',
-            {},
-            `${t('address')} `,
-            h('input', {
-              type: 'text',
+          field(
+            t('address'),
+            h('textarea', {
+              rows: '3',
               maxlength: '500',
-              oninput: (e: Event) => (form.address = (e.target as HTMLInputElement).value),
+              oninput: (e: Event) => (form.address = (e.target as HTMLTextAreaElement).value),
             }),
           ),
         );
@@ -492,88 +634,101 @@ async function documentView(
         parts.push(
           h(
             'fieldset',
-            {},
+            { class: 'group' },
             h('legend', {}, t('recordPresent')),
             ...(['yes', 'no'] as const).map((v) =>
               h(
                 'label',
-                {},
+                { class: 'check' },
                 h('input', { type: 'radio', name: 'rp', onchange: () => (form.recordPresent = v) }),
-                ` ${t(v)} `,
+                h('span', {}, t(v)),
               ),
             ),
           ),
         );
     } else if (form.outcome === 'rejected' || form.outcome === 'unusable') {
-      const list = form.outcome === 'rejected' ? REJECT_REASONS : UNUSABLE_REASONS;
-      const s = select('reason', list, t);
+      const s = reasonSelect(
+        'reason',
+        form.outcome === 'rejected' ? REJECT_REASONS : UNUSABLE_REASONS,
+        t,
+      );
       s.addEventListener('change', () => (form.reason = s.value));
       form.reason = '';
-      parts.push(h('label', {}, `${t('reason')} `, s));
+      parts.push(field(t('reason'), s));
     }
-    extra.replaceChildren(...parts.filter((p): p is Node => p !== null));
+    extra.replaceChildren(...parts);
   };
-  const outcomes = (['verified', 'rejected', 'unusable'] as const).map((o) =>
-    h(
-      'label',
-      {},
-      h('input', {
-        type: 'radio',
-        name: 'outcome',
-        onchange: () => {
-          form.outcome = o;
-          redraw();
-        },
-      }),
-      ` ${t(`outcome_${o}`)} `,
-    ),
-  );
-  const box = h('div', { class: 'form' });
+  const box = h('div', { class: 'decision' });
   box.append(
-    h('h3', {}, t('decision')),
-    h('div', { class: 'row' }, ...outcomes),
-    extra,
-    h(
-      'button',
-      {
-        type: 'button',
-        class: 'primary',
-        onclick: () => void send(docDecisionBody(form, task.document.finding), box),
+    choiceCards(
+      'outcome',
+      [
+        {
+          value: 'verified',
+          label: t('outcome_verified'),
+          hint: t('q_hint_verified'),
+          tone: 'success',
+        },
+        {
+          value: 'rejected',
+          label: t('outcome_rejected'),
+          hint: t('q_hint_rejected'),
+          tone: 'danger',
+        },
+        {
+          value: 'unusable',
+          label: t('outcome_unusable'),
+          hint: t('q_hint_unusable'),
+          tone: 'warning',
+        },
+      ],
+      (o) => {
+        form.outcome = o;
+        redraw();
       },
-      t('submit'),
     ),
+    extra,
+    out,
+    button(t('submit'), {
+      kind: 'primary',
+      onClick: () => void send(docDecisionBody(form, task.document.finding), box),
+    }),
   );
+  box.lastElementChild?.classList.add('block');
   return {
-    title: `${t('document')}: ${task.document.name_tr}`,
-    main: [h('iframe', { class: 'pdf', src: url, title: task.document.name_tr })],
-    side: [
+    title: task.document.name_tr,
+    icon: FileText,
+    main: [
       h(
         'section',
-        { class: 'person' },
-        h('h3', {}, t('person')),
-        h('p', {}, `${t('surname')}: ${task.person.surname ?? '–'}`),
-        h('p', {}, `${t('givenNames')}: ${task.person.given_names ?? '–'}`),
+        { class: 'card viewer' },
         h(
-          'p',
-          { class: 'row' },
-          `${t('tckn')}:`,
-          h('code', {}, tckn || '–'),
-          tckn
-            ? h(
-                'button',
-                {
-                  type: 'button',
-                  onclick: () => {
-                    void navigator.clipboard
-                      .writeText(tckn)
-                      .then(() => (copied.textContent = t('copied')));
-                  },
-                },
-                t('copy'),
-              )
-            : null,
-          copied,
+          'header',
+          { class: 'card-head' },
+          h('h2', {}, t('document')),
+          h(
+            'div',
+            { class: 'card-actions' },
+            linkButton(t('q_open_tab'), url, { kind: 'ghost', icon: ExternalLink }),
+          ),
         ),
+        h('iframe', { class: 'pdf', src: url, title: task.document.name_tr }),
+      ),
+    ],
+    side: [
+      card(t('person'), [
+        facts([
+          [t('surname'), task.person.surname ?? '–'],
+          [t('givenNames'), task.person.given_names ?? '–'],
+        ]),
+        h(
+          'div',
+          { class: 'id-block' },
+          h('span', { class: 'field-label' }, t('tckn')),
+          copyable(t, task.person.tckn ?? ''),
+        ),
+      ]),
+      card(t('q_how'), [
         // The check is a real sequence: number it.
         h(
           'ol',
@@ -585,20 +740,32 @@ async function documentView(
         h(
           'a',
           {
-            class: 'button',
+            class: 'btn secondary block',
             href: task.verify_at,
             target: '_blank',
             rel: 'noopener noreferrer',
           },
+          icon(ExternalLink),
           t('openVerify'),
         ),
+      ]),
+      h(
+        'section',
+        { class: 'card sticky' },
+        h('header', { class: 'card-head' }, h('h2', {}, t('decision'))),
+        h('div', { class: 'card-body' }, box),
       ),
-      box,
     ],
   };
 }
 
-async function identityView(x: Ctx, task: IdentityTask, urls: string[], send: Send): Promise<View> {
+async function identityView(
+  x: Ctx,
+  task: IdentityTask,
+  urls: string[],
+  send: Send,
+  out: HTMLElement,
+): Promise<View> {
   const { t, api } = x;
   const images = await Promise.all(
     task.evidence.map(async (e) => {
@@ -607,96 +774,96 @@ async function identityView(x: Ctx, task: IdentityTask, urls: string[], send: Se
         'image/jpeg',
       );
       urls.push(u);
-      return h('img', { src: u, alt: e.kind, class: 'evidence' });
+      return h(
+        'figure',
+        { class: 'evidence' },
+        h('img', { src: u, alt: e.kind }),
+        h('figcaption', {}, t(`ev_${e.kind}`) === `ev_${e.kind}` ? e.kind : t(`ev_${e.kind}`)),
+      );
     }),
   );
   let outcome: '' | 'approved' | 'declined' = '';
   let reason = '';
-  const s = select('reason', DECLINE_REASONS, t);
+  const s = reasonSelect('reason', DECLINE_REASONS, t);
   s.addEventListener('change', () => (reason = s.value));
-  const reasonRow = h('label', { hidden: true }, `${t('reason')} `, s);
-  const box = h('div', { class: 'form' });
+  const reasonRow = field(t('reason'), s);
+  reasonRow.hidden = true;
+  const box = h('div', { class: 'decision' });
   box.append(
-    h('h3', {}, t('decision')),
-    h(
-      'div',
-      { class: 'row' },
-      ...(['approved', 'declined'] as const).map((o) =>
-        h(
-          'label',
-          {},
-          h('input', {
-            type: 'radio',
-            name: 'outcome',
-            onchange: () => {
-              outcome = o;
-              reasonRow.hidden = o !== 'declined';
-            },
-          }),
-          ` ${t(`outcome_${o}`)} `,
-        ),
-      ),
+    choiceCards(
+      'outcome',
+      [
+        {
+          value: 'approved',
+          label: t('outcome_approved'),
+          hint: t('q_hint_approved'),
+          tone: 'success',
+        },
+        {
+          value: 'declined',
+          label: t('outcome_declined'),
+          hint: t('q_hint_declined'),
+          tone: 'danger',
+        },
+      ],
+      (o) => {
+        outcome = o;
+        reasonRow.hidden = o !== 'declined';
+      },
     ),
     reasonRow,
-    h(
-      'button',
-      {
-        type: 'button',
-        class: 'primary',
-        onclick: () => void send(reviewDecisionBody(outcome, reason), box),
-      },
-      t('submit'),
-    ),
+    out,
+    button(t('submit'), {
+      kind: 'primary',
+      onClick: () => void send(reviewDecisionBody(outcome, reason), box),
+    }),
   );
-  const badge = (status: string) =>
-    status === 'pass' ? 'ok' : status === 'fail' ? 'bad' : status === 'inconclusive' ? 'warn' : '';
+  box.lastElementChild?.classList.add('block');
+  const tone = (status: string) =>
+    status === 'pass'
+      ? 'success'
+      : status === 'fail'
+        ? 'danger'
+        : status === 'inconclusive'
+          ? 'warning'
+          : 'neutral';
   return {
     title: t('kind_identity_review'),
+    icon: IdCard,
     main: [
-      h('div', { class: 'images' }, ...images),
-      h(
-        'table',
-        {},
-        h(
-          'thead',
-          {},
-          h('tr', {}, h('th', {}, t('checks')), h('th', {}, ''), h('th', {}, t('reason'))),
-        ),
-        h(
-          'tbody',
-          {},
-          ...task.checks.map((c) =>
+      card(t('evidence'), [h('div', { class: 'evidence-grid' }, ...images)]),
+      card(t('checks'), [
+        dataTable(
+          [{ label: t('checks') }, { label: t('a_status') }, { label: t('reason') }],
+          task.checks.map((c) => [
+            c.kind,
             h(
-              'tr',
-              {},
-              h('td', {}, c.kind),
-              h(
-                'td',
-                {},
-                h('span', { class: `badge ${badge(c.status)}` }, c.status),
-                h('span', { class: 'muted' }, c.source),
-              ),
-              h('td', {}, c.reasons.join(', ') || '–'),
+              'div',
+              { class: 'tags' },
+              badge(c.status, tone(c.status)),
+              h('span', { class: 'muted' }, c.source),
             ),
-          ),
+            c.reasons.join(', ') || '–',
+          ]),
+          h('p', { class: 'muted pad' }, '–'),
         ),
-      ),
+      ]),
     ],
     side: [
-      h(
-        'section',
-        { class: 'person' },
-        h('h3', {}, t('person')),
-        h(
-          'dl',
-          {},
-          ...Object.entries(task.identity).flatMap(([k, v]) => [
-            h('dt', {}, k),
-            h('dd', {}, v ?? '–'),
+      card(t('person'), [
+        facts(
+          Object.entries(task.identity).map(([k, v]) => [
+            IDENTITY_LABELS[k] ? t(IDENTITY_LABELS[k]) : k,
+            v ?? '–',
           ]),
         ),
+      ]),
+      h(
+        'section',
+        { class: 'card sticky' },
+        h('header', { class: 'card-head' }, h('h2', {}, t('decision'))),
+        h('div', { class: 'card-body' }, box),
       ),
-      box,
     ],
   };
 }

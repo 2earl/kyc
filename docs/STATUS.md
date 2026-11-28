@@ -127,7 +127,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Notes for the next session
 
-231 tests pass at HEAD; `pnpm e2e` passes. WP-52 to WP-58 are in. Next: the authorization move to login (LOGIN_AUTHZ_PLAN WP-12) once login's stack is deployed; then WP-28 (metrics and alerts), WP-30 (security review), WP-31 (legal texts), the device work (MRZ OCR, face match, WP-19 to WP-21).
+233 tests pass at HEAD; `pnpm e2e` (admin, dashboard, back office) passes. Console redesign v2 is in. WP-52 to WP-58 are in. Next: the authorization move to login (LOGIN_AUTHZ_PLAN WP-12) once login's stack is deployed; then WP-28 (metrics and alerts), WP-30 (security review), WP-31 (legal texts), the device work (MRZ OCR, face match, WP-19 to WP-21).
 
 ## Console sign-in (WP-52), added 2026-11-28
 
@@ -238,6 +238,24 @@ states that say what will appear, and explained gates instead of dead ends ("sig
 task page (PDF or images left; person, numbered e-Devlet steps and the decision right). Plans
 are entered in lira with fields, not JSON. Seen in headless Chrome against the local Worker;
 the back-office task page with a real PDF has not been seen.
+
+## Console redesign v2 (2026-11-28)
+
+Owner: the v1 design was "far away from professionalism". Replaced the card-stock/MRZ look with
+a conventional operations layout (modelled on Stripe, Linear, Sumsub, Persona dashboards): fixed
+left sidebar (area switch, organisation switch, sections with Lucide icons, user, language,
+sign-out), top bar with breadcrumb, Inter (self-hosted, `@fontsource-variable/inter`), neutral
+greys with one blue for action. New `console/ui.ts`: page header, data table with toolbar filter,
+side drawer (`<dialog>`) for every create/edit form, row action menu, toasts, KPI cards, choice
+cards for decisions, empty states. Admin row actions open drawers; settings are sectioned
+forms that save in place; field errors read as sentences (`fe_*`). Back office: queue with KPIs,
+filter chips and SLA column; lead page moved to `#/quality`; task page is a case layout (PDF
+left; person with large copyable TCKN, numbered steps, decision card right; hold timer turns
+amber under 3 minutes). Dashboard: KPI overview with breakdown bars, plan usage bar, statements
+with PDF/CSV download, webhook secret shown once in a copy box.
+`e2e/backoffice.e2e.mjs` draws the queue, document task, identity task, lead page and the
+mobile menu from synthetic API answers (Playwright routing). Seen only in headless Chrome;
+not on a phone, not with a real PDF in Chrome's viewer, no screen-reader pass.
 
 ## Process deviation (2026-11-28)
 
