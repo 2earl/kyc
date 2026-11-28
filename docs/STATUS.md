@@ -101,7 +101,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - CCR-9 (owner request 2026-11-28, implemented): people by email address. Binding `PEOPLE` to
   login's `KycDirectory` (2earl/login#95), `GET /admin/v1/people`, `GET /admin/v1/tenants/:id/members`,
   `email`/`name` beside account IDs in staff, members, `/console/me` and lead metrics, audit
-  action `people.searched`. CONTRACTS.md §16. Search is for `platform_admin` only.
+  action `people.searched`. CONTRACTS.md §16. Search is for `platform_admin` only, 120 an hour each.
 
 ## Deviations from the design
 
@@ -134,7 +134,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Notes for the next session
 
-238 tests pass at HEAD; `pnpm e2e` (admin, dashboard, back office) passes. Console follows the 2earl theme; people are shown by email (CCR-9, needs login#95 deployed). WP-52 to WP-58 are in. Next: the authorization move to login (LOGIN_AUTHZ_PLAN WP-12) once login's stack is deployed; then WP-28 (metrics and alerts), WP-30 (security review), WP-31 (legal texts), the device work (MRZ OCR, face match, WP-19 to WP-21).
+239 tests pass at HEAD; `pnpm e2e` (admin, dashboard, back office, dark mode) passes locally and in CI. login#95 and this repo are deployed (2026-11-28); people show by email once signed in (not yet seen live: the owner's passkey is needed to sign in). WP-12 decision: staff roles stay in KYC's `staff_members` for now, because the owner just asked for staff management by email inside KYC; moving them to login's Authorization API would move that screen to login's /admin/team. Revisit when login's staff app-roles page is in use. Next: deploy gating on `ci`, WP-30 (security review), WP-28 (metrics and alerts), WP-31 (legal texts), device work (WP-19 to WP-21).
 
 ## Console sign-in (WP-52), added 2026-11-28
 
