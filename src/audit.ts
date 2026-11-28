@@ -1,0 +1,129 @@
+import type { AssuranceLevel, Decision, ReasonCode, SessionState } from './contracts';
+import { sha256Hex } from './crypto';
+
+/**
+ * The audit log: append-only, one hash chain per tenant (CONTRACTS §9). It holds ids, codes and
+ * numbers, never personal data: `AuditValue` is a branded type that only `safe()` produces, and
+ * `safe()` only accepts an id (`ses_…`) or an upper-case code.
+ */
+declare const SAFE: unique symbol;
+export type Safe = string & { readonly [SAFE]: true };
+const ID_PATTERN = /^[a-z]{3}_[0-9a-z]{26}$/;
+
+/** An id such as `ses_01…`. Anything else (a name, a number, an address) throws. */
+export function safeId(value: string): Safe {
+  if (!ID_PATTERN.test(value)) throw new Error('not an id');
+  return value as Safe;
+}
+/** A code from a closed vocabulary; the compiler, not a pattern, keeps free text out. */
+export const safeCode = (code: ReasonCode | SessionState | Decision | AssuranceLevel): Safe =>
+  code as Safe;
+export type AuditDetail = Record<string, Safe | number | boolean>;
+
+export type AuditAction =
+  | 'session.created'
+  | 'session.opened'
+  | 'session.consented'
+  | 'session.completed'
+  | 'session.cancelled'
+  | 'session.expired'
+  | 'session.abandoned'
+  | 'evidence.viewed'
+  | 'identity.viewed'
+  | 'review.decided'
+  | 'review.queue_viewed'
+  | 'data.erased'
+  | 'data.purged'
+  | 'workflow.created'
+  | 'workflow.updated'
+  | 'webhook.created'
+  | 'webhook.deleted'
+  | 'tenant.activated'
+  | 'tenant.suspended';
+
+const GENESIS = '0'.repeat(64);
+
+async function chainHash(
+  prev: string,
+  row: {
+    tenant_id: string;
+    at: number;
+    actor: string;
+    action: string;
+    target: string;
+    detail: string;
+  },
+) {
+  return sha256Hex(
+    `${prev}|${row.tenant_id}|${String(row.at)}|${row.actor}|${row.action}|${row.target}|${row.detail}`,
+  );
+}
+
+/** Appends one entry. Optimistic: if another writer extended the chain first, retry. */
+export async function appendAudit(
+  db: D1Database,
+  entry: {
+    tenant_id: string;
+    at: number;
+    actor: string;
+    action: AuditAction;
+    target: Safe;
+    detail?: AuditDetail;
+  },
+): Promise<void> {
+  const detail = JSON.stringify(entry.detail ?? {});
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const last = await db
+      .prepare('SELECT hash FROM audit_log WHERE tenant_id = ? ORDER BY seq DESC LIMIT 1')
+      .bind(entry.tenant_id)
+      .first<{ hash: string }>();
+    const prev = last?.hash ?? GENESIS;
+    const hash = await chainHash(prev, { ...entry, detail });
+    const res = await db
+      .prepare(
+        `INSERT INTO audit_log (tenant_id, at, actor, action, target, detail, prev_hash, hash)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+         WHERE COALESCE((SELECT hash FROM audit_log WHERE tenant_id = ?1 ORDER BY seq DESC LIMIT 1), ?9) = ?7`,
+      )
+      .bind(
+        entry.tenant_id,
+        entry.at,
+        entry.actor,
+        entry.action,
+        entry.target,
+        detail,
+        prev,
+        hash,
+        GENESIS,
+      )
+      .run();
+    if (res.meta.changes > 0) return;
+  }
+  throw new Error('audit chain contention');
+}
+
+/** Returns the sequence number of the first broken row, or null when the chain verifies. */
+export async function verifyChain(db: D1Database, tenantId: string): Promise<number | null> {
+  const { results } = await db
+    .prepare(
+      'SELECT seq, at, actor, action, target, detail, prev_hash, hash FROM audit_log WHERE tenant_id = ? ORDER BY seq',
+    )
+    .bind(tenantId)
+    .all<{
+      seq: number;
+      at: number;
+      actor: string;
+      action: string;
+      target: string;
+      detail: string;
+      prev_hash: string;
+      hash: string;
+    }>();
+  let prev = GENESIS;
+  for (const r of results) {
+    if (r.prev_hash !== prev || r.hash !== (await chainHash(prev, { ...r, tenant_id: tenantId })))
+      return r.seq;
+    prev = r.hash;
+  }
+  return null;
+}

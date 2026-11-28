@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.wrangler/
+.dev.vars
+*.tfstate*
+.terraform/
+test-results/
+playwright-report/
+public/capture/

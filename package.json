@@ -1,0 +1,39 @@
+{
+  "name": "@2earl/kyc",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Identity verification service for Turkey (kyc.2earl.com)",
+  "license": "UNLICENSED",
+  "type": "module",
+  "packageManager": "pnpm@10.28.0",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "cf-typegen": "wrangler types",
+    "typecheck": "node scripts/contracts-check.mjs && wrangler types --check && tsc --noEmit",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "client:build": "vite build --config client/vite.config.ts"
+  },
+  "dependencies": {
+    "hono": "4.13.23",
+    "jose": "6.2.18"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.10.0",
+    "@eslint/js": "10.0.1",
+    "@types/node": "26.6.11",
+    "eslint": "10.16.0",
+    "prettier": "3.10.1",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0",
+    "vite": "8.4.0",
+    "vitest": "5.1.2",
+    "wrangler": "4.169.0"
+  }
+}

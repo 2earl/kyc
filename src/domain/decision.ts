@@ -1,0 +1,115 @@
+import type { AssuranceLevel, CheckKind, Decision, ReasonCode } from '../contracts';
+import type { CheckDraft } from './document';
+import { isHard, needsReview } from './reasons';
+
+export interface DecisionInput {
+  checks: readonly CheckDraft[];
+  review_policy: 'always' | 'auto';
+  required_level: AssuranceLevel;
+}
+
+export interface DecisionResult {
+  decision: Decision;
+  assurance_level: AssuranceLevel;
+  reviewed: boolean;
+  reasons: ReasonCode[];
+  /** The workflow asks for more than the checks reached. A reviewer cannot raise the level. */
+  level_unmet: boolean;
+}
+
+const LEVELS: readonly AssuranceLevel[] = ['AL1', 'AL2', 'AL3', 'AL4'];
+export const levelRank = (l: AssuranceLevel) => LEVELS.indexOf(l);
+
+/** Checks only the server (or a reviewer) may vouch for: a client's pass does not count (rule 4). */
+const SERVER_REQUIRED: readonly CheckKind[] = [
+  'consent',
+  'liveness_protocol',
+  'document_mrz',
+  'document_fields',
+  'document_expiry',
+  'age',
+];
+/** Checks the browser may report in AL1; AL2 recomputes them on the server. */
+const CLAIM_REQUIRED: readonly CheckKind[] = ['liveness_presentation', 'face_match'];
+
+function achievedLevel(checks: readonly CheckDraft[]): AssuranceLevel {
+  const pass = (kind: CheckKind, source?: string) =>
+    checks.some((c) => c.kind === kind && c.status === 'pass' && (!source || c.source === source));
+  let level: AssuranceLevel = 'AL1';
+  if (pass('face_match', 'server') && pass('liveness_presentation', 'server')) level = 'AL2';
+  if (level === 'AL2' && pass('chip')) level = 'AL3';
+  if (level === 'AL3' && pass('registry')) level = 'AL4';
+  return level;
+}
+
+/** The checks every result carries so that no tenant mistakes AL1 for more (DESIGN §6). */
+export function withInformational(checks: readonly CheckDraft[]): CheckDraft[] {
+  const out = [...checks];
+  if (!out.some((c) => c.kind === 'document_authenticity' || c.kind === 'chip')) {
+    out.push({
+      kind: 'document_authenticity',
+      status: 'not_performed',
+      source: 'server',
+      score: null,
+      reasons: ['AUTHENTICITY_NOT_PERFORMED'],
+    });
+  }
+  if (!out.some((c) => c.kind === 'registry')) {
+    out.push({
+      kind: 'registry',
+      status: 'not_performed',
+      source: 'server',
+      score: null,
+      reasons: ['REGISTRY_NOT_PERFORMED'],
+    });
+  }
+  return out;
+}
+
+/** CONTRACTS §4, in order. Pure. */
+export function decide(input: DecisionInput): DecisionResult {
+  const checks = input.checks;
+  const level = achievedLevel(checks);
+  const reasons = [...new Set(checks.flatMap((c) => c.reasons))];
+  const base = { assurance_level: level, reasons, level_unmet: false };
+  const humanReview = checks.find((c) => c.kind === 'human_review');
+
+  // 1. A hard failure declines, even over a reviewer's approval.
+  const hard = checks.some((c) => c.status === 'fail' && c.reasons.some(isHard));
+  if (hard) return { ...base, decision: 'declined', reviewed: humanReview?.status === 'pass' };
+  if (humanReview?.status === 'fail') {
+    return {
+      ...base,
+      decision: 'declined',
+      reviewed: true,
+      reasons: [...new Set([...reasons, 'REVIEWER_DECLINED' as const])],
+    };
+  }
+  const reviewed = humanReview?.status === 'pass';
+
+  // 2. Anything doubtful goes to a person, unless a person already looked.
+  const doubtful = checks.some(
+    (c) =>
+      c.status === 'fail' ||
+      c.status === 'inconclusive' ||
+      (c.status !== 'not_performed' && c.reasons.some(needsReview)),
+  );
+  const serverMissing = SERVER_REQUIRED.some(
+    (k) => !checks.some((c) => c.kind === k && c.status === 'pass' && c.source !== 'client'),
+  );
+  const claimMissing = CLAIM_REQUIRED.some(
+    (k) => !checks.some((c) => c.kind === k && c.status === 'pass'),
+  );
+  const levelUnmet = levelRank(level) < levelRank(input.required_level);
+  if (levelUnmet) return { ...base, decision: 'review', reviewed: false, level_unmet: true };
+  if (serverMissing) return { ...base, decision: 'review', reviewed };
+  // A person who looked at the evidence may approve over a doubtful or absent browser claim.
+  if (!reviewed && (doubtful || claimMissing))
+    return { ...base, decision: 'review', reviewed: false };
+
+  // 3. Clean. Nothing is approved without a person unless the workflow says so.
+  if (!reviewed && input.review_policy === 'always') {
+    return { ...base, decision: 'review', reviewed: false };
+  }
+  return { ...base, decision: 'approved', reviewed };
+}

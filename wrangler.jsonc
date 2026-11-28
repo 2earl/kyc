@@ -1,0 +1,68 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "kyc",
+  // The 2earl Cloudflare account. An identifier, not a credential; deploys need only the token.
+  "account_id": "304c2b77d734c688c8309d5a535f561a",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "workers_dev": false,
+  "preview_urls": false,
+
+  "observability": {
+    "enabled": true,
+    "logs": { "enabled": true, "invocation_logs": false, "head_sampling_rate": 1 },
+    "traces": { "enabled": true, "head_sampling_rate": 0.1 },
+  },
+
+  // Capture app (client/) is built into public/capture; the Worker serves it so that it can add
+  // the security headers itself.
+  "assets": { "directory": "./public", "binding": "ASSETS", "run_worker_first": true },
+
+  "secrets": {
+    // MASTER_KEY: base64url 32 bytes, or JSON {"1":"...","2":"..."}; the highest version seals.
+    // TURNSTILE_SECRET: Cloudflare Turnstile secret key for the capture app.
+    "required": ["MASTER_KEY", "TURNSTILE_SECRET"],
+  },
+
+  // The IDs are set after the first terraform apply (infra/README.md). EU jurisdiction.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "kyc",
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "r2_buckets": [
+    { "binding": "EVIDENCE", "bucket_name": "kyc-evidence", "jurisdiction": "eu" },
+    { "binding": "MODELS", "bucket_name": "kyc-models", "jurisdiction": "eu" },
+  ],
+
+  "durable_objects": { "bindings": [{ "name": "SESSION", "class_name": "SessionDO" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SessionDO"] }],
+
+  "queues": {
+    "producers": [{ "binding": "WEBHOOKS", "queue": "kyc-webhooks" }],
+    "consumers": [
+      {
+        "queue": "kyc-webhooks",
+        "max_batch_size": 10,
+        "max_retries": 8,
+        "dead_letter_queue": "kyc-webhooks-dlq",
+      },
+    ],
+  },
+
+  // login.2earl.com validates access tokens for resource https://kyc.2earl.com over RPC.
+  "services": [{ "binding": "AUTH_SERVER", "service": "login" }],
+
+  "vars": {
+    "ORIGIN": "https://kyc.2earl.com",
+    "RESOURCE": "https://kyc.2earl.com",
+    "TURNSTILE_SITE_KEY": "",
+  },
+
+  // Every 5 minutes: webhook retries, expiry sweep, retention purge.
+  "triggers": { "crons": ["*/5 * * * *"] },
+}
