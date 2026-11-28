@@ -877,6 +877,7 @@ interface BillingSub {
   billing: string;
   payment_provider: string | null;
   payment_status: string;
+  test_payment: number;
   current_period_end: number | null;
   monthly_fee_minor: number;
   currency: string;
@@ -953,6 +954,7 @@ async function billingSection(ctx: DashCtx, base: string): Promise<Node[]> {
   const nodes: (Node | null)[] = [
     notice,
     devBanner(t, b.payments),
+    sub?.test_payment === 1 ? h('div', { class: 'alert warning' }, t('b_test_plan')) : null,
     b.tenant?.status === 'pending'
       ? h('div', { class: 'alert info' }, t(b.pending ? 'b_pending_pay' : 'b_pending_setup'))
       : null,

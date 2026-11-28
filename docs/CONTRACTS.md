@@ -643,7 +643,7 @@ Owner: "decide, leave no open points". Migration `0011_transfers_and_plans.sql`.
   `subscriptions.write` or `tenants.read`); `POST /admin/v1/checkouts/:id/settle { outcome:
   'paid'|'cancelled' }` (`subscriptions.write`; a paid transfer runs 30 days).
 - **Catalogue**: plans `deneme` (free, public), `baslangic`, `isletme` (TRY, public),
-  `business-eur` (EUR, public, PayPal), `kurumsal` (TRY, private).
+  `business-eur` (EUR, public, PayPal), `kurumsal` (TRY, private). Superseded by §22.
 - **Agreement**: `GET /legal/agreement` (latest) and `/legal/agreement/:version`, Turkish and
   English, operator from `legal_entity`; version `2026-11-28` (`AGREEMENT_VERSION`).
 - **Organization deletion** (K5): `AccountEvents.deleteOrganization(orgId)` suspends the customer,
@@ -652,3 +652,24 @@ Owner: "decide, leave no open points". Migration `0011_transfers_and_plans.sql`.
   (`organization_deleted`). login sends it once 2earl/login#104 is deployed.
 - **Verifier**: var `VERIFIER: "on"`; `POST /admin/v1/verifier/selftest` (`operator.settings`) →
   `{ enabled, ok, ms, error? }` with a blank test image.
+
+## 22. PayPal first, test money buys no live work (2026-11-28)
+
+Owner: "paypal can be used, we can add more payment methods later, paypal with sandbox for
+starter". Migration `0012_paypal_first.sql`.
+
+- **Catalogue**: `baslangic` €49/month (300 included, €0.20 each over) and `isletme` €199/month
+  (1,500 included, €0.14 each over, managed review €0.50) become EUR, so PayPal takes every public
+  paid plan; `business-eur` is `retired` and not public; `kurumsal` stays TRY, private (staff,
+  invoice or transfer). Only plans with no subscription change.
+- **Test money**: `subscriptions.test_payment INTEGER NOT NULL DEFAULT 0`, set to 1 when the
+  checkout's provider is the test checkout (`dev`) or PayPal `sandbox` (`isTestMoney`). With it,
+  `POST /v1/sessions` for a live session answers `402 plan_paid_in_test_mode`; sandbox sessions
+  are unaffected. `GET /console/v1/t/:tenant/billing` shows `test_payment` on `active`/`pending`.
+  Plans set by staff are never test money.
+- **PayPal check**: `POST /admin/v1/payments/paypal/check { environment: 'sandbox'|'live' }`
+  (`operator.settings`) → `{ environment, configured: false }` or `{ environment, configured:
+  true, ms, credentials: 'ok'|'refused'|'unreachable', webhook: 'ok'|'missing_id'|'not_found'|
+  'wrong_url'|'missing_events'|'unchecked', missing_events }`. Reads only. `GET /admin/v1/payments`
+  adds `paypal.webhook_events` (the events the webhook must send).
+

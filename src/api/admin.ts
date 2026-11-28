@@ -15,7 +15,7 @@ import {
   settleCheckout,
   transferReference,
 } from '../payments';
-import { PAYPAL_CURRENCIES } from '../payments/paypal';
+import { PAYPAL_CURRENCIES, WEBHOOK_EVENTS, checkPayPal, paypalCreds } from '../payments/paypal';
 import { requireStaff } from '../auth/staff';
 import { orgPeople, orgs } from '../authz';
 import {
@@ -349,12 +349,33 @@ admin.get('/payments', requireStaff('kyc:operator.read'), async (c) => {
       sandbox_configured: cfg.sandboxConfigured,
       live_configured: cfg.liveConfigured,
       currencies: PAYPAL_CURRENCIES,
+      webhook_events: WEBHOOK_EVENTS,
       webhook_urls: {
         sandbox: `${c.env.ORIGIN}/payments/paypal/sandbox/webhook`,
         live: `${c.env.ORIGIN}/payments/paypal/live/webhook`,
       },
     },
   });
+});
+
+/**
+ * Whether PayPal is set up as KYC needs it in one environment: the secrets work and the webhook
+ * points here with every event. Reads only (CONTRACTS §22).
+ */
+admin.post('/payments/paypal/check', requireStaff('kyc:operator.settings'), async (c) => {
+  const b = await readJson(c);
+  if (!isObject(b) || (b.environment !== 'sandbox' && b.environment !== 'live'))
+    throw new ApiError(422, 'invalid_field', 'environment');
+  const environment = b.environment;
+  const creds = paypalCreds(c.env, environment);
+  if (!creds) return c.json({ environment, configured: false });
+  const started = Date.now();
+  const r = await checkPayPal(
+    environment,
+    creds,
+    `${c.env.ORIGIN}/payments/paypal/${environment}/webhook`,
+  );
+  return c.json({ environment, configured: true, ms: Date.now() - started, ...r });
 });
 
 /** Transfers waiting for staff to see the money arrive (bank transfers only). */

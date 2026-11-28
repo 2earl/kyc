@@ -1046,8 +1046,53 @@ interface Payments {
     sandbox_configured: boolean;
     live_configured: boolean;
     currencies: string[];
+    webhook_events: string[];
     webhook_urls: { sandbox: string; live: string };
   };
+}
+
+interface PayPalCheck {
+  environment: 'sandbox' | 'live';
+  configured: boolean;
+  ms?: number;
+  credentials?: 'ok' | 'refused' | 'unreachable';
+  webhook?: string;
+  missing_events?: string[];
+}
+/** What PayPal said about one environment, as a sentence. */
+function payPalVerdict(t: AdminCtx['t'], r: PayPalCheck): string {
+  const env = r.environment;
+  if (!r.configured) return t('pay_check_unset').replace('{env}', env);
+  if (r.credentials !== 'ok') return t(`pay_cred_${r.credentials ?? 'unreachable'}`);
+  if (r.webhook === 'ok')
+    return t('pay_check_ok')
+      .replace('{env}', env)
+      .replace('{ms}', String(r.ms ?? 0));
+  return t(`pay_wh_${r.webhook ?? 'unchecked'}`).replace(
+    '{events}',
+    (r.missing_events ?? []).join(', '),
+  );
+}
+/** A button that asks PayPal whether one environment is set up (reads only). */
+function payPalCheck(ctx: AdminCtx, env: 'sandbox' | 'live'): HTMLElement {
+  const { api, t } = ctx;
+  const out = h('p', { class: 'muted', role: 'status' });
+  const run = button(t('pay_check').replace('{env}', env), { kind: 'secondary' });
+  run.addEventListener('click', () => {
+    run.disabled = true;
+    out.textContent = t('pay_check_running');
+    api.post<PayPalCheck>('/admin/v1/payments/paypal/check', { environment: env }).then(
+      (r) => {
+        run.disabled = false;
+        out.textContent = payPalVerdict(t, r);
+      },
+      (e: unknown) => {
+        run.disabled = false;
+        out.textContent = problemText(t, e);
+      },
+    );
+  });
+  return h('div', { class: 'form-foot' }, out, run);
 }
 /** Development mode (no real money) and what PayPal needs, sandbox and live (CCR-13). */
 function paymentsSection(
@@ -1092,12 +1137,18 @@ function paymentsSection(
           [t('pay_currencies'), pay.paypal.currencies.join(', ')],
           [t('pay_webhook_sandbox'), h('span', { class: 'mono' }, pay.paypal.webhook_urls.sandbox)],
           [t('pay_webhook_live'), h('span', { class: 'mono' }, pay.paypal.webhook_urls.live)],
+          [
+            t('pay_webhook_events'),
+            h('span', { class: 'mono' }, pay.paypal.webhook_events.join(', ')),
+          ],
         ]),
         h('p', { class: 'field-hint' }, t('pay_secrets_hint')),
       ],
       () => ({ ok: true, body: { development_mode: dev.box.checked } }),
       (b) => api.put('/admin/v1/settings/payments', b),
     ),
+    payPalCheck(ctx, 'sandbox'),
+    payPalCheck(ctx, 'live'),
     form(
       [
         h('h3', { class: 'subsection' }, t('pay_bank')),

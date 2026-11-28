@@ -266,11 +266,12 @@ describe('self-service sign-up (CCR-13)', () => {
     expect(done.status).toBe('paid');
     const after = await j<{
       tenant: { status: string };
-      active: { billing: string; payment_status: string };
+      active: { billing: string; payment_status: string; test_payment: number };
     }>(await call(`/console/v1/t/${t}/billing`, { headers: p.read }));
     expect(after).toMatchObject({
       tenant: { status: 'active' },
-      active: { billing: 'self', payment_status: 'active' },
+      // CONTRACTS §22: test money buys sandbox use only.
+      active: { billing: 'self', payment_status: 'active', test_payment: 1 },
     });
     expect(
       (
@@ -468,5 +469,98 @@ describe('PayPal (CCR-13)', () => {
     );
     expect(r.checkout_url).toMatch(/\/checkout\/cko_/);
     expect(seen.some((x) => x.includes('/v1/billing/'))).toBe(false);
+  });
+});
+
+describe('PayPal connection check (CONTRACTS §22)', () => {
+  const creds = {
+    PAYPAL_SANDBOX_CLIENT_ID: 'cid',
+    PAYPAL_SANDBOX_CLIENT_SECRET: 'sec',
+    PAYPAL_SANDBOX_WEBHOOK_ID: 'wh',
+  };
+  function mock(o: { auth?: number; webhook?: string | 'gone'; partial?: boolean }) {
+    const real = globalThis.fetch;
+    vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (!url.startsWith('https://api-m.sandbox.paypal.com/')) return real(input, init);
+      const path = new URL(url).pathname;
+      if (path === '/v1/oauth2/token')
+        return Promise.resolve(
+          o.auth ? new Response('', { status: o.auth }) : Response.json({ access_token: 'tok' }),
+        );
+      if (path === '/v1/notifications/webhooks/wh') {
+        if (o.webhook === 'gone') return Promise.resolve(new Response('', { status: 404 }));
+        const names = [
+          'BILLING.SUBSCRIPTION.ACTIVATED',
+          'BILLING.SUBSCRIPTION.CANCELLED',
+          'BILLING.SUBSCRIPTION.EXPIRED',
+          'BILLING.SUBSCRIPTION.PAYMENT.FAILED',
+          'BILLING.SUBSCRIPTION.SUSPENDED',
+          ...(o.partial ? [] : ['PAYMENT.SALE.COMPLETED']),
+        ];
+        return Promise.resolve(
+          Response.json({
+            url: o.webhook ?? `${HOST}/payments/paypal/sandbox/webhook`,
+            event_types: names.map((name) => ({ name })),
+          }),
+        );
+      }
+      return Promise.resolve(new Response('', { status: 404 }));
+    });
+  }
+  const check = async (admin: Record<string, string>, environment = 'sandbox') =>
+    j(await call('/admin/v1/payments/paypal/check', json('POST', { environment }, admin)));
+
+  it('says whether the secrets work and the webhook points here with every event', async () => {
+    const admin = await seedStaff(`ppc${rnd()}`, ['platform_admin']);
+    extra = { MAILER };
+    expect(await check(admin)).toEqual({ environment: 'sandbox', configured: false });
+    extra = { MAILER, ...creds };
+    mock({});
+    expect(await check(admin)).toMatchObject({ credentials: 'ok', webhook: 'ok' });
+    vi.restoreAllMocks();
+    mock({ auth: 401 });
+    expect(await check(admin)).toMatchObject({ credentials: 'refused', webhook: 'unchecked' });
+    vi.restoreAllMocks();
+    mock({ webhook: 'https://elsewhere.example/hook' });
+    expect(await check(admin)).toMatchObject({ webhook: 'wrong_url' });
+    vi.restoreAllMocks();
+    mock({ webhook: 'gone' });
+    expect(await check(admin)).toMatchObject({ webhook: 'not_found' });
+    vi.restoreAllMocks();
+    mock({ partial: true });
+    expect(await check(admin)).toMatchObject({
+      webhook: 'missing_events',
+      missing_events: ['PAYMENT.SALE.COMPLETED'],
+    });
+    vi.restoreAllMocks();
+    extra = { MAILER, PAYPAL_SANDBOX_CLIENT_ID: 'cid', PAYPAL_SANDBOX_CLIENT_SECRET: 'sec' };
+    mock({});
+    expect(await check(admin)).toMatchObject({ credentials: 'ok', webhook: 'missing_id' });
+    expect(
+      (await call('/admin/v1/payments/paypal/check', json('POST', { environment: 'x' }, admin)))
+        .status,
+    ).toBe(422);
+  });
+});
+
+describe('catalogue (migration 0012)', () => {
+  it('every public paid catalogue plan is in a currency PayPal takes', async () => {
+    const rows = await env.DB.prepare(
+      "SELECT code, currency, monthly_fee_minor, public, status FROM plans WHERE id LIKE 'pln_01kyc0catalog0%'",
+    ).all<{
+      code: string;
+      currency: string;
+      monthly_fee_minor: number;
+      public: number;
+      status: string;
+    }>();
+    const by = Object.fromEntries(rows.results.map((r) => [r.code, r]));
+    expect(by.baslangic).toMatchObject({ currency: 'EUR', monthly_fee_minor: 4900, public: 1 });
+    expect(by.isletme).toMatchObject({ currency: 'EUR', monthly_fee_minor: 19900, public: 1 });
+    expect(by['business-eur']).toMatchObject({ public: 0, status: 'retired' });
+    expect(by.kurumsal).toMatchObject({ currency: 'TRY', public: 0 });
+    for (const r of rows.results.filter((x) => x.public === 1 && x.monthly_fee_minor > 0))
+      expect(['EUR', 'USD', 'GBP']).toContain(r.currency);
   });
 });

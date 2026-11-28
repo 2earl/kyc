@@ -17,6 +17,8 @@ export interface ActivePlan {
   included_sessions: number;
   quota_mode: 'hard' | 'overage';
   billing: 'invoice' | 'internal' | 'free' | 'self';
+  /** 1 when paid with test money (development mode): sandbox sessions only. */
+  test_payment: number;
   features: PlanFeatures;
   prices: PlanPrices;
 }
@@ -25,7 +27,7 @@ export interface ActivePlan {
 export async function activePlan(db: D1Database, tenantId: string): Promise<ActivePlan | null> {
   const r = await db
     .prepare(
-      `SELECT s.id AS subscription_id, s.quota_mode, s.billing, p.id AS plan_id, p.code, p.version, p.name,
+      `SELECT s.id AS subscription_id, s.quota_mode, s.billing, s.test_payment, p.id AS plan_id, p.code, p.version, p.name,
               p.currency, p.monthly_fee_minor, p.included_sessions, p.features, p.prices
        FROM subscriptions s JOIN plans p ON p.id = s.plan_id WHERE s.tenant_id = ? AND s.status = 'active'`,
     )

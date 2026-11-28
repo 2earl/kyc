@@ -165,6 +165,8 @@ sessions.post('/', requireScope('kyc:sessions.write'), async (c) => {
   if (!c.get('sandbox')) {
     const plan = await activePlan(c.env.DB, tenantId);
     if (!plan) return problem(c, 402, 'no_subscription');
+    // Paid with test money (development mode): never live work (CONTRACTS §22).
+    if (plan.test_payment === 1) return problem(c, 402, 'plan_paid_in_test_mode');
     const lacking = notInPlan(plan.features, {
       required_level: wf.required_level as AssuranceLevel,
       review_mode: wf.review_mode as ReviewMode,

@@ -77,10 +77,11 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - After WP-02: `MASTER_KEY` and `TURNSTILE_SECRET` secrets; first `terraform apply`.
 - Register the KYC resource server, scope `kyc:console` and the console client in login (its Apps page cannot fetch the client document until the Worker is deployed).
 - Done 2026-11-28: Workers Paid and the token's Containers permission (owner).
-- CCR-13: for PayPal, the Worker secrets `PAYPAL_SANDBOX_CLIENT_ID`, `PAYPAL_SANDBOX_CLIENT_SECRET`,
-  `PAYPAL_SANDBOX_WEBHOOK_ID` (and `PAYPAL_LIVE_*` later), and webhooks at PayPal pointing to
-  `https://kyc.2earl.com/payments/paypal/{sandbox,live}/webhook`. Without them development mode
-  uses the built-in test checkout.
+- CCR-13/§22: PayPal sandbox first: a sandbox REST app at developer.paypal.com, Worker secrets
+  `PAYPAL_SANDBOX_CLIENT_ID`, `PAYPAL_SANDBOX_CLIENT_SECRET`, `PAYPAL_SANDBOX_WEBHOOK_ID`, a
+  webhook to `https://kyc.2earl.com/payments/paypal/sandbox/webhook` with the six events listed
+  in Admin → Operator → Payments; then "Test the PayPal sandbox connection". `PAYPAL_LIVE_*`
+  later. Without them development mode uses the built-in test checkout.
 - CCR-13: enter the operator's IBAN (Admin → Operator → Payments) so lira customers see where to
   pay; until then the payment page says an invoice with the details follows.
 - WP-31: have a lawyer read `/legal/agreement` (v1, 2026-11-28); a change is a new version.
@@ -135,6 +136,9 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - CCR-13 (owner request 2026-11-28, implemented): invitations by email, self-service sign-up with
   plan choice (needs 2earl/login#101), public plans with currency and description, payments with
   development mode (test checkout or PayPal sandbox) and PayPal live. CONTRACTS.md §20.
+- CCR-14 (owner 2026-11-28, implemented): PayPal first; public paid plans in EUR; a plan paid with
+  test money runs no live sessions (`plan_paid_in_test_mode`); PayPal connection check.
+  CONTRACTS.md §22.
 
 ## Deviations from the design
 
@@ -167,6 +171,11 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - Pushed to `github.com/2earl/kyc` (2026-11-28). The earlier denial was a missing repo authorization for the session.
 
 ## Notes for the next session
+
+2026-11-28, CCR-14: PayPal is the payment method (sandbox first). PayPal takes no TRY and does
+not serve buyers in Turkey [Muhtemel], so before development mode goes off a Turkish card provider
+(iyzico, PayTR) is needed for Turkish customers; `providerFor` is the one place to add it. Test
+money never buys live sessions. CONTRACTS §22.
 
 2026-11-28, owner: "decide, leave no open points". Decided and built: bank transfer for currencies
 PayPal cannot take (TRY), a starting plan catalogue (migration 0011), agreement v1 at

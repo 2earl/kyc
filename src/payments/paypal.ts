@@ -222,3 +222,60 @@ export async function verifyWebhook(
   );
   return r.verification_status === 'SUCCESS';
 }
+
+/** The webhook events KYC acts on (src/api/paypal-webhook.ts); PayPal must send all of them. */
+export const WEBHOOK_EVENTS = [
+  'BILLING.SUBSCRIPTION.ACTIVATED',
+  'BILLING.SUBSCRIPTION.CANCELLED',
+  'BILLING.SUBSCRIPTION.EXPIRED',
+  'BILLING.SUBSCRIPTION.PAYMENT.FAILED',
+  'BILLING.SUBSCRIPTION.SUSPENDED',
+  'PAYMENT.SALE.COMPLETED',
+] as const;
+
+export interface PayPalCheck {
+  /** The client ID and secret get a token. */
+  credentials: 'ok' | 'refused' | 'unreachable';
+  /** The webhook ID names a webhook at our URL that sends every event we need. */
+  webhook: 'ok' | 'missing_id' | 'not_found' | 'wrong_url' | 'missing_events' | 'unchecked';
+  missing_events: string[];
+}
+
+/**
+ * Asks PayPal whether this environment is set up as KYC needs it: the secrets work and the
+ * webhook points at `webhookUrl` with every event. Reads only; changes nothing at PayPal.
+ */
+export async function checkPayPal(
+  e: PayPalEnv,
+  c: PayPalCreds,
+  webhookUrl: string,
+): Promise<PayPalCheck> {
+  const out: PayPalCheck = { credentials: 'ok', webhook: 'unchecked', missing_events: [] };
+  let tok: string;
+  try {
+    tok = await token(e, c);
+  } catch (err) {
+    out.credentials =
+      err instanceof PayPalError && err.code.startsWith('paypal_auth_') ? 'refused' : 'unreachable';
+    return out;
+  }
+  if (!c.webhookId) return { ...out, webhook: 'missing_id' };
+  let r: Response;
+  try {
+    r = await fetch(`${BASE[e]}/v1/notifications/webhooks/${encodeURIComponent(c.webhookId)}`, {
+      headers: { authorization: `Bearer ${tok}` },
+    });
+  } catch {
+    return out;
+  }
+  if (r.status === 404) return { ...out, webhook: 'not_found' };
+  if (!r.ok) return out;
+  const w = await r.json<{ url?: string; event_types?: { name?: string }[] }>();
+  if (w.url !== webhookUrl) return { ...out, webhook: 'wrong_url' };
+  const names = new Set((w.event_types ?? []).map((x) => x.name));
+  if (names.has('*')) return { ...out, webhook: 'ok' };
+  const missing = WEBHOOK_EVENTS.filter((n) => !names.has(n));
+  return missing.length > 0
+    ? { ...out, webhook: 'missing_events', missing_events: missing }
+    : { ...out, webhook: 'ok' };
+}

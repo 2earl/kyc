@@ -28,7 +28,7 @@ billing.get('/billing', async (c) => {
   const tenantId = c.get('tenantId');
   const [subs, open, tenant] = await c.env.DB.batch([
     c.env.DB.prepare(
-      `SELECT s.id, s.status, s.billing, s.payment_provider, s.payment_status, s.current_period_end, s.started_at,
+      `SELECT s.id, s.status, s.billing, s.payment_provider, s.payment_status, s.test_payment, s.current_period_end, s.started_at,
               p.id AS plan_id, p.name, p.code, p.version, p.currency, p.monthly_fee_minor, p.included_sessions
        FROM subscriptions s JOIN plans p ON p.id = s.plan_id
        WHERE s.tenant_id = ? AND s.status IN ('active','pending') ORDER BY s.started_at DESC`,

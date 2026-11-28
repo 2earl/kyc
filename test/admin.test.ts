@@ -281,6 +281,21 @@ describe('entitlements (ADMIN §7)', () => {
     expect((await create(sb.client)).status).toBe(201);
   });
 
+  it('CONTRACTS §22: a plan paid with test money runs sandbox sessions only', async () => {
+    const live = await seedTenant({});
+    await env.DB.prepare('UPDATE subscriptions SET test_payment = 1 WHERE tenant_id = ?')
+      .bind(live.tenant)
+      .run();
+    const r = await create(live.client);
+    expect(r.status).toBe(402);
+    expect(await code(r)).toBe('plan_paid_in_test_mode');
+    const sb = await seedTenant({ sandbox: true });
+    await env.DB.prepare('UPDATE subscriptions SET test_payment = 1 WHERE tenant_id = ?')
+      .bind(sb.tenant)
+      .run();
+    expect((await create(sb.client)).status).toBe(201);
+  });
+
   it('a hard quota stops at the included amount; overage continues', async () => {
     const hard = await seedTenant({ plan: { included: 2 }, quota: 'hard' });
     expect((await create(hard.client)).status).toBe(201);

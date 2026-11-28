@@ -51,6 +51,12 @@ export function providerFor(cfg: PaymentsConfig, currency: string): Provider {
     : { kind: 'transfer', environment: 'live' };
 }
 
+/**
+ * Money that is not real: the built-in test checkout and PayPal sandbox. A plan paid with it
+ * runs sandbox sessions only (CONTRACTS §22); otherwise anyone could buy live work for nothing.
+ */
+export const isTestMoney = (p: Provider) => p.kind === 'dev' || p.environment === 'sandbox';
+
 export async function paymentsConfig(env: Env): Promise<PaymentsConfig> {
   const row = await env.DB.prepare(
     "SELECT value FROM platform_settings WHERE key = 'payments' ORDER BY version DESC LIMIT 1",
@@ -182,10 +188,10 @@ export async function subscribe(
   await db.batch([
     db
       .prepare(
-        `INSERT INTO subscriptions (id, tenant_id, plan_id, status, quota_mode, billing, started_at, payment_provider, payment_status)
-         VALUES (?, ?, ?, 'pending', 'hard', 'self', ?, ?, 'pending')`,
+        `INSERT INTO subscriptions (id, tenant_id, plan_id, status, quota_mode, billing, started_at, payment_provider, payment_status, test_payment)
+         VALUES (?, ?, ?, 'pending', 'hard', 'self', ?, ?, 'pending', ?)`,
       )
-      .bind(subId, a.tenantId, a.plan.id, now, provider.kind),
+      .bind(subId, a.tenantId, a.plan.id, now, provider.kind, isTestMoney(provider) ? 1 : 0),
     db
       .prepare(
         `INSERT INTO checkouts (id, tenant_id, plan_id, subscription_id, provider, environment, status, amount_minor, currency, created_by, created_at)

@@ -492,7 +492,7 @@ const tr = {
   pay_dev_checkout: 'Test ödemesi (para çekilmez)',
   pay_dev_mode: 'Geliştirme modu',
   pay_dev_mode_hint:
-    'Açıkken gerçek para alınmaz: PayPal sandbox ayarlıysa o, değilse yerleşik test ödemesi kullanılır. Kapalıyken PayPal canlı kullanılır; canlı ayarlı değilse ücretli planlar kendi kendine satılmaz.',
+    'Açıkken gerçek para alınmaz: PayPal sandbox ayarlıysa o, değilse yerleşik test ödemesi kullanılır. Test parasıyla ödenen plan yalnız sandbox oturumu açar, canlı doğrulama yapmaz. Kapalıyken PayPal canlı kullanılır; canlı ayarlı değilse ya da plan TL ise havale.',
   pay_none: 'Yok: ücretli planlar yalnız personel tarafından atanır',
   pay_not_configured: 'Ayarlı değil',
   pay_now: 'Şu anki ödeme yolu',
@@ -501,6 +501,25 @@ const tr = {
   pay_title: 'Ödemeler',
   pay_webhook_live: 'PayPal canlı webhook adresi',
   pay_webhook_sandbox: 'PayPal sandbox webhook adresi',
+  pay_webhook_events: 'Webhook olayları',
+  pay_check: 'PayPal {env} bağlantısını dene',
+  pay_check_running: 'PayPal’a soruluyor…',
+  pay_check_unset: 'PayPal {env} gizli anahtarları girilmemiş.',
+  pay_check_ok: 'PayPal {env} hazır: anahtarlar çalışıyor, webhook doğru ({ms} ms).',
+  pay_cred_refused:
+    'PayPal anahtarları reddetti: CLIENT_ID ya da CLIENT_SECRET yanlış veya başka ortama ait.',
+  pay_cred_unreachable: 'PayPal’a ulaşılamadı. Biraz sonra yeniden deneyin.',
+  pay_wh_missing_id:
+    'Anahtarlar çalışıyor, ama WEBHOOK_ID girilmemiş: ödemeler PayPal’ın bildirimi olmadan yalnız müşteri dönünce işlenir.',
+  pay_wh_not_found: 'Anahtarlar çalışıyor, ama WEBHOOK_ID bu PayPal uygulamasında yok.',
+  pay_wh_wrong_url:
+    'Anahtarlar çalışıyor, ama webhook başka bir adrese gidiyor. Adresi yukarıdakiyle değiştirin.',
+  pay_wh_missing_events: 'Anahtarlar çalışıyor, ama webhook şu olayları göndermiyor: {events}',
+  pay_wh_unchecked: 'Anahtarlar çalışıyor; webhook denetlenemedi. Biraz sonra yeniden deneyin.',
+  b_test_plan:
+    'Bu plan test parasıyla ödendi (geliştirme modu). Sandbox oturumları açabilirsiniz; canlı doğrulama için ödemeler canlıya geçince planı yeniden seçin ya da ücretsiz planı kullanın.',
+  pe_plan_paid_in_test_mode:
+    'Plan test parasıyla ödendi; canlı doğrulama açılamaz. Ücretsiz planı seçin ya da gerçek ödeme yapın.',
   fe_company_name: 'Şirket adını yazın (en az 2 karakter).',
   fe_service_account_id: 'Servis hesabı kimliği sa_ ile başlar.',
   fe_currency: 'Para birimi TRY, EUR ya da USD olmalı.',
@@ -1199,7 +1218,7 @@ const en: Record<Key, string> = {
   pay_dev_checkout: 'Test checkout (no money taken)',
   pay_dev_mode: 'Development mode',
   pay_dev_mode_hint:
-    'On: no real money is taken; PayPal sandbox if configured, else a built-in test checkout. Off: PayPal live; without live credentials paid plans are not sold by self-service.',
+    'On: no real money is taken; PayPal sandbox if configured, else a built-in test checkout. A plan paid with test money runs sandbox sessions only, never live verifications. Off: PayPal live; bank transfer without live credentials or for a lira plan.',
   pay_none: 'None: paid plans are assigned by staff only',
   pay_not_configured: 'Not configured',
   pay_now: 'Payment now goes through',
@@ -1208,6 +1227,25 @@ const en: Record<Key, string> = {
   pay_title: 'Payments',
   pay_webhook_live: 'PayPal live webhook URL',
   pay_webhook_sandbox: 'PayPal sandbox webhook URL',
+  pay_webhook_events: 'Webhook events',
+  pay_check: 'Test the PayPal {env} connection',
+  pay_check_running: 'Asking PayPal…',
+  pay_check_unset: 'The PayPal {env} secrets are not set.',
+  pay_check_ok: 'PayPal {env} is ready: the secrets work and the webhook is right ({ms} ms).',
+  pay_cred_refused:
+    'PayPal refused the secrets: CLIENT_ID or CLIENT_SECRET is wrong or belongs to the other environment.',
+  pay_cred_unreachable: 'PayPal could not be reached. Try again in a moment.',
+  pay_wh_missing_id:
+    'The secrets work, but WEBHOOK_ID is not set: payments are then handled only when the customer comes back, without PayPal’s notice.',
+  pay_wh_not_found: 'The secrets work, but this PayPal app has no webhook with that WEBHOOK_ID.',
+  pay_wh_wrong_url:
+    'The secrets work, but the webhook goes to another address. Change it to the one above.',
+  pay_wh_missing_events: 'The secrets work, but the webhook does not send these events: {events}',
+  pay_wh_unchecked: 'The secrets work; the webhook could not be checked. Try again in a moment.',
+  b_test_plan:
+    'This plan was paid with test money (development mode). You can run sandbox sessions; for live verifications choose the plan again once payments are live, or use the free plan.',
+  pe_plan_paid_in_test_mode:
+    'The plan was paid with test money, so live verifications cannot start. Choose the free plan or pay for real.',
   fe_company_name: 'Enter the company name (at least 2 characters).',
   fe_service_account_id: 'A service account ID starts with sa_.',
   fe_currency: 'Currency must be TRY, EUR or USD.',
