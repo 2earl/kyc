@@ -58,7 +58,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 | #   | Decision                                                                                                                                                 | Basis      |
 | --- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| Q1  | Free tier is a hard rule for v1. AL2 (server-side inference) stays out until paid compute is approved.                                                   | [Tahmin]   |
+| Q1  | **Answered by the owner 2026-11-28:** paying for Cloudflare is fine. Paid compute is allowed; AL2 (WP-40) may start.                                     | [Kesin]    |
 | Q2  | Repo stays public (org rule). Calibrated thresholds live in D1 workflow config, never in the repo; the defaults in the repo are public and conservative. | [Muhtemel] |
 | Q3  | Superseded by the owner's brief (PLAN D16): the customer's staff or the operator's back office (paid).                                                   | [Kesin]    |
 | Q4  | Answered by the owner (PLAN D14): a company in Turkey, name to follow; it is configuration in the admin API.                                             | [Kesin]    |
@@ -133,7 +133,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Notes for the next session
 
-239 tests pass at HEAD; `pnpm e2e` (admin, dashboard, back office, dark mode) passes locally and in CI. login#95 and this repo are deployed (2026-11-28); people show by email once signed in (not yet seen live: the owner's passkey is needed to sign in). WP-12 decision: staff roles stay in KYC's `staff_members` for now, because the owner just asked for staff management by email inside KYC; moving them to login's Authorization API would move that screen to login's /admin/team. Revisit when login's staff app-roles page is in use. Next: owner sign-off on THREAT_MODEL §5, then WP-28 (metrics and alerts), WP-31 (legal texts), device work (WP-19 to WP-21).
+239 tests pass at HEAD; `pnpm e2e` (admin, dashboard, back office, dark mode) passes locally and in CI. login#95 and this repo are deployed (2026-11-28); people show by email once signed in (not yet seen live: the owner's passkey is needed to sign in). WP-12 decision: staff roles stay in KYC's `staff_members` for now, because the owner just asked for staff management by email inside KYC; moving them to login's Authorization API would move that screen to login's /admin/team. Revisit when login's staff app-roles page is in use. Q1 answered (paid Cloudflare allowed): WP-40 (AL2 server checks) is next and lowers A1–A4; A5 needs the NFC app (WP-41, web cannot read the chip); A6, A7 are process risks. Then WP-28 (metrics and alerts), WP-31 (legal texts), device work (WP-19 to WP-21).
 
 ## Console sign-in (WP-52), added 2026-11-28
 

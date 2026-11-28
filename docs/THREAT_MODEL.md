@@ -92,6 +92,11 @@ comparisons against numeric constants elsewhere in `src/domain` and `src/api` fo
 
 ## 5. Accepted risks (need the owner's sign-off in STATUS.md)
 
+Owner, 2026-11-28: paid Cloudflare is allowed (Q1). WP-40 (server-side face match on Workers Paid
+or Containers) lowers A1–A4. A5 cannot be closed from the web: Web NFC reads only NDEF tags,
+not the ID card chip (ISO-DEP), so it needs the native app (WP-41). A6 and A7 are about people
+and process, not compute.
+
 - **A1** A prepared video of the victim performing every challenge, switched live. Lowered by the
   gesture set and random order; caught mainly by a reviewer. Medium.
 - **A2** Real-time face swap through a virtual camera. Signals mark it as doubt; **high without

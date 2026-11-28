@@ -428,14 +428,34 @@ test:e2e client:build`), `wrangler.jsonc` (name `kyc`, `workers_dev: false`, obs
 
 ## Phase 5: beyond AL1 (do not start without a decision in PLAN §4)
 
-| WP    | Title                      | Decision needed         | Sketch                                                                                                                                                                                                                                                                                                           |
-| ----- | -------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| WP-40 | Server-side verifier (AL2) | Q1                      | Spike first: ONNX Runtime WASM inside a Worker on Workers Paid (models from R2, measure CPU and memory) versus Cloudflare Containers. Then a real `Verifier` adapter: face match, same-face, spoof model.                                                                                                        |
-| WP-41 | NFC app (AL3)              | Q5                      | Native module (Android first): read chip with the MRZ-derived key, send DG1, DG2 and the security object; server does passive authentication against the Turkish CSCA certificate (source of the trust anchor must be established first) and matches the live face to DG2. Hand-off from web by QR or deep link. |
-| WP-42 | Registry adapter (AL4)     | Q6                      | `Registry` adapter for KPS under the Turkish company's contract.                                                                                                                                                                                                                                                 |
-| WP-43 | Agent video call (AL4)     | market                  | Reviewer joins a recorded call; checklist per the banking regulation; Cloudflare Realtime or on-premises media server.                                                                                                                                                                                           |
-| WP-44 | On-premises packaging      | first regulated buyer   | Node + Postgres + S3 adapters, container images, install guide.                                                                                                                                                                                                                                                  |
-| WP-45 | Payments                   | 2earl payments decision | Collecting money (gateway or bank reconciliation) and e-Fatura hand-off. Plans, entitlements and statements moved to WP-50.                                                                                                                                                                                      |
+| WP    | Title                      | Decision needed                                   | Sketch                                                                                                                                                                                                                                                                                                           |
+| ----- | -------------------------- | ------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WP-40 | Server-side verifier (AL2) | Q1 (answered 2026-11-28: paid Cloudflare allowed) | See WP-40 below.                                                                                                                                                                                                                                                                                                 |
+| WP-41 | NFC app (AL3)              | Q5                                                | Native module (Android first): read chip with the MRZ-derived key, send DG1, DG2 and the security object; server does passive authentication against the Turkish CSCA certificate (source of the trust anchor must be established first) and matches the live face to DG2. Hand-off from web by QR or deep link. |
+| WP-42 | Registry adapter (AL4)     | Q6                                                | `Registry` adapter for KPS under the Turkish company's contract.                                                                                                                                                                                                                                                 |
+| WP-43 | Agent video call (AL4)     | market                                            | Reviewer joins a recorded call; checklist per the banking regulation; Cloudflare Realtime or on-premises media server.                                                                                                                                                                                           |
+| WP-44 | On-premises packaging      | first regulated buyer                             | Node + Postgres + S3 adapters, container images, install guide.                                                                                                                                                                                                                                                  |
+| WP-45 | Payments                   | 2earl payments decision                           | Collecting money (gateway or bank reconciliation) and e-Fatura hand-off. Plans, entitlements and statements moved to WP-50.                                                                                                                                                                                      |
+
+### WP-40 Server-side verifier (AL2)
+
+- **Why:** THREAT_MODEL A1–A4. Today face match and spoof scores are the browser's claims; on
+  the server they become facts the decision may rest on.
+- **Spike first (one PR, no production code):** run YuNet (MIT) + SFace (Apache-2.0) from the
+  OpenCV Zoo (a) as ONNX Runtime WASM inside a Worker on Workers Paid, models from R2, and (b)
+  in a Cloudflare Container (Docker image with OpenCV DNN). Measure per verification: CPU time,
+  memory, cold start, cost at 1,000 sessions a day. Record the numbers in STATUS.md and pick one.
+  InsightFace models stay out (non-commercial licence).
+- **Produce:** a `Verifier` adapter (`src/adapters/`) implementing `faceMatch` (card portrait
+  vs the reference frame and every liveness key frame) and `sameFace`; checks written with
+  `source: 'server'`; thresholds in `policy.ts` (`policy.face`), calibrated in WP-32.
+  `presentationAttack` only if a commercially licensed anti-spoofing model is found; otherwise it
+  stays `not_performed` and A2 stays as it is.
+- **AC1** A client similarity claim never decides when a server check exists (decision test).
+  **AC2** Known-answer test: two synthetic faces of the same person match, two different people
+  do not (fixtures are generated faces, never real ones). **AC3** Measured CPU and cost in
+  STATUS.md. **AC4** Evidence images leave R2 only into the verifier and are never written
+  elsewhere.
 
 ---
 
