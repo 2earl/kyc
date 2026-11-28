@@ -1,4 +1,4 @@
-import type { CheckStatus, WebhookEvent } from './contracts';
+import type { WebhookEvent } from './contracts';
 
 /** Platform edges. The domain and the on-premises build see only these (DESIGN §3). */
 export interface Clock {
@@ -28,10 +28,16 @@ export interface Registry {
     birth_year: number;
   }): Promise<'match' | 'no_match' | 'unavailable'>;
 }
-type Verdict = Promise<{ status: CheckStatus; score: number | null }>;
-/** AL2+: recompute from stored frames. The v1 adapter answers 'not_performed' to everything. */
+/** What the verifier finds for one reference face and its probes (CCR-10). */
+export interface Comparison {
+  reference_face: boolean;
+  probes: { face: boolean; similarity: number | null }[];
+}
+/**
+ * AL2+ (WP-40): detect the largest face in each image and compare probes with the reference.
+ * Raw similarities only; what they mean is decided by `domain/face.ts` under `policy.face`.
+ * Presentation attack is not part of it until a commercially licensed model exists.
+ */
 export interface Verifier {
-  faceMatch(a: Uint8Array, b: Uint8Array): Verdict;
-  presentationAttack(frames: Uint8Array[]): Verdict;
-  sameFace(frames: Uint8Array[]): Verdict;
+  compare(reference: Uint8Array, probes: Uint8Array[]): Promise<Comparison>;
 }

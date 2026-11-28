@@ -112,7 +112,9 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - CCR-10 (WP-40, implemented): decision rule 5 (a server face check sets the browser's claim of
   that kind aside), server `face_match` / `liveness_presentation` checks at `complete` while the
   var `VERIFIER` is `on`, binding `FACE_VERIFIER` (container Durable Object), migration tag `v2`.
-  No new reason code, route or column. CONTRACTS.md §17.
+  The §10 `Verifier` port becomes one `compare(reference, probes)` with raw similarities (the old
+  verdict methods had no policy to judge by and were never implemented). No new reason code,
+  route or column. CONTRACTS.md §10, §17.
 
 ## Deviations from the design
 

@@ -1,13 +1,5 @@
 import { Buffer } from 'node:buffer';
-import type { Comparison } from '../domain/face';
-
-/**
- * The `Verifier` adapter (WP-40): face detection and embedding comparison off the Worker. Its
- * errors carry a fixed lower-case code (`verifier_*`) as their message, safe to log.
- */
-export interface Verifier {
-  compare(reference: Uint8Array, probes: Uint8Array[]): Promise<Comparison>;
-}
+import type { Comparison, Verifier } from '../ports';
 
 const CALL_TIMEOUT_MS = 30_000;
 
@@ -15,7 +7,10 @@ interface Namespace {
   getByName(name: string): { fetch(req: Request): Promise<Response> };
 }
 
-/** The container behind `FACE_VERIFIER`, or null while `VERIFIER` is not `on`. */
+/**
+ * The container behind `FACE_VERIFIER`, or null while `VERIFIER` is not `on`. Its errors carry a
+ * fixed lower-case code (`verifier_*`) as their message, safe to log.
+ */
 export function containerVerifier(env: Env): Verifier | null {
   const e = env as unknown as { VERIFIER?: string; FACE_VERIFIER?: Namespace };
   if (e.VERIFIER !== 'on' || !e.FACE_VERIFIER) return null;

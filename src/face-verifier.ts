@@ -9,12 +9,13 @@
  * looks: an image that makes the verifier fail never lets a browser claim decide alone.
  */
 import { DurableObject } from 'cloudflare:workers';
-import { containerVerifier, type Verifier } from './adapters/verifier';
+import { containerVerifier } from './adapters/verifier';
 import { readEvidence } from './api/data';
 import { safeKey } from './audit';
-import { faceChecks, spread, type Comparison } from './domain/face';
+import { faceChecks, spread } from './domain/face';
 import type { FacePolicy } from './domain/policy';
 import { putCheck } from './finalize';
+import type { Comparison, Verifier } from './ports';
 import { log } from './ops';
 
 const PORT = 8080;

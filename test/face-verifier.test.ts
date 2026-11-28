@@ -1,9 +1,10 @@
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { containerVerifier, type Verifier } from '../src/adapters/verifier';
+import { containerVerifier } from '../src/adapters/verifier';
 import type { CheckDraft } from '../src/domain/document';
 import { decide, withInformational } from '../src/domain/decision';
-import { faceChecks, spread, type Comparison } from '../src/domain/face';
+import { faceChecks, spread } from '../src/domain/face';
+import type { Comparison, Verifier } from '../src/ports';
 import { DEFAULT_POLICY } from '../src/domain/policy';
 import { serverFaceChecks } from '../src/face-verifier';
 import { Browser, JPEG, mockTurnstile, newSession, runDocument, runLiveness } from './flow';

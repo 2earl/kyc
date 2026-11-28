@@ -1,11 +1,6 @@
+import type { Comparison } from '../ports';
 import type { CheckDraft } from './document';
 import type { FacePolicy } from './policy';
-
-/** What the verifier container answers for one reference face and its probes. */
-export interface Comparison {
-  reference_face: boolean;
-  probes: { face: boolean; similarity: number | null }[];
-}
 
 const check = (
   kind: CheckDraft['kind'],

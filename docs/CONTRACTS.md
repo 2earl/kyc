@@ -428,10 +428,9 @@ interface Blobs { put(key: string, body: Uint8Array): Promise<void>; get(key: st
 interface Signer { sign(payload: object): Promise<string>; jwks(): Promise<object> }
 interface Notifier { enqueue(delivery: { endpoint_id: string; event: WebhookEvent }): Promise<void> }
 interface Registry { check(p: { tckn: string; given_names: string; surname: string; birth_year: number }): Promise<'match' | 'no_match' | 'unavailable'> }
-interface Verifier {            // AL2+: recompute from stored frames. v1 adapter returns 'not_performed' for all.
-  faceMatch(a: Uint8Array, b: Uint8Array): Promise<{ status: CheckStatus; score: number | null }>;
-  presentationAttack(frames: Uint8Array[]): Promise<{ status: CheckStatus; score: number | null }>;
-  sameFace(frames: Uint8Array[]): Promise<{ status: CheckStatus; score: number | null }>;
+interface Comparison { reference_face: boolean; probes: { face: boolean; similarity: number | null }[] }
+interface Verifier {            // AL2+ (CCR-10): raw similarities; domain/face.ts maps them under policy.face
+  compare(reference: Uint8Array, probes: Uint8Array[]): Promise<Comparison>;
 }
 // Store: one method per query the domain needs; defined in WP-03, no generic query method.
 ```
@@ -565,4 +564,6 @@ The server never writes a `liveness_presentation` pass: without a presentation-a
 cannot vouch for one, so AL2 stays out of reach. Bindings: `FACE_VERIFIER` (Durable Object
 `FaceVerifier` with a container, `verifier/`), var `VERIFIER`. The container gets images only,
 has no internet, keeps and logs nothing. Files: `src/domain/face.ts`, `src/adapters/verifier.ts`
-(the `Verifier` adapter), `src/face-verifier.ts`.
+(the container adapter for the §10 `Verifier` port, which CCR-10 changed from
+`faceMatch` / `presentationAttack` / `sameFace` verdicts to one `compare` with raw similarities,
+so thresholds stay in the workflow policy), `src/face-verifier.ts`.
