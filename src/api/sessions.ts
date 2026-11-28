@@ -1,0 +1,267 @@
+import { Hono } from 'hono';
+import { systemClock, systemRandom } from '../adapters/system';
+import { appendAudit, safeId } from '../audit';
+import { requireScope } from '../auth/login-token';
+import { Keyring, b64u, sha256Hex } from '../crypto';
+import { newId } from '../domain/ids';
+import { resolvePolicy } from '../domain/policy';
+import { ApiError, type AppEnv, isObject, problem, readJson } from '../http';
+import { SESSION_COLUMNS, type SessionRow, loadSession, toResource } from '../resource';
+import { sessionStub } from '../session-do';
+
+const SUBJECT = /^[\x21-\x7e]{1,128}$/; // printable ASCII, no spaces: an opaque id, not a name
+const METADATA_KEYS = 10;
+const METADATA_VALUE = 200;
+const TCKN = /^[1-9][0-9]{10}$/;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+interface Parsed {
+  workflow_id: string | null;
+  subject_ref: string;
+  locale: 'tr' | 'en';
+  return_url: string | null;
+  expect: Record<string, string> | null;
+  metadata: Record<string, string>;
+}
+
+function str(v: unknown, field: string, max: number): string {
+  if (typeof v !== 'string' || v.length === 0 || v.length > max)
+    throw new ApiError(422, 'invalid_field', field);
+  return v;
+}
+
+export function parseCreate(body: unknown): Parsed {
+  if (!isObject(body)) throw new ApiError(400, 'invalid_json');
+  const known = new Set([
+    'workflow_id',
+    'subject_ref',
+    'locale',
+    'return_url',
+    'expect',
+    'metadata',
+  ]);
+  for (const k of Object.keys(body)) if (!known.has(k)) throw new ApiError(422, 'unknown_field', k);
+  const subject = body.subject_ref;
+  if (typeof subject !== 'string' || !SUBJECT.test(subject))
+    throw new ApiError(422, 'invalid_field', 'subject_ref');
+  const locale = body.locale ?? 'tr';
+  if (locale !== 'tr' && locale !== 'en') throw new ApiError(422, 'invalid_field', 'locale');
+  let expect: Record<string, string> | null = null;
+  if (body.expect !== undefined) {
+    if (!isObject(body.expect)) throw new ApiError(422, 'invalid_field', 'expect');
+    expect = {};
+    for (const [k, v] of Object.entries(body.expect)) {
+      if (k === 'tckn') {
+        if (typeof v !== 'string' || !TCKN.test(v))
+          throw new ApiError(422, 'invalid_field', 'expect.tckn');
+      } else if (k === 'birth_date') {
+        if (typeof v !== 'string' || !ISO_DATE.test(v))
+          throw new ApiError(422, 'invalid_field', 'expect.birth_date');
+      } else if (k === 'surname' || k === 'given_names') str(v, `expect.${k}`, 100);
+      else throw new ApiError(422, 'unknown_field', `expect.${k}`);
+      expect[k] = v as string;
+    }
+  }
+  const metadata: Record<string, string> = {};
+  if (body.metadata !== undefined) {
+    if (!isObject(body.metadata)) throw new ApiError(422, 'invalid_field', 'metadata');
+    const entries = Object.entries(body.metadata);
+    if (entries.length > METADATA_KEYS) throw new ApiError(422, 'invalid_field', 'metadata');
+    for (const [k, v] of entries) {
+      if (typeof v !== 'string' || v.length > METADATA_VALUE || k.length > 64) {
+        throw new ApiError(422, 'invalid_field', 'metadata');
+      }
+      metadata[k] = v;
+    }
+  }
+  const workflow = body.workflow_id;
+  if (
+    workflow !== undefined &&
+    (typeof workflow !== 'string' || !/^wfl_[0-9a-z]{26}$/.test(workflow))
+  ) {
+    throw new ApiError(422, 'invalid_field', 'workflow_id');
+  }
+  const rawReturn = body.return_url;
+  if (rawReturn !== undefined && typeof rawReturn !== 'string')
+    throw new ApiError(422, 'invalid_field', 'return_url');
+  return {
+    workflow_id: typeof workflow === 'string' ? workflow : null,
+    subject_ref: subject,
+    locale,
+    return_url: typeof rawReturn === 'string' ? rawReturn : null,
+    expect,
+    metadata,
+  };
+}
+
+/** return_url must be https and on an origin the tenant registered (open-redirect guard). */
+export function checkReturnUrl(url: string, allowed: string[]): void {
+  let u: URL;
+  try {
+    u = new URL(url);
+  } catch {
+    throw new ApiError(422, 'invalid_field', 'return_url');
+  }
+  if (u.protocol !== 'https:' || u.username || u.password || !allowed.includes(u.origin)) {
+    throw new ApiError(422, 'return_url_not_allowed');
+  }
+}
+
+export const sessions = new Hono<AppEnv>();
+
+sessions.post('/', requireScope('kyc.sessions:write'), async (c) => {
+  const tenantId = c.get('tenantId');
+  const idemKey = c.req.header('idempotency-key') ?? null;
+  if (idemKey !== null && !/^[\x21-\x7e]{8,128}$/.test(idemKey))
+    throw new ApiError(422, 'invalid_idempotency_key');
+  const raw = await readJson(c);
+  const req = parseCreate(raw);
+  const requestHash = await sha256Hex(JSON.stringify(raw));
+  const now = systemClock.now();
+
+  if (idemKey !== null) {
+    const hit = await c.env.DB.prepare(
+      'SELECT request_hash, response FROM idempotency WHERE tenant_id = ? AND key = ?',
+    )
+      .bind(tenantId, idemKey)
+      .first<{ request_hash: string; response: string }>();
+    if (hit) {
+      if (hit.request_hash !== requestHash) throw new ApiError(422, 'idempotency_key_reused');
+      return new Response(hit.response, {
+        status: 201,
+        headers: { 'content-type': 'application/json', 'idempotent-replayed': 'true' },
+      });
+    }
+  }
+
+  const tenant = await c.env.DB.prepare('SELECT allowed_origins FROM tenants WHERE id = ?')
+    .bind(tenantId)
+    .first<{ allowed_origins: string }>();
+  if (req.return_url !== null)
+    checkReturnUrl(req.return_url, JSON.parse(tenant?.allowed_origins ?? '[]') as string[]);
+
+  const wf = await c.env.DB.prepare(
+    req.workflow_id === null
+      ? 'SELECT id, policy, review_policy FROM workflows WHERE tenant_id = ? AND is_default = 1'
+      : 'SELECT id, policy, review_policy FROM workflows WHERE tenant_id = ? AND id = ?',
+  )
+    .bind(...(req.workflow_id === null ? [tenantId] : [tenantId, req.workflow_id]))
+    .first<{ id: string; policy: string; review_policy: string }>();
+  if (!wf) throw new ApiError(422, 'workflow_not_found');
+  const policy = resolvePolicy(JSON.parse(wf.policy));
+
+  const recent = await c.env.DB.prepare(
+    'SELECT COUNT(*) AS n FROM sessions WHERE tenant_id = ? AND subject_ref = ? AND created_at > ?',
+  )
+    .bind(tenantId, req.subject_ref, now - 86400)
+    .first<{ n: number }>();
+  if ((recent?.n ?? 0) >= policy.limits.sessions_per_subject_24h)
+    throw new ApiError(429, 'subject_rate_limited');
+
+  const id = newId('ses', systemClock, systemRandom);
+  const link = `${id}.${b64u.enc(systemRandom.bytes(32))}`;
+  const ring = Keyring.parse(c.env.MASTER_KEY);
+  const expiresAt = now + policy.limits.session_lifetime_s;
+  const sealedExpect =
+    req.expect === null ? null : await ring.seal(tenantId, 'expect', JSON.stringify(req.expect));
+  const mode = c.get('sandbox') ? 'sandbox' : 'live';
+
+  await c.env.DB.prepare(
+    `INSERT INTO sessions (id, tenant_id, workflow_id, mode, subject_ref, state, locale, return_url, metadata,
+       expect_sealed, link_token_hash, created_at, expires_at)
+     VALUES (?1, ?2, ?3, ?4, ?5, 'created', ?6, ?7, ?8, ?9, ?10, ?11, ?12)`,
+  )
+    .bind(
+      id,
+      tenantId,
+      wf.id,
+      mode,
+      req.subject_ref,
+      req.locale,
+      req.return_url,
+      JSON.stringify(req.metadata),
+      sealedExpect,
+      await sha256Hex(link),
+      now,
+      expiresAt,
+    )
+    .run();
+  await sessionStub(c.env, id).init({ tenantId, sessionId: id, expiresAt, policy });
+  await appendAudit(c.env.DB, {
+    tenant_id: tenantId,
+    at: now,
+    actor: `client:${c.get('clientId')}`,
+    action: 'session.created',
+    target: safeId(id),
+  });
+
+  const loaded = await loadSession(c.env.DB, tenantId, id);
+  if (!loaded) throw new ApiError(500, 'internal');
+  const body = JSON.stringify(toResource(loaded.row, [], `${c.env.ORIGIN}/s/${link}`));
+  if (idemKey !== null) {
+    await c.env.DB.prepare(
+      'INSERT OR IGNORE INTO idempotency (tenant_id, key, request_hash, response, created_at) VALUES (?, ?, ?, ?, ?)',
+    )
+      .bind(tenantId, idemKey, requestHash, body, now)
+      .run();
+  }
+  return new Response(body, { status: 201, headers: { 'content-type': 'application/json' } });
+});
+
+sessions.get('/:id', requireScope('kyc.sessions:read'), async (c) => {
+  const loaded = await loadSession(c.env.DB, c.get('tenantId'), c.req.param('id'));
+  if (!loaded) return problem(c, 404, 'not_found');
+  return c.json(toResource(loaded.row, loaded.checks));
+});
+
+sessions.get('/', requireScope('kyc.sessions:read'), async (c) => {
+  const q = c.req.query();
+  const where = ['tenant_id = ?1'];
+  const args: (string | number)[] = [c.get('tenantId')];
+  if (q.subject_ref !== undefined) {
+    args.push(q.subject_ref);
+    where.push(`subject_ref = ?${args.length}`);
+  }
+  if (q.state !== undefined) {
+    args.push(q.state);
+    where.push(`state = ?${args.length}`);
+  }
+  if (q.cursor !== undefined) {
+    const m = /^(\d{1,12}):(ses_[0-9a-z]{26})$/.exec(q.cursor);
+    if (!m) throw new ApiError(422, 'invalid_field', 'cursor');
+    args.push(Number(m[1]), m[2] ?? '');
+    where.push(
+      `(created_at < ?${args.length - 1} OR (created_at = ?${args.length - 1} AND id < ?${args.length}))`,
+    );
+  }
+  const limit = 50;
+  const rows = await c.env.DB.prepare(
+    `SELECT ${SESSION_COLUMNS} FROM sessions WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT ${limit + 1}`,
+  )
+    .bind(...args)
+    .all<SessionRow>();
+  const page = rows.results.slice(0, limit);
+  const last = page.at(-1);
+  return c.json({
+    data: page.map((r) => toResource(r, [])),
+    next_cursor: rows.results.length > limit && last ? `${last.created_at}:${last.id}` : null,
+  });
+});
+
+sessions.post('/:id/cancel', requireScope('kyc.sessions:write'), async (c) => {
+  const tenantId = c.get('tenantId');
+  const loaded = await loadSession(c.env.DB, tenantId, c.req.param('id'));
+  if (!loaded) return problem(c, 404, 'not_found');
+  const now = systemClock.now();
+  const r = await sessionStub(c.env, loaded.row.id).transition('cancelled', now);
+  if (!r.ok) return problem(c, r.status, r.code);
+  await appendAudit(c.env.DB, {
+    tenant_id: tenantId,
+    at: now,
+    actor: `client:${c.get('clientId')}`,
+    action: 'session.cancelled',
+    target: safeId(loaded.row.id),
+  });
+  const after = await loadSession(c.env.DB, tenantId, loaded.row.id);
+  return c.json(toResource((after ?? loaded).row, (after ?? loaded).checks));
+});
