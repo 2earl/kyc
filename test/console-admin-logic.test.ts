@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   STAFF_ROLES,
   activateBody,
+  backofficeBody,
   legalEntityBody,
   minorToText,
   planBody,
@@ -112,5 +113,15 @@ describe('admin forms', () => {
   it('shows kuruş as lira with two places', () => {
     expect(minorToText(0)).toBe('0,00');
     expect(minorToText(99905)).toBe('999,05');
+  });
+
+  it('takes back-office limits as whole numbers or empty (WP-57)', () => {
+    expect(backofficeBody('', '')).toEqual({ ok: true, body: {} });
+    expect(backofficeBody('200', '5')).toEqual({
+      ok: true,
+      body: { max_open_tasks: '200', sample_percent: '5' },
+    });
+    expect(backofficeBody('-1', '')).toEqual({ ok: false, error: 'max_open_tasks' });
+    expect(backofficeBody('', '101')).toEqual({ ok: false, error: 'sample_percent' });
   });
 });

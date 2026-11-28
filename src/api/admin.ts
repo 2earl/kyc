@@ -51,6 +51,19 @@ function parseSetting(key: string, b: Record<string, unknown>): Record<string, s
   if (key === 'support') {
     return { email: text(b.email, 'email', 200, true), hours: text(b.hours, 'hours', 200) };
   }
+  if (key === 'backoffice') {
+    // Whole numbers as strings, like every setting value; empty means "no limit" / the default.
+    const int = (v: unknown, f: string, max: number) => {
+      const t = text(typeof v === 'number' ? String(v) : v, f, 6);
+      if (t === null) return null;
+      if (!/^\d{1,6}$/.test(t) || Number(t) > max) throw new ApiError(422, 'invalid_field', f);
+      return t;
+    };
+    return {
+      max_open_tasks: int(b.max_open_tasks, 'max_open_tasks', 100000),
+      sample_percent: int(b.sample_percent, 'sample_percent', 100),
+    };
+  }
   throw new ApiError(404, 'not_found');
 }
 export async function setting(db: D1Database, key: string) {

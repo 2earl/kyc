@@ -198,8 +198,13 @@ these tables.
 - Sensitive tasks and tenants with `four_eyes` need a second approval from a different person.
 - Queue order: due time, then age. Metrics for leads: open, overdue, median handling time,
   decisions per reviewer, rejection rate per reviewer (a quality signal, not a target).
-- Quality control: a configurable share of decided tasks (default 5 %) is re-queued to a lead
-  as a blind second look (WP-57).
+- Quality control (built, WP-57): a configurable share of live, non-sensitive document decisions
+  (default 5 %) goes to a lead as a blind second look. The lead sees the same PDF and TCKN, not
+  the first answer; the result never changes the session, and a disagreement is listed in the
+  lead's metrics. Nobody checks their own decision.
+- Capacity (built, WP-57): the operator's limit on open tasks (setting `backoffice`) and a plan's
+  own limit (`max_open_tasks`). When reached, new sessions that would need the back office get
+  `503 backoffice_full`; others are not affected.
 
 ## 9. Customer dashboard
 
@@ -250,6 +255,7 @@ built and run in a headless browser against the Worker on local state (`pnpm e2e
 
 The follow-up link for documents is built (CCR-6, CONTRACTS §13).
 
-Not built: quality sampling (WP-57); a cap on open tasks; four-eyes for managed identity
-review; statement export for the accounting tool; reading the barcode out of the PDF to save the
+Quality sampling, the open-task cap and four eyes for managed identity review are built (WP-57).
+
+Not built: statement export for the accounting tool; reading the barcode out of the PDF to save the
 reviewer typing.

@@ -6,6 +6,7 @@ import {
   type Made,
   STAFF_ROLES,
   activateBody,
+  backofficeBody,
   legalEntityBody,
   minorToText,
   planBody,
@@ -505,7 +506,14 @@ async function settingsTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
       throw e;
     }
   };
-  const [legal, support] = await Promise.all([load('legal_entity'), load('support')]);
+  const [legal, support, bo] = await Promise.all([
+    load('legal_entity'),
+    load('support'),
+    load('backoffice'),
+  ]);
+  const bmsg = status();
+  const maxOpen = text('max_open_tasks', bo.max_open_tasks ?? '');
+  const percent = text('sample_percent', bo.sample_percent ?? '');
 
   const lmsg = status();
   const inputs = new Map(LEGAL_FIELDS.map((k) => [k, text(k, legal[k] ?? '')] as const));
@@ -555,6 +563,27 @@ async function settingsTab(ctx: AdminCtx, redraw: () => void): Promise<Node[]> {
       field(t('a_hours'), hours),
       h('button', { type: 'submit' }, t('a_save')),
       smsg,
+    ),
+    h(
+      'form',
+      {
+        class: 'form',
+        onsubmit: (e) => {
+          e.preventDefault();
+          submit(
+            ctx,
+            bmsg,
+            backofficeBody(maxOpen.value, percent.value),
+            (b) => api.put('/admin/v1/settings/backoffice', b),
+            redraw,
+          );
+        },
+      },
+      h('h2', {}, t('bo_settings')),
+      field(t('f_max_open_tasks'), maxOpen),
+      field(t('f_sample_percent'), percent),
+      h('button', { type: 'submit' }, t('a_save')),
+      bmsg,
     ),
   ];
 }

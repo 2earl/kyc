@@ -4,6 +4,7 @@ import type { CheckDraft } from './domain/document';
 import { newId } from './domain/ids';
 import { activePlan } from './entitlements';
 import { appendAudit, safeId } from './audit';
+import { capacityLeft, DEFAULT_SAMPLE_PERCENT } from './domain/quality';
 import { putCheck } from './finalize';
 
 /** Supplementary documents (docs/ADMIN.md §6). */
@@ -232,4 +233,45 @@ export async function acceptDocument(
     target: safeId(id),
   });
   return { status: 201, body: { id, type, status: 'uploaded' } };
+}
+
+/** The operator's back-office settings (`platform_settings` key `backoffice`), with defaults. */
+export async function backOfficeSettings(
+  db: D1Database,
+): Promise<{ maxOpenTasks: number | null; samplePercent: number }> {
+  const r = await db
+    .prepare(
+      "SELECT value FROM platform_settings WHERE key = 'backoffice' ORDER BY version DESC LIMIT 1",
+    )
+    .first<{ value: string }>();
+  const v = r ? (JSON.parse(r.value) as Record<string, string | null>) : {};
+  const n = (x: string | null | undefined) => (x === null || x === undefined ? null : Number(x));
+  return {
+    maxOpenTasks: n(v.max_open_tasks),
+    samplePercent: n(v.sample_percent) ?? DEFAULT_SAMPLE_PERCENT,
+  };
+}
+
+/** Whether a new session of this kind may start, given open back-office tasks (WP-57). */
+export async function backOfficeFull(
+  db: D1Database,
+  tenantId: string,
+  planMax: number | null,
+  needs: { documents: boolean; managed: boolean },
+): Promise<'ok' | 'operator_full' | 'plan_full'> {
+  if (!needs.documents && !needs.managed) return 'ok';
+  const settings = await backOfficeSettings(db);
+  const counts = await db
+    .prepare(
+      "SELECT COUNT(*) AS all_open, SUM(CASE WHEN tenant_id = ? THEN 1 ELSE 0 END) AS mine FROM backoffice_tasks WHERE status = 'open'",
+    )
+    .bind(tenantId)
+    .first<{ all_open: number; mine: number | null }>();
+  return capacityLeft({
+    needsBackOffice: true,
+    openAll: counts?.all_open ?? 0,
+    maxAll: settings.maxOpenTasks,
+    openTenant: counts?.mine ?? 0,
+    maxTenant: planMax,
+  });
 }

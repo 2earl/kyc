@@ -71,7 +71,8 @@ export type AuditAction =
   | 'backoffice.file_viewed'
   | 'backoffice.review_decided'
   | 'account.deleted'
-  | 'document.link_issued';
+  | 'document.link_issued'
+  | 'backoffice.sample_checked';
 
 const GENESIS = '0'.repeat(64);
 

@@ -4,7 +4,7 @@ import { appendAudit, safeId } from '../audit';
 import { requireScope } from '../auth/login-token';
 import { Keyring, b64u, sha256Hex } from '../crypto';
 import { issueDocumentLink } from '../doc-links';
-import { requiredDocuments } from '../documents';
+import { backOfficeFull, requiredDocuments } from '../documents';
 import { type AssuranceLevel } from '../contracts';
 import { type ReviewMode, notInPlan } from '../domain/billing';
 import { activePlan, liveSessionsStarted } from '../entitlements';
@@ -176,6 +176,16 @@ sessions.post('/', requireScope('kyc:sessions.write'), async (c) => {
       (await liveSessionsStarted(c.env.DB, tenantId, now)) >= plan.included_sessions
     )
       return problem(c, 402, 'quota_exceeded');
+    // Back-office capacity (WP-57): a session that will need people waits when they are full.
+    const full = await backOfficeFull(c.env.DB, tenantId, plan.features.max_open_tasks ?? null, {
+      documents: (JSON.parse(wf.documents) as string[]).length > 0,
+      managed: wf.review_mode === 'managed',
+    });
+    if (full !== 'ok') {
+      const r = problem(c, 503, 'backoffice_full', full);
+      r.headers.set('retry-after', '900');
+      return r;
+    }
   }
   const policy = resolvePolicy(JSON.parse(wf.policy));
 

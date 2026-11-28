@@ -44,6 +44,21 @@ interface Metrics {
   overdue: number;
   done_7d: number;
   avg_handling_s_7d: number | null;
+  capacity?: { max_open_tasks: number | null; sample_percent: number };
+  reviewers_7d?: { reviewer: string; decided: number; rejected: number; unusable: number }[];
+  quality_30d?: {
+    checked: number;
+    disagreed: number;
+    waiting: number;
+    disagreements: {
+      id: string;
+      document_type: string;
+      first_outcome: string;
+      second_outcome: string;
+      first_by: string;
+      second_by: string;
+    }[];
+  };
 }
 
 const nowS = () => Math.floor(Date.now() / 1000);
@@ -105,7 +120,116 @@ export async function renderQueue(x: Ctx): Promise<void> {
       ? h('p', { class: 'muted' }, t('empty'))
       : h('table', {}, h('tbody', {}, ...rows)),
   );
+  if (m) parts.push(...(await leadSection(x, m)));
   root.replaceChildren(...parts);
+}
+
+/** What a lead watches (WP-57): capacity, per-reviewer counts, blind re-checks and disagreements. */
+async function leadSection(x: Ctx, m: Metrics): Promise<Node[]> {
+  const { t, api } = x;
+  const samples = await api.get<{
+    data: { id: string; document_type: string; created_at: number }[];
+  }>(`${BASE}/samples`);
+  const q = m.quality_30d;
+  const table = (head: string[], rows: (string | Node)[][]) =>
+    rows.length === 0
+      ? h('p', { class: 'muted' }, t('a_none'))
+      : h(
+          'table',
+          {},
+          h('thead', {}, h('tr', {}, ...head.map((c) => h('th', {}, c)))),
+          h('tbody', {}, ...rows.map((r) => h('tr', {}, ...r.map((c) => h('td', {}, c))))),
+        );
+  return [
+    h('h2', {}, t('l_title')),
+    h(
+      'p',
+      { class: 'metrics' },
+      `${t('l_capacity')}: ${m.open} / ${m.capacity?.max_open_tasks ?? '∞'} · ${t('l_sample')}: %${m.capacity?.sample_percent ?? 0}`,
+    ),
+    h('h3', {}, t('l_samples')),
+    table(
+      [t('document'), ''],
+      samples.data.map((s) => [
+        s.document_type,
+        h('a', { class: 'button', href: `#/sample/${s.id}` }, t('l_check')),
+      ]),
+    ),
+    h('h3', {}, t('l_quality')),
+    h(
+      'p',
+      {},
+      `${t('l_checked')}: ${q?.checked ?? 0} · ${t('l_disagreed')}: ${q?.disagreed ?? 0} · ${t('l_waiting')}: ${q?.waiting ?? 0}`,
+    ),
+    table(
+      [t('document'), t('l_first'), t('l_second'), t('l_firstBy')],
+      (q?.disagreements ?? []).map((d) => [
+        d.document_type,
+        t(`outcome_${d.first_outcome}`),
+        t(`outcome_${d.second_outcome}`),
+        d.first_by.replace(/^staff:/, ''),
+      ]),
+    ),
+    h('h3', {}, t('l_reviewers')),
+    table(
+      [t('l_reviewer'), t('l_decided'), t('outcome_rejected'), t('outcome_unusable')],
+      (m.reviewers_7d ?? []).map((r) => [
+        r.reviewer.replace(/^staff:/, ''),
+        String(r.decided),
+        String(r.rejected),
+        String(r.unusable),
+      ]),
+    ),
+  ];
+}
+
+/** A lead's blind re-check of a decided document. It measures; it changes no decision. */
+export async function renderSample(x: Ctx, id: string): Promise<() => void> {
+  const { api, t, root } = x;
+  const urls: string[] = [];
+  const cleanup = () => {
+    for (const u of urls) URL.revokeObjectURL(u);
+  };
+  let task: DocTask;
+  try {
+    task = await api.get<DocTask>(`${BASE}/samples/${encodeURIComponent(id)}`);
+  } catch (e) {
+    root.replaceChildren(
+      h('p', { class: 'error', role: 'alert' }, `${t('failed')}: ${code(e)}`),
+      h('button', { type: 'button', onclick: () => x.go('#/') }, t('back')),
+    );
+    return cleanup;
+  }
+  const status = h('p', { role: 'status' });
+  const send: Send = async (built, form) => {
+    if (!built.ok) {
+      status.textContent = t(`err_${built.error}`);
+      status.className = 'error';
+      return;
+    }
+    try {
+      const r = await api.post<{ agrees: boolean }>(
+        `${BASE}/samples/${encodeURIComponent(id)}/decision`,
+        built.body,
+      );
+      status.textContent = r.agrees ? t('l_agrees') : t('l_differs');
+      status.className = r.agrees ? 'ok' : 'error';
+      form.replaceChildren();
+      window.setTimeout(() => x.go('#/'), 2500);
+    } catch (e) {
+      status.textContent = `${t('failed')}: ${code(e)}`;
+      status.className = 'error';
+    }
+  };
+  const sections = await documentView(x, task, urls, send, 'samples');
+  root.replaceChildren(
+    h('button', { type: 'button', onclick: () => x.go('#/') }, t('back')),
+    h('p', { class: 'muted' }, t('l_blindNote')),
+    watermark(x.me.user_id),
+    ...sections,
+    status,
+  );
+  return cleanup;
 }
 
 async function claim(x: Ctx, q: QueueItem): Promise<void> {
@@ -217,12 +341,14 @@ async function documentView(
   task: DocTask,
   urls: string[],
   send: Send,
+  /** `samples` for a lead's blind re-check: the same screen over the sample's own routes. */
+  path: 'tasks' | 'samples' = 'tasks',
 ): Promise<HTMLElement[]> {
   const { t, api } = x;
   const tckn = task.person.tckn ?? '';
   const copied = h('span', { class: 'muted', role: 'status' });
   const url = await api.fileUrl(
-    `${BASE}/tasks/${encodeURIComponent(task.id)}/evidence/${encodeURIComponent(task.document.evidence_id)}`,
+    `${BASE}/${path}/${encodeURIComponent(task.id)}/evidence/${encodeURIComponent(task.document.evidence_id)}`,
     'application/pdf',
   );
   urls.push(url);

@@ -307,3 +307,18 @@ export function dashTabs(role: string): string[] {
   if (role !== 'reviewer') tabs.push('plan');
   return tabs;
 }
+
+/** Back-office settings (WP-57): whole numbers or empty (no limit / default share). */
+export function backofficeBody(maxOpen: string, percent: string): Made {
+  const m = maxOpen.trim();
+  const p = percent.trim();
+  if (m !== '' && (!/^\d{1,6}$/.test(m) || Number(m) > 100000)) return bad('max_open_tasks');
+  if (p !== '' && (!/^\d{1,3}$/.test(p) || Number(p) > 100)) return bad('sample_percent');
+  return {
+    ok: true,
+    body: {
+      ...(m === '' ? {} : { max_open_tasks: m }),
+      ...(p === '' ? {} : { sample_percent: p }),
+    },
+  };
+}

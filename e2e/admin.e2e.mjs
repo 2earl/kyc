@@ -127,7 +127,7 @@ console.log('\nPROBLEMS:\n' + (problems.length ? problems.join('\n') : 'none'));
 await browser.close();
 // Only 404s for settings that were never set are expected.
 const unexpected = problems.filter(
-  (p) => !/settings\/(legal_entity|support)|status of 404/.test(p),
+  (p) => !/settings\/(legal_entity|support|backoffice)|status of 404/.test(p),
 );
 const expected = [
   'legal entity: flash: Saved.',

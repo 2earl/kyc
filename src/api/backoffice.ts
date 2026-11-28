@@ -4,7 +4,8 @@ import { appendAudit, safeCode, safeId, safeKey } from '../audit';
 import { requireStaff, type StaffRole } from '../auth/staff';
 import type { ExtractedIdentity, ReasonCode } from '../contracts';
 import { Keyring } from '../crypto';
-import { deleteEvidence, syncDocumentsCheck } from '../documents';
+import { backOfficeSettings, deleteEvidence, syncDocumentsCheck } from '../documents';
+import { agree, sampled } from '../domain/quality';
 import { newId } from '../domain/ids';
 import { REASON_CLASS } from '../domain/reasons';
 import { finalize, putCheck } from '../finalize';
@@ -41,6 +42,8 @@ const has = (roles: readonly string[], r: StaffRole) => roles.includes(r);
 
 /** May this person work on this task at all? Sensitive work has its own role and a second pair of eyes. */
 function eligible(t: Task, roles: readonly string[], userId: string): boolean {
+  // A second look at a managed identity review is never by the person who made the first.
+  if (t.kind === 'identity_review' && t.proposal !== null && t.proposed_by === userId) return false;
   if (t.sensitive === 1) {
     if (t.proposal === null) return has(roles, 'sensitive_reviewer');
     return has(roles, 'backoffice_lead') && t.proposed_by !== userId;
@@ -89,13 +92,200 @@ backoffice.get('/metrics', requireStaff('backoffice_lead'), async (c) => {
   )
     .bind(now - 7 * 86400)
     .first<{ n: number; avg_s: number | null }>();
+  // Lead view (WP-57): per reviewer, as decisions and rejections; a quality signal, not a target.
+  const per = await c.env.DB.prepare(
+    `SELECT decided_by AS reviewer, COUNT(*) AS decided,
+            SUM(CASE WHEN status = 'rejected' THEN 1 ELSE 0 END) AS rejected,
+            SUM(CASE WHEN status = 'unusable' THEN 1 ELSE 0 END) AS unusable
+     FROM document_requests WHERE decided_at > ? AND decided_by IS NOT NULL
+     GROUP BY decided_by ORDER BY decided DESC LIMIT 50`,
+  )
+    .bind(now - 7 * 86400)
+    .all<{ reviewer: string; decided: number; rejected: number; unusable: number }>();
+  const q = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS checked, SUM(CASE WHEN agrees = 0 THEN 1 ELSE 0 END) AS disagreed
+     FROM quality_samples WHERE status = 'done' AND done_at > ?`,
+  )
+    .bind(now - 30 * 86400)
+    .first<{ checked: number; disagreed: number | null }>();
+  const waiting = await c.env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM quality_samples WHERE status = 'open'",
+  ).first<{ n: number }>();
+  const disagreements = await c.env.DB.prepare(
+    `SELECT q.id, q.session_id, q.first_by, q.second_by, q.second_outcome, q.done_at,
+            r.type AS document_type, r.status AS first_outcome
+     FROM quality_samples q JOIN document_requests r ON r.id = q.document_request_id
+     WHERE q.status = 'done' AND q.agrees = 0 AND q.done_at > ? ORDER BY q.done_at DESC LIMIT 20`,
+  )
+    .bind(now - 30 * 86400)
+    .all();
+  const settings = await backOfficeSettings(c.env.DB);
   return c.json({
     open: open?.open ?? 0,
     overdue: open?.overdue ?? 0,
     done_7d: done?.n ?? 0,
     avg_handling_s_7d:
       done?.avg_s === null || done?.avg_s === undefined ? null : Math.round(done.avg_s),
+    capacity: { max_open_tasks: settings.maxOpenTasks, sample_percent: settings.samplePercent },
+    reviewers_7d: per.results,
+    quality_30d: {
+      checked: q?.checked ?? 0,
+      disagreed: q?.disagreed ?? 0,
+      waiting: waiting?.n ?? 0,
+      disagreements: disagreements.results,
+    },
   });
+});
+
+// ── Quality samples (WP-57): leads only, blind, one document at a time ─────────────────────
+interface Sample {
+  id: string;
+  tenant_id: string;
+  session_id: string;
+  document_request_id: string;
+  first_by: string;
+  status: string;
+  created_at: number;
+}
+const lead = requireStaff('backoffice_lead');
+
+async function openSample(
+  c: { env: Env; get(k: 'userId'): string },
+  id: string,
+): Promise<Sample | 'not_found' | 'own'> {
+  const q = await c.env.DB.prepare("SELECT * FROM quality_samples WHERE id = ? AND status = 'open'")
+    .bind(id)
+    .first<Sample>();
+  if (!q) return 'not_found';
+  // Nobody checks their own work.
+  if (q.first_by === `staff:${c.get('userId')}`) return 'own';
+  return q;
+}
+
+backoffice.get('/samples', lead, async (c) => {
+  const userId = c.get('userId');
+  const rows = await c.env.DB.prepare(
+    `SELECT q.id, q.created_at, r.type AS document_type FROM quality_samples q
+     JOIN document_requests r ON r.id = q.document_request_id
+     WHERE q.status = 'open' AND q.first_by <> ? ORDER BY q.created_at LIMIT 50`,
+  )
+    .bind(`staff:${userId}`)
+    .all();
+  return c.json({ data: rows.results });
+});
+
+/** The same material the first reviewer had, without their answer. */
+backoffice.get('/samples/:id', lead, async (c) => {
+  const q = await openSample(c, c.req.param('id'));
+  if (q === 'not_found' || q === 'own') return problem(c, 404, 'not_found');
+  const r = await c.env.DB.prepare(
+    `SELECT r.type, r.evidence_id, d.name_tr, d.finding, d.max_age_days, d.sensitive
+     FROM document_requests r JOIN document_types d ON d.code = r.type WHERE r.id = ?`,
+  )
+    .bind(q.document_request_id)
+    .first<{ evidence_id: string | null }>();
+  const s = await c.env.DB.prepare('SELECT identity_sealed FROM sessions WHERE id = ?')
+    .bind(q.session_id)
+    .first<{ identity_sealed: string | null }>();
+  // The file or the identity is gone (erased, replaced): there is nothing left to check.
+  if (!r?.evidence_id || !s?.identity_sealed) {
+    await c.env.DB.prepare(
+      "UPDATE quality_samples SET status = 'cancelled', done_at = ? WHERE id = ?",
+    )
+      .bind(systemClock.now(), q.id)
+      .run();
+    return problem(c, 410, 'gone');
+  }
+  const identity = JSON.parse(
+    await Keyring.parse(c.env.MASTER_KEY).unseal(q.tenant_id, 'identity', s.identity_sealed),
+  ) as Partial<ExtractedIdentity>;
+  await appendAudit(c.env.DB, {
+    tenant_id: q.tenant_id,
+    at: systemClock.now(),
+    actor: `staff:${c.get('userId')}`,
+    action: 'backoffice.identity_viewed',
+    target: safeId(q.session_id),
+  });
+  return c.json({
+    id: q.id,
+    kind: 'document',
+    sample: true,
+    document: r,
+    person: {
+      tckn: identity.tckn ?? null,
+      surname: identity.surname ?? null,
+      given_names: identity.given_names ?? null,
+    },
+    verify_at: 'https://www.turkiye.gov.tr/belge-dogrulama',
+  });
+});
+
+backoffice.get('/samples/:id/evidence/:eid', lead, async (c) => {
+  const q = await openSample(c, c.req.param('id'));
+  if (q === 'not_found' || q === 'own') return problem(c, 404, 'not_found');
+  const eid = c.req.param('eid');
+  const r = await c.env.DB.prepare('SELECT evidence_id FROM document_requests WHERE id = ?')
+    .bind(q.document_request_id)
+    .first<{ evidence_id: string | null }>();
+  if (r?.evidence_id !== eid) return problem(c, 404, 'not_found');
+  const bytes = await readEvidence(c.env, q.tenant_id, q.session_id, eid);
+  if (bytes === 'not_found') return problem(c, 404, 'not_found');
+  if (bytes === 'gone') return problem(c, 410, 'gone');
+  await appendAudit(c.env.DB, {
+    tenant_id: q.tenant_id,
+    at: systemClock.now(),
+    actor: `staff:${c.get('userId')}`,
+    action: 'backoffice.file_viewed',
+    target: safeId(eid),
+  });
+  return new Response(bytes, {
+    headers: {
+      'content-type': 'application/pdf',
+      'content-disposition': 'inline',
+      'content-security-policy': "default-src 'none'; sandbox",
+      'cache-control': 'no-store',
+    },
+  });
+});
+
+/**
+ * The lead's own answer. It changes nothing about the session: it measures. A disagreement
+ * shows in the lead's metrics, where the lead decides what to do about it.
+ */
+backoffice.post('/samples/:id/decision', lead, async (c) => {
+  const q = await openSample(c, c.req.param('id'));
+  if (q === 'own') return problem(c, 409, 'same_reviewer');
+  if (q === 'not_found') return problem(c, 404, 'not_found');
+  const b = await readJson(c);
+  if (!isObject(b)) throw new ApiError(400, 'invalid_json');
+  const first = await c.env.DB.prepare(
+    `SELECT r.status, r.outcome_reason, d.finding FROM document_requests r
+     JOIN document_types d ON d.code = r.type WHERE r.id = ?`,
+  )
+    .bind(q.document_request_id)
+    .first<{ status: string; outcome_reason: string | null; finding: string }>();
+  if (!first || first.status === 'uploaded') return problem(c, 409, 'invalid_state');
+  const d = parseDocDecision(b, first.finding);
+  const same = agree(
+    { outcome: first.status as DocDecision['outcome'], reason: first.outcome_reason },
+    d,
+  );
+  const now = systemClock.now();
+  const r = await c.env.DB.prepare(
+    "UPDATE quality_samples SET status = 'done', second_by = ?, second_outcome = ?, agrees = ?, done_at = ? WHERE id = ? AND status = 'open'",
+  )
+    .bind(`staff:${c.get('userId')}`, d.outcome, same ? 1 : 0, now, q.id)
+    .run();
+  if (r.meta.changes === 0) return problem(c, 409, 'invalid_state');
+  await appendAudit(c.env.DB, {
+    tenant_id: q.tenant_id,
+    at: now,
+    actor: `staff:${c.get('userId')}`,
+    action: 'backoffice.sample_checked',
+    target: safeId(q.id),
+    detail: { agrees: same },
+  });
+  return c.json({ status: 'checked', agrees: same });
 });
 
 async function load(db: D1Database, id: string): Promise<Task | null> {
@@ -342,6 +532,34 @@ backoffice.post('/tasks/:id/decision', async (c) => {
         throw new ApiError(422, 'reason_required');
       reason = b.reason as ReasonCode;
     }
+    // Four eyes (WP-57): when the customer's workflow asks for it, a managed identity review needs
+    // two staff who agree. The first answer is sealed and the second person decides blind.
+    const fourEyes = await c.env.DB.prepare(
+      'SELECT w.four_eyes FROM workflows w JOIN sessions s ON s.workflow_id = w.id WHERE s.id = ?',
+    )
+      .bind(t.session_id)
+      .first<{ four_eyes: number }>();
+    if (fourEyes?.four_eyes === 1) {
+      const ring = Keyring.parse(c.env.MASTER_KEY);
+      const mine = JSON.stringify({ outcome, reason });
+      if (t.proposal === null) {
+        await c.env.DB.prepare(
+          'UPDATE backoffice_tasks SET proposal = ?, proposed_by = ?, claimed_by = NULL, claimed_until = NULL WHERE id = ?',
+        )
+          .bind(await ring.seal(t.tenant_id, 'review-proposal', mine), userId, t.id)
+          .run();
+        return c.json({ status: 'awaiting_second_approval' });
+      }
+      if (t.proposed_by === userId) return problem(c, 409, 'same_reviewer');
+      if ((await ring.unseal(t.tenant_id, 'review-proposal', t.proposal)) !== mine) {
+        await c.env.DB.prepare(
+          'UPDATE backoffice_tasks SET proposal = NULL, proposed_by = NULL, claimed_by = NULL, claimed_until = NULL WHERE id = ?',
+        )
+          .bind(t.id)
+          .run();
+        return c.json({ status: 'disagreement_reset' });
+      }
+    }
     await c.env.DB.prepare(
       'INSERT INTO reviews (id, tenant_id, session_id, reviewer_id, outcome, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
     )
@@ -447,6 +665,25 @@ backoffice.post('/tasks/:id/decision', async (c) => {
     target: safeId(req.id),
     detail: { outcome: safeKey(d.outcome) },
   });
+  // Quality (WP-57): a share of decisions is checked again, blind, by a lead. Sensitive documents
+  // already had two people and their file is gone; sandbox decisions are not real work.
+  if (req.sensitive === 0 && state.mode === 'live') {
+    const { samplePercent } = await backOfficeSettings(c.env.DB);
+    const b2 = systemRandom.bytes(2);
+    if (sampled(((b2[0] ?? 0) << 8) | (b2[1] ?? 0), samplePercent))
+      await c.env.DB.prepare(
+        'INSERT INTO quality_samples (id, tenant_id, session_id, document_request_id, first_by, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+      )
+        .bind(
+          newId('qcs', systemClock, systemRandom),
+          t.tenant_id,
+          t.session_id,
+          req.id,
+          `staff:${userId}`,
+          now,
+        )
+        .run();
+  }
   await syncDocumentsCheck(c.env, t.tenant_id, t.session_id, now);
   const result = await finalize(c.env, t.tenant_id, t.session_id, `staff:${userId}`, now);
   return c.json({ status: 'decided', document: d.outcome, session_decision: result.decision });

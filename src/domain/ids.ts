@@ -15,6 +15,7 @@ export const ID_PREFIXES = [
   'stm',
   'dcr',
   'tsk',
+  'qcs',
 ] as const;
 export type IdPrefix = (typeof ID_PREFIXES)[number];
 export type Id<P extends IdPrefix = IdPrefix> = `${P}_${string}`;

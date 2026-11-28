@@ -1,6 +1,6 @@
 import { ADMIN_ROLES, renderAdmin } from './admin';
 import { Api, ApiProblem, type Me } from './api';
-import { type Ctx, renderQueue, renderTask } from './backoffice';
+import { type Ctx, renderQueue, renderSample, renderTask } from './backoffice';
 import { type DashCtx, renderDashboard } from './dashboard';
 import { h } from './dom';
 import { pickLang, strings } from './i18n';
@@ -61,7 +61,9 @@ async function route(): Promise<void> {
     } else {
       const ctx: Ctx = { api, me, t, root, go };
       const m = /^#\/task\/([A-Za-z0-9_-]{1,64})$/.exec(location.hash);
+      const sample = /^#\/sample\/([A-Za-z0-9_-]{1,64})$/.exec(location.hash);
       if (m?.[1]) cleanup = await renderTask(ctx, m[1]);
+      else if (sample?.[1]) cleanup = await renderSample(ctx, sample[1]);
       else await renderQueue(ctx);
     }
   } catch (e) {

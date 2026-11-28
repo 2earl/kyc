@@ -14,6 +14,8 @@ export interface PlanFeatures {
   /** Hours the back office has to decide a task. */
   sla_hours: number;
   seats: number;
+  /** Open back-office tasks this customer may have at once; null: only the operator's limit. */
+  max_open_tasks: number | null;
 }
 /** Minor units (kuruş) per unit. */
 export interface PlanPrices {
@@ -49,6 +51,12 @@ export function parseFeatures(v: unknown): PlanFeatures | string {
   const seats = v.seats ?? 5;
   if (typeof seats !== 'number' || !Number.isInteger(seats) || seats < 1 || seats > 10_000)
     return 'features.seats';
+  const maxOpen = v.max_open_tasks ?? null;
+  if (
+    maxOpen !== null &&
+    (typeof maxOpen !== 'number' || !Number.isInteger(maxOpen) || maxOpen < 1 || maxOpen > 100_000)
+  )
+    return 'features.max_open_tasks';
   return {
     max_level: v.max_level as AssuranceLevel,
     review_modes: [...new Set(modes as ReviewMode[])],
@@ -56,6 +64,7 @@ export function parseFeatures(v: unknown): PlanFeatures | string {
     sensitive_documents: v.sensitive_documents === true,
     sla_hours: sla,
     seats,
+    max_open_tasks: maxOpen,
   };
 }
 

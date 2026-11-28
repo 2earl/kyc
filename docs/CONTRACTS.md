@@ -490,3 +490,18 @@ of the link stored, 7-day lifetime, deleted on erasure and by the cron when expi
 
 New audit actions: `document.link_issued`, `account.deleted`.
 
+## 14. Back-office quality and capacity (CCR-7)
+
+Schema: `migrations/0008_quality.sql` (`quality_samples`; id prefix `qcs_`).
+
+| Surface | Auth | Routes and rules |
+| --- | --- | --- |
+| Back office `/backoffice/v1` | `backoffice_lead` | `GET samples`, `GET samples/:id` (the first reviewer's material, not their answer), `GET samples/:id/evidence/:eid`, `POST samples/:id/decision` → `{ status: 'checked', agrees }`; never one's own decision (`404` / `409 same_reviewer`); `410 gone` when the file or identity no longer exists |
+| Back office `/backoffice/v1` | `backoffice_lead` | `GET metrics` adds `capacity`, `reviewers_7d`, `quality_30d { checked, disagreed, waiting, disagreements[] }` |
+| Admin `/admin/v1` | `platform_admin` | `PUT settings/backoffice` `{ max_open_tasks?, sample_percent? }` (whole numbers as strings; empty: no limit / 5 %) |
+| Tenant `/v1` | as §7.1 | `POST sessions` answers `503 backoffice_full` (`detail`: `operator_full` or `plan_full`, `Retry-After: 900`) when the workflow has documents or `review_mode: managed` and the operator's or the plan's open-task limit is reached |
+
+Plan feature `max_open_tasks` (integer 1..100000 or absent). Managed identity review with
+`workflows.four_eyes = 1` needs two different staff who agree (blind; a disagreement resets).
+New audit action: `backoffice.sample_checked`.
+
