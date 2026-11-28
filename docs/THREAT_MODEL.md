@@ -97,6 +97,9 @@ or Containers) lowers A1–A4. A5 cannot be closed from the web: Web NFC reads o
 not the ID card chip (ISO-DEP), so it needs the native app (WP-41). A6 and A7 are about people
 and process, not compute.
 
+**Signed off by the owner, 2026-11-28:** A5, A6 and A7 accepted. A1–A4 stay open until WP-40 is
+in; human review remains the default workflow meanwhile.
+
 - **A1** A prepared video of the victim performing every challenge, switched live. Lowered by the
   gesture set and random order; caught mainly by a reviewer. Medium.
 - **A2** Real-time face swap through a virtual camera. Signals mark it as doubt; **high without
