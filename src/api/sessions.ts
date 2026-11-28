@@ -3,6 +3,7 @@ import { systemClock, systemRandom } from '../adapters/system';
 import { appendAudit, safeId } from '../audit';
 import { requireScope } from '../auth/login-token';
 import { Keyring, b64u, sha256Hex } from '../crypto';
+import { LIMITS, hit, peek, secondsToUtcMidnight } from '../limits';
 import { newId } from '../domain/ids';
 import { resolvePolicy } from '../domain/policy';
 import { ApiError, type AppEnv, isObject, problem, readJson } from '../http';
@@ -157,6 +158,18 @@ sessions.post('/', requireScope('kyc.sessions:write'), async (c) => {
     .first<{ n: number }>();
   if ((recent?.n ?? 0) >= policy.limits.sessions_per_subject_24h)
     throw new ApiError(429, 'subject_rate_limited');
+
+  // Budget guard (DESIGN §12): near the day's free-plan ceiling, new sessions wait; running ones finish.
+  const day = `budget:sessions:${new Date(now * 1000).toISOString().slice(0, 10)}`;
+  if ((await peek(c.env.DB, day, 86400, now)) >= LIMITS.dailySessions * LIMITS.guardRatio) {
+    const r = problem(c, 503, 'capacity');
+    r.headers.set('retry-after', String(secondsToUtcMidnight(now)));
+    return r;
+  }
+  const perTenant = LIMITS.sessionsPerTenantHour;
+  if ((await hit(c.env.DB, `tenant:${tenantId}`, perTenant.windowS, now)) > perTenant.max)
+    throw new ApiError(429, 'tenant_rate_limited');
+  await hit(c.env.DB, day, 86400, now);
 
   const id = newId('ses', systemClock, systemRandom);
   const link = `${id}.${b64u.enc(systemRandom.bytes(32))}`;

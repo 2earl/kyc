@@ -13,6 +13,7 @@ import { finalize, putCheck } from '../finalize';
 import { ApiError, type AppEnv, isObject, problem } from '../http';
 import { sessionStub } from '../session-do';
 import { emitEvent } from '../webhooks';
+import { LIMITS, hit, ipKey, peek } from '../limits';
 import { sandboxChecks, parseSandboxSubject } from '../sandbox';
 import { systemRandom } from '../adapters/system';
 
@@ -99,6 +100,17 @@ capture.post('/open', async (c) => {
   }
   const link = raw.link;
   const sessionId = link.split('.')[0] ?? '';
+  // Cloudflare always sets this header; without it (tests, local runs) there is no address to limit.
+  const ip = c.req.header('cf-connecting-ip');
+  const nowS = systemClock.now();
+  if (ip) {
+    const lock = LIMITS.turnstileFailPerIp;
+    if ((await peek(c.env.DB, await ipKey('tsfail', ip), lock.windowS, nowS)) >= lock.max)
+      return problem(c, 429, 'locked_out');
+    const o = LIMITS.openPerIp;
+    if ((await hit(c.env.DB, await ipKey('open', ip), o.windowS, nowS)) > o.max)
+      return problem(c, 429, 'rate_limited');
+  }
   const row = await c.env.DB.prepare('SELECT tenant_id, link_token_hash FROM sessions WHERE id = ?')
     .bind(sessionId)
     .first<{ tenant_id: string; link_token_hash: string }>();
@@ -112,6 +124,8 @@ capture.post('/open', async (c) => {
       c.req.header('cf-connecting-ip') ?? null,
     ))
   ) {
+    if (ip) await hit(c.env.DB, await ipKey('tsfail', ip), LIMITS.turnstileFailPerIp.windowS, nowS);
+    console.warn(JSON.stringify({ event: 'turnstile_failed', session: sessionId }));
     return problem(c, 403, 'turnstile_failed');
   }
   const now = systemClock.now();

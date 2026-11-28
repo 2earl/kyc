@@ -1,0 +1,52 @@
+import { sha256Hex } from './crypto';
+
+/** Limits that are constants on purpose: they protect the free plan, not a tenant's policy. */
+export const LIMITS = {
+  /** New capture links opened per address and window. */
+  openPerIp: { max: 20, windowS: 600 },
+  /** Failed Turnstile checks per address before the address is locked out for the window. */
+  turnstileFailPerIp: { max: 5, windowS: 600 },
+  /** Sessions one tenant may create per hour. */
+  sessionsPerTenantHour: { max: 300, windowS: 3600 },
+  /**
+   * Sessions per UTC day. A session costs roughly 40 D1 writes and 60 requests, so 1000 a day
+   * stays near half of the free plan's 100k a day; the guard trips at 90 % of this number.
+   */
+  dailySessions: 1000,
+  guardRatio: 0.9,
+} as const;
+
+/** Adds one to the counter and returns the new value. */
+export async function hit(db: D1Database, key: string, windowS: number, now: number) {
+  const window = Math.floor(now / windowS);
+  const row = await db
+    .prepare(
+      'INSERT INTO rate_limits (key, window, n, at) VALUES (?, ?, 1, ?) ON CONFLICT (key, window) DO UPDATE SET n = n + 1 RETURNING n',
+    )
+    .bind(key, window, window * windowS)
+    .first<{ n: number }>();
+  return row?.n ?? 1;
+}
+
+/** Reads without counting. */
+export async function peek(db: D1Database, key: string, windowS: number, now: number) {
+  const row = await db
+    .prepare('SELECT n FROM rate_limits WHERE key = ? AND window = ?')
+    .bind(key, Math.floor(now / windowS))
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+/** An address is personal data: only a truncated hash is stored. */
+export async function ipKey(prefix: string, ip: string): Promise<string> {
+  return `${prefix}:${(await sha256Hex(ip)).slice(0, 32)}`;
+}
+
+export const secondsToUtcMidnight = (now: number) => 86400 - (now % 86400);
+
+export async function purgeCounters(db: D1Database, now: number): Promise<void> {
+  await db
+    .prepare('DELETE FROM rate_limits WHERE at < ?')
+    .bind(now - 172800)
+    .run();
+}
