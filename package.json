@@ -21,6 +21,7 @@
     "client:build": "vite build --config client/vite.config.ts"
   },
   "dependencies": {
+    "@mediapipe/tasks-vision": "^1.2.3",
     "hono": "4.13.23",
     "jose": "6.2.18"
   },

@@ -1,0 +1,238 @@
+import { env, exports } from 'cloudflare:workers';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CaptureApi } from '../client/api';
+import { Cannot, runCapture, type FinalState, type Ui } from '../client/flow';
+import { CameraError, ModelsMissing, type Vision } from '../client/vision';
+import type { ChallengeType } from '../src/contracts';
+import { mrzOf, person } from './fixtures/people';
+import { passingTrace } from './fixtures/trace';
+import { bearer, seedTenant } from './helpers';
+
+const HOST = 'https://kyc.2earl.com';
+const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9, 9]);
+
+beforeEach(() => {
+  const real = globalThis.fetch;
+  vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
+    const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+    if (url.startsWith('https://challenges.cloudflare.com/'))
+      return Promise.resolve(Response.json({ success: true }));
+    return real(input, init);
+  });
+});
+afterEach(() => vi.restoreAllMocks());
+
+/** A camera that does what the screen asks, on cue. */
+class FakeVision implements Vision {
+  asked: ChallengeType[] = [];
+  constructor(
+    private readonly opts: {
+      who?: ReturnType<typeof person>;
+      similarity?: number;
+      startError?: Error;
+      failChallenge?: Error;
+    } = {},
+  ) {}
+  start() {
+    return this.opts.startError ? Promise.reject(this.opts.startError) : Promise.resolve();
+  }
+  stop() {}
+  challenge(type: ChallengeType) {
+    if (this.opts.failChallenge) return Promise.reject(this.opts.failChallenge);
+    this.asked.push(type);
+    return Promise.resolve({
+      trace: passingTrace(type),
+      frame: new Uint8Array(JPEG),
+      claims: { same_face_min_similarity: 0.9, spoof_score: 0.1 },
+    });
+  }
+  referenceFace() {
+    return Promise.resolve(new Uint8Array(JPEG));
+  }
+  scanBack() {
+    return Promise.resolve({ image: new Uint8Array(JPEG), mrz: mrzOf(this.opts.who ?? person(0)) });
+  }
+  scanFront() {
+    const p = this.opts.who ?? person(0);
+    return Promise.resolve({
+      front: new Uint8Array(JPEG),
+      portrait: new Uint8Array(JPEG),
+      tilt: [new Uint8Array(JPEG), new Uint8Array(JPEG)] as [
+        Uint8Array<ArrayBuffer>,
+        Uint8Array<ArrayBuffer>,
+      ],
+      fields: {
+        tckn: p.tckn,
+        document_number: p.document_number,
+        surname: p.surname,
+        given_names: p.given_names,
+        birth_date: p.birth_date,
+        expiry_date: p.expiry_date,
+      },
+    });
+  }
+  match() {
+    return Promise.resolve(this.opts.similarity ?? 0.8);
+  }
+  signals() {
+    return { camera_label: 'FaceTime HD Camera', webdriver: false };
+  }
+}
+
+class FakeUi implements Ui {
+  log: string[] = [];
+  final: { state: FinalState; url: string | null } | null = null;
+  constructor(private readonly consent_ = true) {}
+  consent() {
+    return Promise.resolve(this.consent_);
+  }
+  instruct(type: ChallengeType, i: number, n: number) {
+    this.log.push(`instruct:${type}:${i + 1}/${n}`);
+  }
+  scan(side: 'back' | 'front') {
+    this.log.push(`scan:${side}`);
+  }
+  retry() {
+    this.log.push('retry');
+  }
+  working() {}
+  cameraProblem(kind: string) {
+    this.log.push(`camera:${kind}`);
+  }
+  finish(state: FinalState, url: string | null) {
+    this.final = { state, url };
+  }
+}
+
+async function session(auto = false, create: object = {}) {
+  const t = await seedTenant({ origins: ['https://app.example.com'] });
+  if (auto)
+    await env.DB.prepare("UPDATE workflows SET review_policy = 'auto' WHERE tenant_id = ?")
+      .bind(t.tenant)
+      .run();
+  const r = await exports.default.fetch(`${HOST}/v1/sessions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...bearer(t.client) },
+    body: JSON.stringify({
+      subject_ref: `s-${Math.random().toString(36).slice(2, 8)}`,
+      return_url: 'https://app.example.com/done',
+      ...create,
+    }),
+  });
+  const s = (await r.json()) as { id: string; url: string };
+  return { t, id: s.id, link: s.url.split('/s/')[1] ?? '' };
+}
+const api = () => new CaptureApi(HOST, (u, i) => exports.default.fetch(u, i));
+const read = async (t: { client: string }, id: string) =>
+  (await (
+    await exports.default.fetch(`${HOST}/v1/sessions/${id}`, { headers: bearer(t.client) })
+  ).json()) as { state: string; decision: string; checks: { kind: string; reasons: string[] }[] };
+
+describe('capture client flow against the real Worker', () => {
+  it('a cooperative person is taken from link to a decision, and sees the tenant return URL', async () => {
+    const { t, id, link } = await session(true);
+    const ui = new FakeUi();
+    const vision = new FakeVision();
+    await runCapture(api(), vision, ui, link, 'good');
+    expect(ui.final).toEqual({ state: 'approved', url: 'https://app.example.com/done' });
+    expect(vision.asked).toHaveLength(3);
+    expect(ui.log.filter((l) => l.startsWith('instruct')).map((l) => l.split(':')[2])).toEqual([
+      '1/3',
+      '2/3',
+      '3/3',
+    ]);
+    expect(ui.log).toContain('scan:back');
+    expect(ui.log).toContain('scan:front');
+    expect((await read(t, id)).decision).toBe('approved');
+  });
+
+  it('under the default policy a clean run ends in review, which the person is told plainly', async () => {
+    const { link } = await session(false);
+    const ui = new FakeUi();
+    await runCapture(api(), new FakeVision(), ui, link, 'good');
+    expect(ui.final?.state).toBe('review');
+  });
+
+  it('declining consent ends the session as declined without asking for a camera', async () => {
+    const { t, id, link } = await session();
+    const ui = new FakeUi(false);
+    const vision = new FakeVision();
+    const start = vi.spyOn(vision, 'start');
+    await runCapture(api(), vision, ui, link, 'good');
+    expect(ui.final?.state).toBe('declined');
+    expect(start).not.toHaveBeenCalled();
+    expect((await read(t, id)).state).toBe('abandoned');
+  });
+
+  it('a denied camera takes the "cannot" route: nothing fails, a person will look', async () => {
+    const { t, id, link } = await session();
+    const ui = new FakeUi();
+    await runCapture(
+      api(),
+      new FakeVision({ startError: new CameraError('denied') }),
+      ui,
+      link,
+      'good',
+    );
+    expect(ui.log).toContain('camera:denied');
+    expect(ui.final?.state).toBe('review');
+    const r = await read(t, id);
+    expect(r.decision).toBe('review');
+    expect(r.checks.flatMap((c) => c.reasons)).toContain('ACCESSIBILITY_ROUTE');
+  });
+
+  it('missing models are explained and also route to review', async () => {
+    const { link } = await session();
+    const ui = new FakeUi();
+    await runCapture(
+      api(),
+      new FakeVision({ failChallenge: new ModelsMissing('no model') }),
+      ui,
+      link,
+      'good',
+    );
+    expect(ui.log).toContain('camera:models');
+    expect(ui.final?.state).toBe('review');
+  });
+
+  it('pressing "I can\'t do this" mid-liveness skips to the card and still ends in review', async () => {
+    const { link } = await session();
+    const ui = new FakeUi();
+    await runCapture(api(), new FakeVision({ failChallenge: new Cannot() }), ui, link, 'good');
+    expect(ui.final?.state).toBe('review');
+  });
+
+  it('an expired card is declined and the person is told it is over', async () => {
+    const { link } = await session();
+    const ui = new FakeUi();
+    await runCapture(
+      api(),
+      new FakeVision({ who: { ...person(1), expiry_date: '2025-01-01' } }),
+      ui,
+      link,
+      'good',
+    );
+    expect(ui.final?.state).toBe('declined');
+  });
+
+  it('a wrong link or a reused link ends in an error screen, never a crash', async () => {
+    const { link } = await session();
+    const ui1 = new FakeUi();
+    await runCapture(api(), new FakeVision(), ui1, link.slice(0, -2) + 'AA', 'good');
+    expect(ui1.final?.state).toBe('error');
+    await runCapture(api(), new FakeVision(), new FakeUi(), link, 'good');
+    const ui2 = new FakeUi();
+    await runCapture(api(), new FakeVision(), ui2, link, 'good');
+    expect(ui2.final?.state).toBe('error');
+  });
+
+  it('a person whose similarity is low is sent to review, not declined', async () => {
+    const { t, id, link } = await session(true);
+    const ui = new FakeUi();
+    await runCapture(api(), new FakeVision({ similarity: 0.1 }), ui, link, 'good');
+    expect(ui.final?.state).toBe('review');
+    expect((await read(t, id)).checks.find((c) => c.kind === 'face_match')?.reasons).toEqual([
+      'FACE_MISMATCH',
+    ]);
+  });
+});
