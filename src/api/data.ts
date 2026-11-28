@@ -2,6 +2,8 @@ import { Hono } from 'hono';
 import { systemClock } from '../adapters/system';
 import { appendAudit, safeId } from '../audit';
 import { requireScope } from '../auth/login-token';
+import { statementCsv, statementPdf } from '../domain/statement-doc';
+import { csvResponse, loadStatementDoc, pdfResponse } from '../statement-export';
 import { Keyring, decryptEvidence } from '../crypto';
 import type { AppEnv } from '../http';
 import { problem } from '../http';
@@ -198,4 +200,16 @@ data.get('/statements', requireScope('kyc:usage.read'), async (c) => {
   return c.json({
     data: rows.results.map((r) => ({ ...r, lines: JSON.parse(r.lines) as unknown })),
   });
+});
+
+/** The customer's own final statement as CSV or PDF (WP-58). */
+data.get('/statements/:id/export', requireScope('kyc:usage.read'), async (c) => {
+  const doc = await loadStatementDoc(c.env.DB, c.req.param('id'), c.get('tenantId'));
+  // A draft is the operator's working paper: to the customer it does not exist.
+  if (doc === null || doc === 'not_final') return problem(c, 404, 'not_found');
+  const name = `ekstre-${doc.customer.id}-${doc.period}`;
+  const format = c.req.query('format') ?? 'csv';
+  if (format === 'pdf') return pdfResponse(statementPdf(doc), name);
+  if (format === 'csv') return csvResponse(statementCsv(doc), name);
+  return problem(c, 422, 'invalid_field', 'format');
 });

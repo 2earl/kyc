@@ -45,7 +45,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 | WP-55 | Customer dashboard                    | done (UI)   |     | `/console` in the `console/` app over `/console/v1/t/:tenant/*` (CCR-4): overview, sessions (no personal data), own review queue and decision, workflows (three dials within the plan), webhooks and deliveries, team (read-only), plan and statements. Run in headless Chrome (`pnpm e2e`).                                                                                                                                                                                           |
 | WP-56 | Capture: document step                | done        |     | Document step in the capture flow, separate consent for sensitive types, skip → review (`SUPP_DOC_MISSING`), and the follow-up link `/d/:link` (CCR-6): documents only, no camera, 7 days, customer can reissue. Worker and client-flow tests; no real browser run of the DOM screens.                                                                                                                                                                                                 |
 | WP-57 | Back-office quality and capacity      | done        |     | Blind re-check of a share of live, non-sensitive document decisions by a lead (default 5 %, setting `backoffice.sample_percent`); disagreements in `/backoffice/v1/metrics`; capacity limit (operator `backoffice.max_open_tasks`, plan `features.max_open_tasks`) → `503 backoffice_full` for new sessions that need the back office; four eyes for managed identity review when the workflow has `four_eyes`. Lead section in the back-office screen; settings form in admin. CCR-7. |
-| WP-58 | Statement export                      | todo        |     |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| WP-58 | Statement export                      | done        |     | `GET …/statements/:id/export?format=csv                                                                                                                                                                                                                                                                                                                                                                                                                                                | pdf` for finance (`/admin/v1`) and the customer (`/v1`, dashboard links). Final statements only; operator legal entity and customer name frozen at finalisation (migration 0009); export refused if lines do not add up to the stored total. PDF: one page, Helvetica, Turkish letters via /Differences. CCR-8. |
 
 ## Measurements
 
@@ -95,6 +95,9 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   `/backoffice/v1/samples…` (leads), setting key `backoffice`, plan feature `max_open_tasks`,
   problem `503 backoffice_full` (`detail`: `operator_full` or `plan_full`, `Retry-After: 900`),
   id prefix `qcs_`. CONTRACTS.md §14.
+- CCR-8 (WP-58, implemented): `statements.legal_entity_version`, `statements.customer_name`
+  (migration 0009), export routes, `409 operator_not_configured` on finalise without a legal
+  entity, `409 statement_not_final`. CONTRACTS.md §15.
 
 ## Deviations from the design
 
@@ -124,7 +127,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Notes for the next session
 
-227 tests pass at HEAD; `pnpm e2e` passes. WP-52 to WP-57 are in. Next: WP-58 (statement export), then the authorization move to login (LOGIN_AUTHZ_PLAN WP-12) once login's stack is deployed.
+231 tests pass at HEAD; `pnpm e2e` passes. WP-52 to WP-58 are in. Next: the authorization move to login (LOGIN_AUTHZ_PLAN WP-12) once login's stack is deployed; then WP-28 (metrics and alerts), WP-30 (security review), WP-31 (legal texts), the device work (MRZ OCR, face match, WP-19 to WP-21).
 
 ## Console sign-in (WP-52), added 2026-11-28
 

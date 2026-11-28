@@ -505,3 +505,19 @@ Plan feature `max_open_tasks` (integer 1..100000 or absent). Managed identity re
 `workflows.four_eyes = 1` needs two different staff who agree (blind; a disagreement resets).
 New audit action: `backoffice.sample_checked`.
 
+## 15. Statement export (CCR-8)
+
+Schema: `migrations/0009_statement_snapshot.sql` (`statements.legal_entity_version`,
+`statements.customer_name`, both set at finalisation; finalising without a legal entity on file
+answers `409 operator_not_configured`).
+
+| Surface | Auth | Route |
+| --- | --- | --- |
+| Admin `/admin/v1` | `finance` | `GET statements/:id/export?format=csv|pdf` (`409 statement_not_final` for a draft) |
+| Tenant `/v1` | `kyc:usage.read` | `GET statements/:id/export?format=csv|pdf` (own final statements only; anything else `404`) |
+
+CSV: RFC 4180, UTF-8 with BOM, columns `statement_id, period, customer_id, customer_name,
+currency, billing, item, description, quantity, unit_minor, amount_minor, unit, amount`, one row
+per line and a last row with `item = total`. The sum of the lines must equal the stored
+`total_minor` or the export fails. PDF: one A4 page, not an invoice.
+

@@ -1,6 +1,8 @@
 import { Hono } from 'hono';
 import { systemClock, systemRandom } from '../adapters/system';
 import { appendAudit, safeId, safeKey, safeLabel } from '../audit';
+import { csvResponse, loadStatementDoc, pdfResponse } from '../statement-export';
+import { statementCsv, statementPdf } from '../domain/statement-doc';
 import { requireStaff, SEPARATED_FROM_ADMIN, STAFF_ROLES, type StaffRole } from '../auth/staff';
 import {
   parseFeatures,
@@ -598,10 +600,15 @@ admin.post('/statements', requireStaff('finance'), async (c) => {
 admin.post('/statements/:id/finalise', requireStaff('finance'), async (c) => {
   const id = c.req.param('id');
   const now = systemClock.now();
+  // A final statement names the operator: without a legal entity on file there is nothing to name.
+  const le = await setting(c.env.DB, 'legal_entity');
+  if (!le) return problem(c, 409, 'operator_not_configured');
   const row = await c.env.DB.prepare(
-    "UPDATE statements SET status = 'final', finalised_at = ? WHERE id = ? AND status = 'draft' RETURNING tenant_id",
+    `UPDATE statements SET status = 'final', finalised_at = ?1, legal_entity_version = ?2,
+       customer_name = (SELECT display_name FROM tenants WHERE id = statements.tenant_id)
+     WHERE id = ?3 AND status = 'draft' RETURNING tenant_id`,
   )
-    .bind(now, id)
+    .bind(now, le.version, id)
     .first<{ tenant_id: string }>();
   if (!row) return problem(c, 409, 'invalid_state');
   await appendAudit(c.env.DB, {
@@ -623,4 +630,16 @@ admin.get('/statements', requireStaff('finance'), async (c) => {
   return c.json({
     data: rows.results.map((r) => ({ ...r, lines: JSON.parse(r.lines) as unknown })),
   });
+});
+
+/** CSV for the accounting tool or a PDF for people (WP-58). Final statements only. */
+admin.get('/statements/:id/export', requireStaff('finance'), async (c) => {
+  const doc = await loadStatementDoc(c.env.DB, c.req.param('id'), null);
+  if (doc === null) return problem(c, 404, 'not_found');
+  if (doc === 'not_final') return problem(c, 409, 'statement_not_final');
+  const name = `ekstre-${doc.customer.id}-${doc.period}`;
+  const format = c.req.query('format') ?? 'csv';
+  if (format === 'pdf') return pdfResponse(statementPdf(doc), name);
+  if (format === 'csv') return csvResponse(statementCsv(doc), name);
+  return problem(c, 422, 'invalid_field', 'format');
 });

@@ -571,8 +571,24 @@ async function planTab(ctx: DashCtx, base: string): Promise<Node[]> {
       : h('p', { class: 'muted' }, t('d_noPlan')),
     h('h2', {}, t('d_statements')),
     table(
-      [t('d_period'), t('d_total')],
-      st.data.map((s) => [s.period, `₺${minorToText(s.total_minor)}`]),
+      [t('d_period'), t('d_total'), ''],
+      st.data.map((s) => {
+        const file = (format: 'pdf' | 'csv') =>
+          h(
+            'a',
+            {
+              class: 'button',
+              href: `${base}/statements/${encodeURIComponent(s.id)}/export?format=${format}`,
+              download: '',
+            },
+            format.toUpperCase(),
+          );
+        return [
+          s.period,
+          `₺${minorToText(s.total_minor)}`,
+          h('span', { class: 'row' }, file('pdf'), file('csv')),
+        ];
+      }),
       t('a_none'),
     ),
   ];

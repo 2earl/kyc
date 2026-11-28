@@ -257,5 +257,9 @@ The follow-up link for documents is built (CCR-6, CONTRACTS §13).
 
 Quality sampling, the open-task cap and four eyes for managed identity review are built (WP-57).
 
-Not built: statement export for the accounting tool; reading the barcode out of the PDF to save the
+Statement export is built (WP-58): CSV for the accounting tool and a one-page PDF, from final
+statements only, naming the operator and customer as they were at finalisation. Finance has the
+API route; there is no statements screen in the admin console yet.
+
+Not built: reading the barcode out of the PDF to save the
 reviewer typing.
