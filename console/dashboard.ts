@@ -45,6 +45,8 @@ import {
   kpi,
   linkButton,
   pageHeader,
+  personCell,
+  type PersonView,
   toast,
   twoLine,
 } from './ui';
@@ -261,7 +263,7 @@ async function reviewsTab(ctx: DashCtx, base: string, id: string | undefined): P
         q.data.map((r) => [
           h('span', { class: 'mono' }, r.session_id),
           h('span', { class: 'sla' }, icon(Clock, 14), date(r.waiting_since)),
-          linkButton(t('d_open'), `#/${tenant}/reviews/${r.session_id}`, { kind: 'primary' }),
+          linkButton(t('d_open'), `#/${tenant}/reviews/${r.session_id}`),
         ]),
         emptyState({ icon: CircleCheck, title: t('empty'), text: t('d_reviews_empty') }),
       ),
@@ -717,15 +719,15 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
 // ── Team ─────────────────────────────────────────────────────────────────────────────────────
 async function teamTab(ctx: DashCtx, base: string): Promise<Node[]> {
   const { t } = ctx;
-  const r = await ctx.api.get<{ data: { user_id: string; role: string; created_at: number }[] }>(
-    `${base}/members`,
-  );
+  const r = await ctx.api.get<{
+    data: (PersonView & { role: string; created_at: number })[];
+  }>(`${base}/members`);
   return [
     pageHeader({ title: t('d_team'), subtitle: t('d_lead_team') }),
     dataTable(
       [{ label: t('a_userId') }, { label: t('d_role') }, { label: t('d_since') }],
       r.data.map((m) => [
-        h('span', { class: 'mono' }, m.user_id),
+        personCell(m, t('p_unknown')),
         h(
           'span',
           { class: 'tag' },

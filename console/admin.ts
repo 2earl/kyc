@@ -10,6 +10,7 @@ import {
   Power,
   UserCog,
   UserPlus,
+  Users,
 } from 'lucide';
 import { type Api, ApiProblem, type Me } from './api';
 import { h } from './dom';
@@ -41,6 +42,9 @@ import {
   filterBar,
   menu,
   pageHeader,
+  type PersonView,
+  personCell,
+  personPicker,
   section,
   toast,
   twoLine,
@@ -72,11 +76,15 @@ interface Plan {
   included_sessions: number;
   status: string;
 }
-interface Staff {
-  user_id: string;
+interface Staff extends PersonView {
   roles: string[];
   status: string;
 }
+interface Member extends PersonView {
+  role: string;
+  created_at: number;
+}
+const MEMBER_ROLES = ['owner', 'admin', 'reviewer', 'developer', 'auditor'];
 
 export const ADMIN_ROLES = ['platform_admin', 'finance', 'compliance', 'support'];
 const has = (me: Me, ...roles: string[]) => me.staff_roles.some((r) => roles.includes(r));
@@ -122,6 +130,24 @@ export function pill(status: string, label = status): HTMLElement {
   return badge(label, tone);
 }
 
+/** A refusal as a sentence when there is one (`pe_<code>`), else its code. */
+export function problemText(t: T, e: unknown): string {
+  const code = e instanceof ApiProblem ? e.code : 'error';
+  const key = `pe_${code}`;
+  return t(key) === key ? `${t('failed')}: ${code}` : t(key);
+}
+
+/** Search login's accounts through the admin API (platform admins only). */
+const searchPeople = (api: Api) => async (q: string) => {
+  try {
+    return (await api.get<{ data: PersonView[] }>(`/admin/v1/people?q=${encodeURIComponent(q)}`))
+      .data;
+  } catch (e) {
+    if (e instanceof ApiProblem && e.code === 'people_unavailable') return 'unavailable' as const;
+    throw e;
+  }
+};
+
 /** Sends one change; on success says so and redraws, on failure returns the text to show. */
 async function run(
   ctx: AdminCtx,
@@ -133,7 +159,7 @@ async function run(
   try {
     await call(made.body);
   } catch (e) {
-    return `${ctx.t('failed')}: ${e instanceof ApiProblem ? e.code : 'error'}`;
+    return problemText(ctx.t, e);
   }
   toast(done);
   void renderAdmin(ctx);
@@ -147,12 +173,14 @@ function openDrawer(
   body: Node[],
   submitLabel: string,
   submit: () => Promise<string | null>,
+  submitKind: 'primary' | 'danger' = 'primary',
 ): void {
   drawer({
     title,
     ...(description ? { description } : {}),
     body,
     submitLabel,
+    submitKind,
     cancelLabel: ctx.t('cancel'),
     onSubmit: submit,
   });
@@ -200,6 +228,7 @@ async function tenantsTab(ctx: AdminCtx): Promise<Node[]> {
           () => api.post(`/admin/v1/tenants/${x.id}/suspend`),
           t('a_suspended'),
         ),
+      'danger',
     );
   const subscribe = (x: Tenant) => {
     const plan = select(
@@ -264,8 +293,60 @@ async function tenantsTab(ctx: AdminCtx): Promise<Node[]> {
     );
   };
 
+  const members = async (x: Tenant) => {
+    const list = await api.get<{ data: Member[] }>(`/admin/v1/tenants/${x.id}/members`);
+    const picker = personPicker(searchPeople(api), t);
+    const role = select(
+      'role',
+      MEMBER_ROLES.map((r) => [r, t(`d_role_${r}`)]),
+      'admin',
+    );
+    openDrawer(
+      ctx,
+      `${t('a_members')}: ${x.display_name}`,
+      t('a_members_hint'),
+      [
+        list.data.length === 0
+          ? h('p', { class: 'muted' }, t('a_no_members'))
+          : h(
+              'ul',
+              { class: 'people-list' },
+              ...list.data.map((m) =>
+                h(
+                  'li',
+                  {},
+                  personCell(m, t('p_unknown')),
+                  h('span', { class: 'tag' }, t(`d_role_${m.role}`)),
+                ),
+              ),
+            ),
+        h(
+          'fieldset',
+          { class: 'group' },
+          h('legend', {}, t('a_member_add')),
+          field(t('a_person'), picker.el),
+          field(t('d_role'), role),
+        ),
+      ],
+      t('a_member_add'),
+      () => {
+        const p = picker.value();
+        return run(
+          ctx,
+          p ? { ok: true, body: { role: role.value } } : { ok: false, error: 'person' },
+          (b) =>
+            api.put(`/admin/v1/tenants/${x.id}/members/${encodeURIComponent(p?.user_id ?? '')}`, b),
+          t('a_saved'),
+        );
+      },
+    );
+  };
+
   const actions = (x: Tenant) =>
     menu(t('a_actions'), [
+      ...(has(me, 'platform_admin')
+        ? [{ label: t('a_members'), icon: Users, onSelect: () => void members(x) }]
+        : []),
       ...(has(me, 'platform_admin') && x.status !== 'active'
         ? [{ label: t('a_activate'), icon: Power, onSelect: () => activate(x) }]
         : []),
@@ -521,8 +602,8 @@ async function staffTab(ctx: AdminCtx): Promise<Node[]> {
   const { api, t } = ctx;
   const staff = await api.get<{ data: Staff[] }>('/admin/v1/staff');
   const edit = (s: Staff | null) => {
-    const user = text('user_id', s?.user_id ?? '', { spellcheck: 'false' });
-    if (s) user.readOnly = true;
+    // A new staff member is found in login by address or name; an existing one is shown.
+    const picker = s ? null : personPicker(searchPeople(api), t);
     const boxes = STAFF_ROLES.map((r) => ({
       r,
       ...check(r, t(`role_${r}`), s?.roles.includes(r) ?? false),
@@ -540,7 +621,12 @@ async function staffTab(ctx: AdminCtx): Promise<Node[]> {
       s ? t('a_staff_edit') : t('a_staff_add'),
       t('a_staff_hint'),
       [
-        field(t('a_userId'), user, t('a_userId_hint')),
+        field(
+          t('a_person'),
+          picker
+            ? picker.el
+            : personCell(s ?? { user_id: '', email: null, name: null }, t('p_unknown')),
+        ),
         h(
           'fieldset',
           { class: 'group' },
@@ -558,14 +644,18 @@ async function staffTab(ctx: AdminCtx): Promise<Node[]> {
       ],
       t('a_save'),
       () => {
-        const id = user.value.trim();
+        const id = s?.user_id ?? picker?.value()?.user_id ?? '';
         const made = staffBody(
           boxes.filter((b) => b.box.checked).map((b) => b.r),
           st.value,
         );
         return run(
           ctx,
-          validUserId(id) ? made : { ok: false, error: 'user_id' },
+          id === ''
+            ? { ok: false, error: 'person' }
+            : validUserId(id)
+              ? made
+              : { ok: false, error: 'user_id' },
           (b) => api.put(`/admin/v1/staff/${encodeURIComponent(id)}`, b),
           t('a_saved'),
         );
@@ -578,13 +668,13 @@ async function staffTab(ctx: AdminCtx): Promise<Node[]> {
     pageHeader({ title: t('a_staff'), subtitle: t('a_lead_staff'), actions: [add()] }),
     dataTable(
       [
-        { label: t('a_userId') },
+        { label: t('a_person') },
         { label: t('a_roles') },
         { label: t('a_status') },
         { label: '', align: 'right' },
       ],
       staff.data.map((s) => [
-        h('span', { class: 'mono' }, s.user_id),
+        personCell(s, t('p_unknown')),
         h(
           'div',
           { class: 'tags' },
@@ -623,7 +713,8 @@ async function settingsTab(ctx: AdminCtx): Promise<Node[]> {
     call: (b: Record<string, unknown>) => Promise<unknown>,
   ) => {
     const out = h('p', { class: 'form-error', role: 'alert', hidden: true });
-    const save = button(t('a_save'), { kind: 'primary', type: 'submit' });
+    // Several forms share the page, so none takes the one filled button (theme principle 1).
+    const save = button(t('a_save'), { kind: 'secondary', type: 'submit' });
     return h(
       'form',
       {
@@ -645,7 +736,7 @@ async function settingsTab(ctx: AdminCtx): Promise<Node[]> {
             },
             (err: unknown) => {
               save.disabled = false;
-              out.textContent = `${t('failed')}: ${err instanceof ApiProblem ? err.code : 'error'}`;
+              out.textContent = problemText(t, err);
               out.hidden = false;
             },
           );

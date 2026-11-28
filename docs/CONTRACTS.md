@@ -521,3 +521,21 @@ currency, billing, item, description, quantity, unit_minor, amount_minor, unit, 
 per line and a last row with `item = total`. The sum of the lines must equal the stored
 `total_minor` or the export fails. PDF: one A4 page, not an invoice.
 
+
+## 16. People from login (CCR-9)
+
+KYC keeps only login's account IDs. Addresses and names come from login's `KycDirectory`
+entrypoint (login DESIGN §4.8a) over the service binding `PEOPLE`, and are display data only:
+never stored, logged or used to decide anything. When login cannot be reached every field below
+is `null` and screens show the account ID.
+
+| Surface | Auth | Change |
+| --- | --- | --- |
+| Admin `/admin/v1` | `platform_admin` | `GET people?q=` (3–254 characters): `{ data: [{ user_id, email, name, active }] }`, at most 11 (10 by search plus an exact address); `422 invalid_field` (`q`), `503 people_unavailable` |
+| Admin `/admin/v1` | `platform_admin`, `support` | `GET tenants/:id/members`: `{ data: [{ user_id, role, created_at, email, name }] }` |
+| Admin `/admin/v1` | `platform_admin` | `GET staff`: each row gains `email`, `name` |
+| Console | session | `GET /console/me` gains `email`, `name` |
+| Console `/console/v1/t/:tenant` | member | `GET members`: each row gains `email`, `name` |
+| Back office `/backoffice/v1` | lead | `GET metrics`: `reviewers_7d[].reviewer_email`, `quality_30d.disagreements[].first_by_email`, `.second_by_email` |
+
+New audit action: `people.searched` (detail: `found` count; the query is never recorded).

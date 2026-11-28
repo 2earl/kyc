@@ -1,4 +1,4 @@
-import '@fontsource-variable/inter/wght.css';
+import '@fontsource-variable/readex-pro/wght.css';
 import {
   Building2,
   ClipboardCheck,
@@ -13,7 +13,6 @@ import {
   Receipt,
   ScanFace,
   Settings,
-  ShieldCheck,
   UserCog,
   Users,
   Webhook,
@@ -26,7 +25,7 @@ import { type DashCtx, renderDashboard } from './dashboard';
 import { h } from './dom';
 import { type Lang, pickLang, strings } from './i18n';
 import { dashTabs } from './logic';
-import { icon } from './ui';
+import { icon, initialsOf, mark } from './ui';
 
 /** One app, three areas: the customer dashboard, staff administration and the back office. */
 type Area = 'home' | 'dashboard' | 'admin' | 'backoffice';
@@ -144,7 +143,7 @@ const brand = () =>
   h(
     'a',
     { class: 'brand', href: '/' },
-    h('span', { class: 'brand-mark' }, icon(ShieldCheck, 18)),
+    mark(32),
     h('span', { class: 'brand-name' }, '2earl ', h('span', {}, 'KYC')),
   );
 
@@ -242,12 +241,6 @@ function drawNav(m: Me): void {
   }
 }
 
-const initials = (id: string) =>
-  id
-    .replace(/[^A-Za-z0-9]/g, '')
-    .slice(0, 2)
-    .toUpperCase() || '?';
-
 function shell(m: Me): void {
   const mine = areasOf(m);
   sidebar.replaceChildren(
@@ -279,12 +272,16 @@ function shell(m: Me): void {
       h(
         'div',
         { class: 'user' },
-        h('span', { class: 'avatar', 'aria-hidden': 'true' }, initials(m.user_id)),
+        h('span', { class: 'avatar', 'aria-hidden': 'true' }, initialsOf(m)),
         h(
           'div',
           { class: 'user-text' },
-          h('span', { class: 'user-id mono', title: m.user_id }, m.user_id),
-          h('span', { class: 'user-kind' }, m.area === 'staff' ? t('s_staff') : t('s_member')),
+          h('span', { class: 'user-id', title: m.user_id }, m.name ?? m.email ?? m.user_id),
+          h(
+            'span',
+            { class: 'user-kind' },
+            m.name && m.email ? m.email : m.area === 'staff' ? t('s_staff') : t('s_member'),
+          ),
         ),
       ),
       h('div', { class: 'side-actions' }, langButton(), signOutButton()),

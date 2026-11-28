@@ -1,4 +1,5 @@
 import { Hono, type MiddlewareHandler } from 'hono';
+import { personFields, profilesOf } from '../people';
 import { systemClock } from '../adapters/system';
 import { csrfOk, isUnsafe, readSession } from '../auth/session';
 import type { Role, Scope } from '../contracts';
@@ -104,7 +105,11 @@ dashboard.get('/members', async (c) => {
   )
     .bind(c.get('tenantId'))
     .all<{ user_id: string; role: string; created_at: number }>();
-  return c.json({ data: rows.results });
+  const people = await profilesOf(
+    c.env,
+    rows.results.map((r) => r.user_id),
+  );
+  return c.json({ data: rows.results.map((r) => ({ ...r, ...personFields(people, r.user_id) })) });
 });
 
 dashboard.route('/sessions', sessions);

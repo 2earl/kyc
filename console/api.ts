@@ -1,5 +1,8 @@
 export interface Me {
   user_id: string;
+  /** From login's directory (CCR-9); null when login does not know the account or is down. */
+  email: string | null;
+  name: string | null;
   area: 'staff' | 'tenant';
   staff_roles: string[];
   tenants: { id: string; role: string; status: string }[];

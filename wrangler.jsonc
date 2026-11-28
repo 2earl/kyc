@@ -56,8 +56,12 @@
     ],
   },
 
-  // login.2earl.com validates access tokens for resource https://kyc.2earl.com over RPC.
-  "services": [{ "binding": "AUTH_SERVER", "service": "login" }],
+  // login.2earl.com validates access tokens for resource https://kyc.2earl.com over RPC, and
+  // names people by email address through its KycDirectory entrypoint (src/people.ts).
+  "services": [
+    { "binding": "AUTH_SERVER", "service": "login" },
+    { "binding": "PEOPLE", "service": "login", "entrypoint": "KycDirectory" },
+  ],
 
   "vars": {
     "ORIGIN": "https://kyc.2earl.com",

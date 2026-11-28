@@ -131,6 +131,42 @@ await a.getByRole('button', { name: 'Edit' }).first().click();
 await shot(a, '05b-admin-staff-edit');
 await a.keyboard.press('Escape');
 
+// People come from login's directory; locally there is no login, so its answer is stubbed.
+await a.route('**/admin/v1/people?**', (route) =>
+  route.fulfill({
+    contentType: 'application/json',
+    body: JSON.stringify({
+      data: [
+        {
+          user_id: 'u_new',
+          email: 'yeni.personel@example.test',
+          name: 'Yeni Personel',
+          active: true,
+        },
+      ],
+    }),
+  }),
+);
+await a.getByRole('button', { name: 'Add staff member' }).first().click();
+await drawer(a).locator('input[type=search]').fill('yeni');
+await drawer(a).locator('.picker-option').first().click();
+step(`picked: ${await drawer(a).locator('.picker-picked').textContent()}`);
+await drawer(a).locator('input[name=support]').check();
+await shot(a, '05c-admin-staff-add');
+await submitDrawer(a);
+step(`staff add: ${await outcome(a)}`);
+await a.waitForTimeout(400);
+await shot(a, '05d-admin-staff-list');
+
+await a.goto(`${BASE}/admin#/tenants`);
+await a.waitForSelector('table.data');
+await rowAction(a, 'Emanet', 'Members');
+await drawer(a).locator('input[type=search]').fill('yeni');
+await drawer(a).locator('.picker-option').first().click();
+await shot(a, '05e-admin-members');
+await submitDrawer(a);
+step(`member add: ${await outcome(a)}`);
+
 // 4. A reviewer is refused at /admin and sees the queue at /backoffice; Turkish.
 const r = await as('u_rev', 'tr-TR');
 await r.goto(`${BASE}/admin`);
@@ -160,6 +196,9 @@ const expected = [
   'plan activate: toast: Activated',
   'subscription: toast: Saved.',
   'activate: toast: Activated',
+  'picked: YPYeni Personelyeni.personel@example.testChange',
+  'staff add: toast: Saved.',
+  'member add: toast: Saved.',
   'finance tabs: Customers, Plans',
   'tenant rows (admin): Emanetemanet | Internal (free) | Active | internal v1',
   'reviewer at /admin: YönetimYönetim için platform_admin, finance, compliance ya da support rolü gerekir.',

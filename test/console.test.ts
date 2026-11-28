@@ -173,10 +173,13 @@ describe('console sign-in (WP-52)', () => {
     expect(s.r2.status).toBe(302);
     const me = (await (await call('/console/me', { headers: { cookie: s.cookie } })).json()) as {
       area: string;
+      email: string | null;
       staff_roles: string[];
       tenants: { id: string; role: string }[];
     };
     expect(me.area).toBe('tenant');
+    // CCR-9: the console names the person by address, from login's directory.
+    expect(me.email).toBe(`${name}@example.test`);
     expect(me.staff_roles).toEqual([]);
     expect(me.tenants.map((t) => t.id)).toEqual([tenant]);
     const r = await call('/admin/v1/staff', { headers: { cookie: s.cookie } });

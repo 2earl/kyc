@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { personFields, profilesOf } from '../people';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { systemClock } from '../adapters/system';
 import { b64u, safeEqual, sha256 } from '../crypto';
@@ -211,8 +212,10 @@ consoleAuth.get('/me', async (c) => {
   )
     .bind(s.userId)
     .all<{ id: string; role: string; status: string }>();
+  const people = await profilesOf(c.env, [s.userId]);
   return c.json({
     user_id: s.userId,
+    ...personFields(people, s.userId),
     area: s.area,
     staff_roles: staff ?? [],
     tenants: tenants.results,

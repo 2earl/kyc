@@ -76,7 +76,13 @@ interface Metrics {
   done_7d: number;
   avg_handling_s_7d: number | null;
   capacity?: { max_open_tasks: number | null; sample_percent: number };
-  reviewers_7d?: { reviewer: string; decided: number; rejected: number; unusable: number }[];
+  reviewers_7d?: {
+    reviewer: string;
+    reviewer_email: string | null;
+    decided: number;
+    rejected: number;
+    unusable: number;
+  }[];
   quality_30d?: {
     checked: number;
     disagreed: number;
@@ -88,6 +94,7 @@ interface Metrics {
       second_outcome: string;
       first_by: string;
       second_by: string;
+      first_by_email: string | null;
     }[];
   };
 }
@@ -168,7 +175,7 @@ export async function renderQueue(x: Ctx): Promise<void> {
             : badge(t('q_open'), 'info'),
         q.mine || !q.claimed
           ? button(q.mine ? t('resume') : t('claim'), {
-              kind: q.mine ? 'primary' : 'secondary',
+              kind: 'secondary',
               onClick: () => void claim(x, q),
             })
           : null,
@@ -325,7 +332,7 @@ export async function renderQuality(x: Ctx): Promise<void> {
                 docLabel(t, d.document_type),
                 t(`outcome_${d.first_outcome}`),
                 t(`outcome_${d.second_outcome}`),
-                h('span', { class: 'mono' }, d.first_by.replace(/^staff:/, '')),
+                d.first_by_email ?? h('span', { class: 'mono' }, d.first_by.replace(/^staff:/, '')),
               ]),
               h('span'),
             ),
@@ -342,7 +349,7 @@ export async function renderQuality(x: Ctx): Promise<void> {
               { label: t('outcome_unusable'), align: 'right' },
             ],
             (m.reviewers_7d ?? []).map((r) => [
-              h('span', { class: 'mono' }, r.reviewer.replace(/^staff:/, '')),
+              r.reviewer_email ?? h('span', { class: 'mono' }, r.reviewer.replace(/^staff:/, '')),
               String(r.decided),
               String(r.rejected),
               String(r.unusable),
@@ -430,7 +437,7 @@ export async function renderSample(x: Ctx, id: string): Promise<() => void> {
       back: { href: '#/quality', label: t('l_title') },
       meta: [h('span', { class: 'mono muted' }, task.id), badge(t('l_blind'), 'info')],
     }),
-    watermark(x.me.user_id),
+    watermark(x.me.email ?? x.me.user_id),
     h(
       'div',
       { class: 'case' },
@@ -522,7 +529,7 @@ export async function renderTask(x: Ctx, id: string): Promise<() => void> {
         }),
       ],
     }),
-    watermark(x.me.user_id),
+    watermark(x.me.email ?? x.me.user_id),
     h(
       'div',
       { class: 'case' },

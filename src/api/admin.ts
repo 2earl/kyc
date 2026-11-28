@@ -3,6 +3,7 @@ import { systemClock, systemRandom } from '../adapters/system';
 import { appendAudit, safeId, safeKey, safeLabel } from '../audit';
 import { csvResponse, loadStatementDoc, pdfResponse } from '../statement-export';
 import { statementCsv, statementPdf } from '../domain/statement-doc';
+import { personFields, profilesOf, searchPeople } from '../people';
 import { requireStaff, SEPARATED_FROM_ADMIN, STAFF_ROLES, type StaffRole } from '../auth/staff';
 import {
   parseFeatures,
@@ -116,8 +117,37 @@ admin.get('/staff', requireStaff('platform_admin'), async (c) => {
   const rows = await c.env.DB.prepare(
     'SELECT user_id, roles, status FROM staff_members ORDER BY created_at',
   ).all<{ user_id: string; roles: string; status: string }>();
+  const people = await profilesOf(
+    c.env,
+    rows.results.map((r) => r.user_id),
+  );
   return c.json({
-    data: rows.results.map((r) => ({ ...r, roles: JSON.parse(r.roles) as StaffRole[] })),
+    data: rows.results.map((r) => ({
+      ...r,
+      roles: JSON.parse(r.roles) as StaffRole[],
+      ...personFields(people, r.user_id),
+    })),
+  });
+});
+
+// ── People (CCR-9): login's accounts, searched by address or name ──────────────────────────
+// Only platform admins search: the answer shows addresses of any 2earl account. The query is
+// never logged; the audit entry records that a search happened and how many it found.
+admin.get('/people', requireStaff('platform_admin'), async (c) => {
+  const q = c.req.query('q') ?? '';
+  if (q.trim().length < 3 || q.length > 254) throw new ApiError(422, 'invalid_field', 'q');
+  const found = await searchPeople(c.env, q);
+  if (found === null) return problem(c, 503, 'people_unavailable');
+  await appendAudit(c.env.DB, {
+    tenant_id: PLATFORM,
+    at: systemClock.now(),
+    actor: actor(c.get('userId')),
+    action: 'people.searched',
+    target: safeLabel('platform'),
+    detail: { found: found.length },
+  });
+  return c.json({
+    data: found.map((p) => ({ user_id: p.userId, email: p.email, name: p.name, active: p.active })),
   });
 });
 
@@ -457,6 +487,21 @@ admin.put('/tenants/:id/members/:userId', requireStaff('platform_admin'), async 
   if (r.meta.changes === 0) return problem(c, 404, 'not_found');
   await tenantAudit(c, id, 'tenant.member_set');
   return c.json({ tenant_id: id, user_id: userId, role: b.role });
+});
+
+admin.get('/tenants/:id/members', requireStaff('platform_admin', 'support'), async (c) => {
+  const rows = await c.env.DB.prepare(
+    'SELECT user_id, role, created_at FROM tenant_members WHERE tenant_id = ? ORDER BY created_at',
+  )
+    .bind(c.req.param('id'))
+    .all<{ user_id: string; role: string; created_at: number }>();
+  const people = await profilesOf(
+    c.env,
+    rows.results.map((r) => r.user_id),
+  );
+  return c.json({
+    data: rows.results.map((r) => ({ ...r, ...personFields(people, r.user_id) })),
+  });
 });
 
 /** Criminal records and other sensitive documents: compliance approves each tenant (ADMIN §6.4). */

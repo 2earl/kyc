@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { profilesOf } from '../people';
 import { systemClock, systemRandom } from '../adapters/system';
 import { appendAudit, safeCode, safeId, safeKey } from '../audit';
 import { requireStaff, type StaffRole } from '../auth/staff';
@@ -118,8 +119,15 @@ backoffice.get('/metrics', requireStaff('backoffice_lead'), async (c) => {
      WHERE q.status = 'done' AND q.agrees = 0 AND q.done_at > ? ORDER BY q.done_at DESC LIMIT 20`,
   )
     .bind(now - 30 * 86400)
-    .all();
+    .all<{ first_by: string; second_by: string } & Record<string, unknown>>();
   const settings = await backOfficeSettings(c.env.DB);
+  // Reviewers are `staff:<login account ID>`; the lead sees their addresses (CCR-9).
+  const staffId = (actor: string) => actor.replace(/^staff:/, '');
+  const people = await profilesOf(c.env, [
+    ...per.results.map((r) => staffId(r.reviewer)),
+    ...disagreements.results.flatMap((d) => [staffId(d.first_by), staffId(d.second_by)]),
+  ]);
+  const email = (actor: string) => people.get(staffId(actor))?.email ?? null;
   return c.json({
     open: open?.open ?? 0,
     overdue: open?.overdue ?? 0,
@@ -127,12 +135,16 @@ backoffice.get('/metrics', requireStaff('backoffice_lead'), async (c) => {
     avg_handling_s_7d:
       done?.avg_s === null || done?.avg_s === undefined ? null : Math.round(done.avg_s),
     capacity: { max_open_tasks: settings.maxOpenTasks, sample_percent: settings.samplePercent },
-    reviewers_7d: per.results,
+    reviewers_7d: per.results.map((r) => ({ ...r, reviewer_email: email(r.reviewer) })),
     quality_30d: {
       checked: q?.checked ?? 0,
       disagreed: q?.disagreed ?? 0,
       waiting: waiting?.n ?? 0,
-      disagreements: disagreements.results,
+      disagreements: disagreements.results.map((d) => ({
+        ...d,
+        first_by_email: email(d.first_by),
+        second_by_email: email(d.second_by),
+      })),
     },
   });
 });

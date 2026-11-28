@@ -12,6 +12,14 @@ const loginStandIn = {
   compatibilityDate: '2026-11-01',
   script: `
     import { WorkerEntrypoint } from 'cloudflare:workers';
+    // login's KycDirectory (src/people.ts): user_<name> is <name>@example.test; ada is searchable.
+    const person = (id) => ({ userId: id, email: id.slice(5) + '@example.test', name: null, active: true });
+    const ADA = { userId: 'user_ada', email: 'ada@example.test', name: 'Ada Örnek', active: true };
+    export class KycDirectory extends WorkerEntrypoint {
+      async search(q) { return 'ada@example.test ada örnek'.includes(q.toLowerCase()) ? [ADA] : []; }
+      async findByEmail(e) { return e.trim().toLowerCase() === 'ada@example.test' ? ADA : null; }
+      async profiles(ids) { return ids.filter((id) => id.startsWith('user_') && !id.includes('gone')).map(person); }
+    }
     export default class extends WorkerEntrypoint {
       async validateToken(resource, token) {
         const m = /^t:([^:]+):(.*)$/.exec(token);

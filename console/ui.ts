@@ -93,7 +93,10 @@ export function emptyState(p: {
     h('div', { class: 'empty-icon' }, icon(p.icon, 22)),
     h('strong', {}, p.title),
     p.text ? h('p', {}, p.text) : null,
-    p.action ?? null,
+    // The page header already holds the one filled button (theme principle 1).
+    p.action instanceof HTMLElement
+      ? (p.action.classList.replace('primary', 'secondary'), p.action)
+      : null,
   );
 }
 
@@ -187,11 +190,13 @@ export function drawer(p: {
   body: Child[];
   submitLabel: string;
   cancelLabel: string;
+  /** `danger` for an action that cannot be undone: outlined, never filled (theme principle 5). */
+  submitKind?: 'primary' | 'danger';
   /** Resolves to an error text to show, or null when done. */
   onSubmit: () => Promise<string | null>;
 }): () => void {
   const error = h('p', { class: 'form-error', role: 'alert', hidden: true });
-  const submit = button(p.submitLabel, { kind: 'primary', type: 'submit' });
+  const submit = button(p.submitLabel, { kind: p.submitKind ?? 'primary', type: 'submit' });
   const dialog = h('dialog', { class: 'drawer', 'aria-label': p.title });
   const close = () => {
     dialog.close();
@@ -407,4 +412,150 @@ export function chips(
   );
   wrap.append(...buttons);
   return wrap;
+}
+
+// ── The 2earl mark: four facets, in the mark's order (theme: "The band and the mark") ────────
+const SVG = 'http://www.w3.org/2000/svg';
+export function mark(size = 32): SVGSVGElement {
+  const svg = document.createElementNS(SVG, 'svg');
+  svg.setAttribute('viewBox', '0 0 100 100');
+  svg.setAttribute('width', String(size));
+  svg.setAttribute('height', String(size));
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', 'brand-mark');
+  for (const [fill, d] of [
+    ['#F15A24', 'M0 0 50 50V100L0 50Z'],
+    ['#F7931E', 'M100 0 50 50V100L100 50Z'],
+    ['#ED1C24', 'M0 50 50 100H15A15 15 0 0 1 0 85Z'],
+    ['#FBB03B', 'M100 50V85A15 15 0 0 1 85 100H50Z'],
+  ] as const) {
+    const path = document.createElementNS(SVG, 'path');
+    path.setAttribute('fill', fill);
+    path.setAttribute('d', d);
+    svg.append(path);
+  }
+  return svg;
+}
+
+// ── People: login accounts shown by address, never by bare account ID ────────────────────────
+export interface PersonView {
+  user_id: string;
+  email: string | null;
+  name: string | null;
+}
+/** Name over address; with neither (login does not know the account), the ID and a note. */
+export function personCell(p: PersonView, unknown: string): HTMLElement {
+  const main = p.name ?? p.email;
+  return h(
+    'div',
+    { class: 'two-line person', title: p.user_id },
+    main ? h('span', {}, main) : h('span', { class: 'mono' }, p.user_id),
+    h('span', { class: 'sub' }, p.name && p.email ? p.email : main ? '' : unknown),
+  );
+}
+export const initialsOf = (p: { email?: string | null; name?: string | null; user_id: string }) => {
+  const words = (p.name ?? '').trim().split(/\s+/).filter(Boolean);
+  if (words.length >= 2)
+    return `${words[0]?.[0] ?? ''}${words[1]?.[0] ?? ''}`.toLocaleUpperCase('tr');
+  const base = p.name ?? p.email ?? p.user_id;
+  return (
+    base
+      .replace(/[^\p{L}\p{N}]/gu, '')
+      .slice(0, 2)
+      .toLocaleUpperCase('tr') || '?'
+  );
+};
+
+/**
+ * Pick a person by searching login's accounts (admin `/admin/v1/people`, CCR-9). Typing three
+ * characters searches; choosing one shows it with a "change" button.
+ */
+export function personPicker(
+  search: (q: string) => Promise<PersonView[] | 'unavailable'>,
+  t: (k: string) => string,
+): { el: HTMLElement; value: () => PersonView | null } {
+  let chosen: PersonView | null = null;
+  let timer = 0;
+  let seq = 0;
+  const input = h('input', {
+    type: 'search',
+    class: 'search-input',
+    placeholder: t('p_search'),
+    'aria-label': t('p_search'),
+    autocomplete: 'off',
+    spellcheck: 'false',
+  });
+  const results = h('div', {
+    class: 'picker-results',
+    role: 'listbox',
+    'aria-label': t('p_results'),
+  });
+  const hint = h('p', { class: 'field-hint' }, t('p_hint'));
+  const searchBox = h(
+    'div',
+    { class: 'picker-search' },
+    h('label', { class: 'search' }, icon(Search), input),
+    hint,
+    results,
+  );
+  const picked = h('div', { class: 'picker-picked', hidden: true });
+  const el = h('div', { class: 'picker' }, searchBox, picked);
+  const choose = (p: PersonView | null) => {
+    chosen = p;
+    searchBox.hidden = p !== null;
+    picked.hidden = p === null;
+    if (p)
+      picked.replaceChildren(
+        h('span', { class: 'avatar', 'aria-hidden': 'true' }, initialsOf(p)),
+        personCell(p, t('p_unknown')),
+        button(t('p_change'), {
+          kind: 'ghost',
+          onClick: () => {
+            choose(null);
+            input.focus();
+          },
+        }),
+      );
+  };
+  const run = async () => {
+    const q = input.value.trim();
+    const mine = ++seq;
+    if (q.length < 3) {
+      results.replaceChildren();
+      hint.textContent = t('p_hint');
+      return;
+    }
+    hint.textContent = t('p_searching');
+    const found = await search(q);
+    if (mine !== seq) return;
+    if (found === 'unavailable') {
+      hint.textContent = t('p_unavailable');
+      results.replaceChildren();
+      return;
+    }
+    hint.textContent = found.length === 0 ? t('p_none') : '';
+    results.replaceChildren(
+      ...found.map((p) =>
+        h(
+          'button',
+          { type: 'button', class: 'picker-option', role: 'option', onclick: () => choose(p) },
+          h('span', { class: 'avatar', 'aria-hidden': 'true' }, initialsOf(p)),
+          personCell(p, t('p_unknown')),
+        ),
+      ),
+    );
+  };
+  input.addEventListener('input', () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => void run(), 250);
+  });
+  // Enter would submit the drawer's form; here it searches at once instead.
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      window.clearTimeout(timer);
+      void run();
+    }
+  });
+  return { el, value: () => chosen };
 }

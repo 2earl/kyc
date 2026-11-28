@@ -98,6 +98,10 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - CCR-8 (WP-58, implemented): `statements.legal_entity_version`, `statements.customer_name`
   (migration 0009), export routes, `409 operator_not_configured` on finalise without a legal
   entity, `409 statement_not_final`. CONTRACTS.md §15.
+- CCR-9 (owner request 2026-11-28, implemented): people by email address. Binding `PEOPLE` to
+  login's `KycDirectory` (2earl/login#95), `GET /admin/v1/people`, `GET /admin/v1/tenants/:id/members`,
+  `email`/`name` beside account IDs in staff, members, `/console/me` and lead metrics, audit
+  action `people.searched`. CONTRACTS.md §16. Search is for `platform_admin` only.
 
 ## Deviations from the design
 
@@ -127,7 +131,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Notes for the next session
 
-233 tests pass at HEAD; `pnpm e2e` (admin, dashboard, back office) passes. Console redesign v2 is in. WP-52 to WP-58 are in. Next: the authorization move to login (LOGIN_AUTHZ_PLAN WP-12) once login's stack is deployed; then WP-28 (metrics and alerts), WP-30 (security review), WP-31 (legal texts), the device work (MRZ OCR, face match, WP-19 to WP-21).
+238 tests pass at HEAD; `pnpm e2e` (admin, dashboard, back office) passes. Console follows the 2earl theme; people are shown by email (CCR-9, needs login#95 deployed). WP-52 to WP-58 are in. Next: the authorization move to login (LOGIN_AUTHZ_PLAN WP-12) once login's stack is deployed; then WP-28 (metrics and alerts), WP-30 (security review), WP-31 (legal texts), the device work (MRZ OCR, face match, WP-19 to WP-21).
 
 ## Console sign-in (WP-52), added 2026-11-28
 
@@ -256,6 +260,25 @@ with PDF/CSV download, webhook secret shown once in a copy box.
 `e2e/backoffice.e2e.mjs` draws the queue, document task, identity task, lead page and the
 mobile menu from synthetic API answers (Playwright routing). Seen only in headless Chrome;
 not on a phone, not with a real PDF in Chrome's viewer, no screen-reader pass.
+
+## People by email, and the 2earl theme (2026-11-28)
+
+- Owner: the console was "purely focused on users' id"; it must use email addresses from login,
+  with login's user search. Login had none for other services (only Prompt share's exact
+  lookup), so login#95 adds `KycDirectory` (search, findByEmail, profiles). The console now shows
+  name and address everywhere a person appears; staff and customer members are added by
+  searching login (admin → Staff → Add staff member; Customers → … → Members). Typing a whole
+  address also resolves it exactly.
+- Deploy order: login (#95 merged and deployed) before KYC. Until then KYC shows account IDs
+  and search answers `503 people_unavailable` [Muhtemel: KYC's deploy itself does not fail on a
+  missing entrypoint; not verified].
+- The official 2earl theme (Project doc `2EARL_THEME.md`) appeared while redesign v2 was being
+  built; v2 used its own blue and Inter. The console now follows the theme: its tokens (light and
+  dark), the band, the four-facet mark, Readex Pro for headings and numbers, system body font,
+  44 px targets, 16 px inputs, one filled vermilion button per view, destructive actions
+  outlined (suspend), shadow only on the decision card.
+- Seen in headless Chrome only; locally there is no login, so names come from a stubbed answer
+  in `e2e/admin.e2e.mjs`. Dark mode has not been looked at.
 
 ## Process deviation (2026-11-28)
 
