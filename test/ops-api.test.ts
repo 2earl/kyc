@@ -83,7 +83,7 @@ describe('webhooks (WP-14)', () => {
     ).toBe(422);
     expect(
       (
-        await api('/v1/webhook-endpoints', bearer(t.client, ['kyc.sessions:read']), 'POST', {
+        await api('/v1/webhook-endpoints', bearer(t.client, ['kyc:sessions.read']), 'POST', {
           url: 'https://hooks.example.com/a',
         })
       ).status,
@@ -316,7 +316,7 @@ describe('data access and erasure (WP-26)', () => {
     const t = await seedTenant();
     const s = await seedSession(t, 'approved');
     expect(
-      (await api(`/v1/sessions/${s.id}/identity`, bearer(t.client, ['kyc.sessions:read']))).status,
+      (await api(`/v1/sessions/${s.id}/identity`, bearer(t.client, ['kyc:sessions.read']))).status,
     ).toBe(403);
     expect(await j(await api(`/v1/sessions/${s.id}/identity`, bearer(t.client)))).toMatchObject({
       surname: 'YILMAZ',
@@ -492,7 +492,7 @@ describe('workflows and usage', () => {
   });
 
   it('scopes list is complete in the fixture', () => {
-    expect(ALL_SCOPES).toContain('kyc.usage:read');
+    expect(ALL_SCOPES).toContain('kyc:usage.read');
   });
 });
 

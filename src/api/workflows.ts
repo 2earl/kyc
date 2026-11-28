@@ -43,7 +43,7 @@ const COLS =
   'id, name, is_default, required_level, review_policy, retention, four_eyes, min_age, policy, review_mode, documents';
 
 export const workflows = new Hono<AppEnv>();
-workflows.use('*', requireScope('kyc.config:write'));
+workflows.use('*', requireScope('kyc:config.write'));
 
 function fields(b: Record<string, unknown>, partial: boolean) {
   const out: Record<string, string | number> = {};
@@ -235,7 +235,7 @@ workflows.patch('/:id', async (c) => {
 });
 
 export const usage = new Hono<AppEnv>();
-usage.get('/', requireScope('kyc.usage:read'), async (c) => {
+usage.get('/', requireScope('kyc:usage.read'), async (c) => {
   const month = c.req.query('month') ?? new Date().toISOString().slice(0, 7);
   if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new ApiError(422, 'invalid_field', 'month');
   const from = Date.parse(`${month}-01T00:00:00Z`) / 1000;

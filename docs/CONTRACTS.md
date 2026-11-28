@@ -231,7 +231,7 @@ type EvidenceKind =
   (it never decodes images on the free plan).
 - R2 key: `t/{tenant_id}/s/{session_id}/{evidence_id}`. Body: `version(1) | iv(12) |
   AES-256-GCM ciphertext+tag`. Additional authenticated data: `tenant_id|session_id|evidence_id|kind`.
-- Read: only through `GET /v1/sessions/{id}/evidence/{evidence_id}` (scope `kyc.evidence:read`)
+- Read: only through `GET /v1/sessions/{id}/evidence/{evidence_id}` (scope `kyc:evidence.read`)
   or the console; both decrypt in the Worker and write an audit event.
 
 ## 7. HTTP API
@@ -243,17 +243,17 @@ All bodies JSON unless stated. Errors: `application/problem+json`
 
 | Method and path | Scope | Purpose |
 | --- | --- | --- |
-| `POST /v1/sessions` | `kyc.sessions:write` | Create a session |
-| `GET /v1/sessions/{id}` | `kyc.sessions:read` | State, decision, checks |
-| `GET /v1/sessions?subject_ref=&state=&cursor=` | `kyc.sessions:read` | List |
-| `POST /v1/sessions/{id}/cancel` | `kyc.sessions:write` | Cancel |
-| `GET /v1/sessions/{id}/identity` | `kyc.identity:read` | Extracted identity fields (unsealed) |
-| `GET /v1/sessions/{id}/evidence/{evidence_id}` | `kyc.evidence:read` | One image |
-| `DELETE /v1/sessions/{id}/data` | `kyc.data:delete` | Erase personal data of a session |
-| `DELETE /v1/subjects/{subject_ref}` | `kyc.data:delete` | Erase all sessions of a subject |
-| `GET/POST/PATCH /v1/workflows…` | `kyc.config:write` | Workflows |
-| `GET/POST/DELETE /v1/webhook-endpoints…` | `kyc.config:write` | Webhook endpoints |
-| `GET /v1/usage?month=` | `kyc.usage:read` | Metered usage |
+| `POST /v1/sessions` | `kyc:sessions.write` | Create a session |
+| `GET /v1/sessions/{id}` | `kyc:sessions.read` | State, decision, checks |
+| `GET /v1/sessions?subject_ref=&state=&cursor=` | `kyc:sessions.read` | List |
+| `POST /v1/sessions/{id}/cancel` | `kyc:sessions.write` | Cancel |
+| `GET /v1/sessions/{id}/identity` | `kyc:identity.read` | Extracted identity fields (unsealed) |
+| `GET /v1/sessions/{id}/evidence/{evidence_id}` | `kyc:evidence.read` | One image |
+| `DELETE /v1/sessions/{id}/data` | `kyc:data.delete` | Erase personal data of a session |
+| `DELETE /v1/subjects/{subject_ref}` | `kyc:data.delete` | Erase all sessions of a subject |
+| `GET/POST/PATCH /v1/workflows…` | `kyc:config.write` | Workflows |
+| `GET/POST/DELETE /v1/webhook-endpoints…` | `kyc:config.write` | Webhook endpoints |
+| `GET /v1/usage?month=` | `kyc:usage.read` | Metered usage |
 
 ```ts
 // POST /v1/sessions
@@ -325,8 +325,8 @@ Header `X-2earl-Signature: t=<unix>,v1=<hex hmac-sha256(secret, t + "." + id + "
 
 ## 8. Scopes and roles
 
-Scopes: `kyc.sessions:write`, `kyc.sessions:read`, `kyc.identity:read`, `kyc.evidence:read`,
-`kyc.data:delete`, `kyc.config:write`, `kyc.usage:read`.
+Scopes: `kyc:sessions.write`, `kyc:sessions.read`, `kyc:identity.read`, `kyc:evidence.read`,
+`kyc:data.delete`, `kyc:config.write`, `kyc:usage.read`.
 
 | Console role | May |
 | --- | --- |
@@ -467,7 +467,7 @@ stays equal to migration 0001; later migrations are additive).
 | --- | --- | --- |
 | Admin `/admin/v1` | login token + `staff_members` role | `settings/:key`, `staff`, `plans` (+ `activate`, `retire`), `tenants` (+ `activate`, `suspend`, `subscription`, `clients`, `members/:userId`, `sensitive-approval`), `document-types`, `statements` (+ `finalise`) |
 | Back office `/backoffice/v1` | login token + reviewer role | `tasks`, `tasks/:id` (held only), `tasks/:id/claim`, `release`, `evidence/:eid`, `decision`, `metrics` |
-| Tenant `/v1` | as §7.1 | `plan`, `statements` (`kyc.usage:read`); `sessions/:id/documents` (`kyc.identity:read`); workflows accept `review_mode`, `documents` |
+| Tenant `/v1` | as §7.1 | `plan`, `statements` (`kyc:usage.read`); `sessions/:id/documents` (`kyc:identity.read`); workflows accept `review_mode`, `documents` |
 | Capture `/c/v1` | as §7.2 | `GET documents`, `PUT documents/:type` (`application/pdf`, ≤ 650 KB, `X-Document-Consent` for sensitive types) |
 | Public | none | `GET /operator` |
 

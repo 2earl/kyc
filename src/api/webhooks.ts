@@ -16,7 +16,7 @@ const EVENTS = [
 const MAX_ENDPOINTS = 10;
 
 export const webhooks = new Hono<AppEnv>();
-webhooks.use('*', requireScope('kyc.config:write'));
+webhooks.use('*', requireScope('kyc:config.write'));
 
 webhooks.post('/', async (c) => {
   const b = await readJson(c);

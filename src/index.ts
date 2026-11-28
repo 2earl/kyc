@@ -4,6 +4,7 @@ import { scheduled } from './scheduled';
 import type { DeliveryMessage } from './webhooks';
 
 export { SessionDO } from './session-do';
+export { AccountEvents } from './account-events';
 
 export default {
   fetch: (request, env, ctx) => app.fetch(request, env, ctx),

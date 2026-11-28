@@ -12,7 +12,7 @@ import { purgeSession } from '../purge';
 export const data = new Hono<AppEnv>();
 
 /** Extracted identity fields, unsealed. Every read is audited (CONTRACTS §7.1). */
-data.get('/sessions/:id/identity', requireScope('kyc.identity:read'), async (c) => {
+data.get('/sessions/:id/identity', requireScope('kyc:identity.read'), async (c) => {
   const tenantId = c.get('tenantId');
   const id = c.req.param('id');
   const row = await c.env.DB.prepare(
@@ -67,7 +67,7 @@ export async function readEvidence(
   );
 }
 
-data.get('/sessions/:id/evidence/:eid', requireScope('kyc.evidence:read'), async (c) => {
+data.get('/sessions/:id/evidence/:eid', requireScope('kyc:evidence.read'), async (c) => {
   const tenantId = c.get('tenantId');
   const out = await readEvidence(c.env, tenantId, c.req.param('id'), c.req.param('eid'));
   if (out === 'not_found') return problem(c, 404, 'not_found');
@@ -88,7 +88,7 @@ data.get('/sessions/:id/evidence/:eid', requireScope('kyc.evidence:read'), async
   });
 });
 
-data.delete('/sessions/:id/data', requireScope('kyc.data:delete'), async (c) => {
+data.delete('/sessions/:id/data', requireScope('kyc:data.delete'), async (c) => {
   const r = await purgeSession(
     c.env,
     c.get('tenantId'),
@@ -102,7 +102,7 @@ data.delete('/sessions/:id/data', requireScope('kyc.data:delete'), async (c) => 
   return c.body(null, 204);
 });
 
-data.delete('/subjects/:ref', requireScope('kyc.data:delete'), async (c) => {
+data.delete('/subjects/:ref', requireScope('kyc:data.delete'), async (c) => {
   const tenantId = c.get('tenantId');
   const rows = await c.env.DB.prepare(
     'SELECT id FROM sessions WHERE tenant_id = ? AND subject_ref = ? AND purged_at IS NULL',
@@ -127,7 +127,7 @@ data.delete('/subjects/:ref', requireScope('kyc.data:delete'), async (c) => {
 });
 
 /** Supplementary documents of a session: status and the structured finding, never the file. */
-data.get('/sessions/:id/documents', requireScope('kyc.identity:read'), async (c) => {
+data.get('/sessions/:id/documents', requireScope('kyc:identity.read'), async (c) => {
   const tenantId = c.get('tenantId');
   const id = c.req.param('id');
   const rows = await c.env.DB.prepare(
@@ -167,7 +167,7 @@ data.get('/sessions/:id/documents', requireScope('kyc.identity:read'), async (c)
 });
 
 /** The customer's own plan, what it allows, and this month's use against it. */
-data.get('/plan', requireScope('kyc.usage:read'), async (c) => {
+data.get('/plan', requireScope('kyc:usage.read'), async (c) => {
   const tenantId = c.get('tenantId');
   const plan = await activePlan(c.env.DB, tenantId);
   if (!plan) return problem(c, 404, 'no_subscription');
@@ -189,7 +189,7 @@ data.get('/plan', requireScope('kyc.usage:read'), async (c) => {
 });
 
 /** Finalised statements only: a draft is the operator's working paper. */
-data.get('/statements', requireScope('kyc.usage:read'), async (c) => {
+data.get('/statements', requireScope('kyc:usage.read'), async (c) => {
   const rows = await c.env.DB.prepare(
     "SELECT id, period, currency, billing, lines, total_minor FROM statements WHERE tenant_id = ? AND status = 'final' ORDER BY period DESC LIMIT 36",
   )

@@ -71,7 +71,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - Enter the operator's legal entity, the first plans and prices, and the first staff (`BOOTSTRAP_STAFF`), once the company exists.
 - A lawyer's view on criminal-record checks per customer type (COMPLIANCE §6a).
 - After WP-02: `MASTER_KEY` and `TURNSTILE_SECRET` secrets; first `terraform apply`.
-- Register the KYC resource server, scope `kyc.console` and the console client in login (its Apps page cannot fetch the client document until the Worker is deployed).
+- Register the KYC resource server, scope `kyc:console` and the console client in login (its Apps page cannot fetch the client document until the Worker is deployed).
 
 ## Contract change requests
 
@@ -81,9 +81,13 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - CCR-4 (WP-55, implemented, awaiting the owner's approval): routes `/console/v1/t/:tenant/*` serve
   the customer dashboard with the console cookie. They mount the `/v1` handlers unchanged plus
   `GET overview` and `GET members`. The member's role maps to scopes (`src/api/dashboard.ts`
-  `ROLE_SCOPES`); a browser never gets `kyc.identity:read`, `kyc.evidence:read` or
-  `kyc.sessions:write`. Audit actors read `client:console:<user id>`. Staff sessions are refused
+  `ROLE_SCOPES`); a browser never gets `kyc:identity.read`, `kyc:evidence.read` or
+  `kyc:sessions.write`. Audit actors read `client:console:<user id>`. Staff sessions are refused
   (`not_member`). CONTRACTS.md is not yet edited.
+- CCR-5 (applied 2026-11-28): scopes renamed from `kyc.<area>:<verb>` to `kyc:<area>.<verb>`
+  (`kyc:sessions.write`, …, `kyc:console`). login requires every scope of a service to start
+  with `<service id>:` (login `test/services.test.ts`), so the old names could never be issued.
+  Applied everywhere, CONTRACTS.md included; nothing was in production use.
 
 ## Deviations from the design
 
@@ -124,14 +128,14 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   at the next click, not at session end.
 
 Owner to-do (needs a change in `2earl/login`, `src/services.ts`): register resource
-`https://kyc.2earl.com` with scope `kyc.console` and allow the client
+`https://kyc.2earl.com` with scope `kyc:console` and allow the client
 `https://kyc.2earl.com/console/client.json`. Scope name and resource entry are my choice, not
 login's; adjust to its conventions.
 
 Unverified [Tahmin]: that login's default export answers `fetch` for `/oauth/token` through the
 service binding; that `props.aal2At` is in seconds (milliseconds are tolerated); that login
 accepts a non-`mcp:` scope for a second resource. All three are tested only against a stand-in.
-Also open: KYC does not yet implement login's `AccountEvents` (delete/export on account deletion).
+`AccountEvents` (delete/export on account deletion) is implemented in `src/account-events.ts`.
 
 ## Back-office screens (WP-54), added 2026-11-28
 
@@ -192,10 +196,15 @@ Object; the Worker test covers it), images on the review page, a real login sign
 - 2026-11-28: the owner added the four secrets; `infra` planned and applied (D1 `kyc` in the EU,
   R2, Queues, Turnstile), then `deploy` migrated D1, deployed the Worker and passed the
   `/healthz` smoke test. `https://kyc.2earl.com/console/client.json` is served.
+- Login registration: a ready change for `2earl/login` (KYC entry in `src/services.ts` with the
+  eight `kyc:` scopes, `KYC_RESOURCE`, binding `KYC_EVENTS` to this Worker's `AccountEvents`,
+  tests updated; login's 412 tests pass with it) was handed to the owner as a patch. Order: deploy
+  KYC first (the entrypoint must exist), then login. The owner has registered
+  `https://kyc.2earl.com/console/client.json` in login's app list.
 - Still open: the repository variable `BOOTSTRAP_STAFF` is not set, so nobody can open `/admin`
   yet (set it, then rerun `deploy`). The `production` environment has no required reviewer, so
   `infra` apply and `deploy` run without an approval step. Login does not yet know the resource
-  `https://kyc.2earl.com`, the scope `kyc.console` or the console client, so sign-in and API
+  `https://kyc.2earl.com`, the scope `kyc:console` or the console client, so sign-in and API
   tokens cannot work yet.
 
 ## Process deviation (2026-11-28)

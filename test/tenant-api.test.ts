@@ -37,7 +37,7 @@ describe('tenant API (WP-07/08)', () => {
 
   it('enforces scopes', async () => {
     const t = await seedTenant();
-    const r = await post('/v1/sessions', bearer(t.client, ['kyc.sessions:read']), {
+    const r = await post('/v1/sessions', bearer(t.client, ['kyc:sessions.read']), {
       subject_ref: 'u1',
     });
     expect(r.status).toBe(403);

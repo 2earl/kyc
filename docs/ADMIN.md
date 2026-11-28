@@ -133,7 +133,7 @@ belgesi, vergi levhası.
    review with `SUPP_DOC_MISSING`. The decision rule then runs again. A
    workflow that requires documents can never be approved without that `pass`, not even by a
    reviewer (it is a server-required check).
-6. The customer reads findings with `GET /v1/sessions/:id/documents` (scope `kyc.identity:read`).
+6. The customer reads findings with `GET /v1/sessions/:id/documents` (scope `kyc:identity.read`).
    Findings are never in webhooks or lists.
 
 We verify authenticity and ownership. We do not judge suitability: a criminal record that is

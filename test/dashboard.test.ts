@@ -21,7 +21,7 @@ function jar(res: Response): string {
 async function signIn(user: string, area: 'staff' | 'tenant') {
   const r1 = await call(`/console/login?area=${area}&next=/console`);
   const state = new URL(r1.headers.get('location') ?? '').searchParams.get('state') ?? '';
-  const code = encodeURIComponent(`c:${user}:kyc.console,aal2`);
+  const code = encodeURIComponent(`c:${user}:kyc:console,aal2`);
   const r2 = await call(
     `/console/callback?code=${code}&state=${state}&iss=${encodeURIComponent(ISS)}`,
     { headers: { cookie: jar(r1) } },
@@ -108,9 +108,9 @@ describe('customer dashboard API (WP-55)', () => {
 
   it('maps roles to scopes; a browser never gets identity, evidence or session creation', async () => {
     for (const scopes of Object.values(ROLE_SCOPES)) {
-      expect(scopes).not.toContain('kyc.identity:read');
-      expect(scopes).not.toContain('kyc.evidence:read');
-      expect(scopes).not.toContain('kyc.sessions:write');
+      expect(scopes).not.toContain('kyc:identity.read');
+      expect(scopes).not.toContain('kyc:evidence.read');
+      expect(scopes).not.toContain('kyc:sessions.write');
     }
     const { tenant, workflow } = await seedTenant();
     const id = await seedSession(tenant, workflow, 'approved', 'approved', 300);

@@ -189,22 +189,22 @@ export interface WebhookEvent {
 }
 
 export type Scope =
-  | 'kyc.sessions:write'
-  | 'kyc.sessions:read'
-  | 'kyc.identity:read'
-  | 'kyc.evidence:read'
-  | 'kyc.data:delete'
-  | 'kyc.config:write'
-  | 'kyc.usage:read';
+  | 'kyc:sessions.write'
+  | 'kyc:sessions.read'
+  | 'kyc:identity.read'
+  | 'kyc:evidence.read'
+  | 'kyc:data.delete'
+  | 'kyc:config.write'
+  | 'kyc:usage.read';
 
 export const SCOPES: readonly Scope[] = [
-  'kyc.sessions:write',
-  'kyc.sessions:read',
-  'kyc.identity:read',
-  'kyc.evidence:read',
-  'kyc.data:delete',
-  'kyc.config:write',
-  'kyc.usage:read',
+  'kyc:sessions.write',
+  'kyc:sessions.read',
+  'kyc:identity.read',
+  'kyc:evidence.read',
+  'kyc:data.delete',
+  'kyc:config.write',
+  'kyc:usage.read',
 ];
 
 export type Role = 'owner' | 'admin' | 'reviewer' | 'developer' | 'auditor';

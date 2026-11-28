@@ -113,7 +113,7 @@ export function checkReturnUrl(url: string, allowed: string[]): void {
 
 export const sessions = new Hono<AppEnv>();
 
-sessions.post('/', requireScope('kyc.sessions:write'), async (c) => {
+sessions.post('/', requireScope('kyc:sessions.write'), async (c) => {
   const tenantId = c.get('tenantId');
   const idemKey = c.req.header('idempotency-key') ?? null;
   if (idemKey !== null && !/^[\x21-\x7e]{8,128}$/.test(idemKey))
@@ -247,13 +247,13 @@ sessions.post('/', requireScope('kyc.sessions:write'), async (c) => {
   return new Response(body, { status: 201, headers: { 'content-type': 'application/json' } });
 });
 
-sessions.get('/:id', requireScope('kyc.sessions:read'), async (c) => {
+sessions.get('/:id', requireScope('kyc:sessions.read'), async (c) => {
   const loaded = await loadSession(c.env.DB, c.get('tenantId'), c.req.param('id'));
   if (!loaded) return problem(c, 404, 'not_found');
   return c.json(toResource(loaded.row, loaded.checks));
 });
 
-sessions.get('/', requireScope('kyc.sessions:read'), async (c) => {
+sessions.get('/', requireScope('kyc:sessions.read'), async (c) => {
   const q = c.req.query();
   const where = ['tenant_id = ?1'];
   const args: (string | number)[] = [c.get('tenantId')];
@@ -287,7 +287,7 @@ sessions.get('/', requireScope('kyc.sessions:read'), async (c) => {
   });
 });
 
-sessions.post('/:id/cancel', requireScope('kyc.sessions:write'), async (c) => {
+sessions.post('/:id/cancel', requireScope('kyc:sessions.write'), async (c) => {
   const tenantId = c.get('tenantId');
   const loaded = await loadSession(c.env.DB, tenantId, c.req.param('id'));
   if (!loaded) return problem(c, 404, 'not_found');

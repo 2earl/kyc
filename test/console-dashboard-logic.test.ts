@@ -26,9 +26,9 @@ describe('customer dashboard (WP-55)', () => {
   it('shows a tab only when the role has what the API checks behind it', () => {
     for (const [role, scopes] of Object.entries(ROLE_SCOPES) as [Role, readonly string[]][]) {
       const tabs = dashTabs(role);
-      expect(tabs.includes('workflows')).toBe(scopes.includes('kyc.config:write'));
-      expect(tabs.includes('developers')).toBe(scopes.includes('kyc.config:write'));
-      expect(tabs.includes('plan')).toBe(scopes.includes('kyc.usage:read'));
+      expect(tabs.includes('workflows')).toBe(scopes.includes('kyc:config.write'));
+      expect(tabs.includes('developers')).toBe(scopes.includes('kyc:config.write'));
+      expect(tabs.includes('plan')).toBe(scopes.includes('kyc:usage.read'));
       // src/api/review.ts: requireRole('reviewer', 'admin', 'owner')
       expect(tabs.includes('reviews')).toBe(['reviewer', 'admin', 'owner'].includes(role));
     }

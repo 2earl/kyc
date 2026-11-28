@@ -25,7 +25,7 @@ function jar(res: Response): string {
 async function signIn(
   user: string,
   area: 'staff' | 'tenant',
-  scopes = 'kyc.console,aal2',
+  scopes = 'kyc:console,aal2',
   next?: string,
 ) {
   const r1 = await call(
@@ -99,7 +99,7 @@ describe('console sign-in (WP-52)', () => {
   it('signs staff in with a second factor and lets the cookie reach staff routes', async () => {
     const name = `s${rnd()}`;
     await seedStaff(name, ['platform_admin']);
-    const s = await signIn(name, 'staff', 'kyc.console,aal2', '/admin/v1/staff');
+    const s = await signIn(name, 'staff', 'kyc:console,aal2', '/admin/v1/staff');
     expect(s.r2.status).toBe(302);
     expect(s.r2.headers.get('location')).toBe('/admin/v1/staff');
     const set = s.r2.headers.getSetCookie().join('\n');
@@ -144,7 +144,7 @@ describe('console sign-in (WP-52)', () => {
   it('refuses a staff sign-in without a fresh second factor', async () => {
     const name = `s${rnd()}`;
     await seedStaff(name, ['platform_admin']);
-    const s = await signIn(name, 'staff', 'kyc.console');
+    const s = await signIn(name, 'staff', 'kyc:console');
     expect(s.r2.status).toBe(403);
     expect(await typeOf(s.r2)).toBe('second_factor_required');
     expect(s.cookie).not.toContain('kyc_session');
@@ -164,7 +164,7 @@ describe('console sign-in (WP-52)', () => {
     )
       .bind(tenant, `user_${name}`)
       .run();
-    const s = await signIn(name, 'tenant', 'kyc.console');
+    const s = await signIn(name, 'tenant', 'kyc:console');
     expect(s.r2.status).toBe(302);
     const me = (await (await call('/console/me', { headers: { cookie: s.cookie } })).json()) as {
       area: string;
@@ -182,7 +182,7 @@ describe('console sign-in (WP-52)', () => {
   it('rejects a wrong state, a wrong issuer, no cookie, a refusal and a bad code', async () => {
     const r1 = await call('/console/login');
     const state = new URL(r1.headers.get('location') ?? '').searchParams.get('state') ?? '';
-    const code = encodeURIComponent('c:x:kyc.console');
+    const code = encodeURIComponent('c:x:kyc:console');
     const cb = (qs: string, cookie: string) =>
       call(`/console/callback?${qs}`, { headers: { cookie } });
 
@@ -206,7 +206,7 @@ describe('console sign-in (WP-52)', () => {
       await typeOf(await cb(`code=bogus&state=${state}&iss=${encodeURIComponent(ISS)}`, jar(r1))),
     ).toBe('sign_in_failed');
     // A token that lacks the console scope is not a console sign-in.
-    const s = await signIn('x1', 'tenant', 'kyc.sessions:read');
+    const s = await signIn('x1', 'tenant', 'kyc:sessions.read');
     expect(await typeOf(s.r2)).toBe('sign_in_failed');
   });
 

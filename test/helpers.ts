@@ -99,13 +99,13 @@ export async function seedTenant(
 }
 
 export const ALL_SCOPES = [
-  'kyc.sessions:write',
-  'kyc.sessions:read',
-  'kyc.identity:read',
-  'kyc.evidence:read',
-  'kyc.data:delete',
-  'kyc.config:write',
-  'kyc.usage:read',
+  'kyc:sessions.write',
+  'kyc:sessions.read',
+  'kyc:identity.read',
+  'kyc:evidence.read',
+  'kyc:data.delete',
+  'kyc:config.write',
+  'kyc:usage.read',
 ];
 export const bearer = (client: string, scopes: string[] = ALL_SCOPES) => ({
   authorization: `Bearer t:${client}:${scopes.join(',')}`,

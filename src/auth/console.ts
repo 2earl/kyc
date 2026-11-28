@@ -16,7 +16,7 @@ import { type Area, createSession, csrfOk, destroySession, isUnsafe, readSession
  * Registration needed in login (STATUS.md): resource `RESOURCE` with scope CONSOLE_SCOPE, and
  * the console client allowed for it.
  */
-export const CONSOLE_SCOPE = 'kyc.console';
+export const CONSOLE_SCOPE = 'kyc:console';
 /** A staff sign-in must show a second factor verified this recently. */
 export const AAL2_FRESH_S = 300;
 const LOGIN_COOKIE = 'kyc_login'; // __Host-kyc_login: state + PKCE verifier, ten minutes

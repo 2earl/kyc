@@ -13,7 +13,7 @@ mixed with live ones (`GET /v1/usage` groups by mode).
 
 ```
 POST https://kyc.2earl.com/v1/sessions
-Authorization: Bearer <login access token with kyc.sessions:write>
+Authorization: Bearer <login access token with kyc:sessions.write>
 Idempotency-Key: <8-128 printable characters, unique per attempt>
 
 { "subject_ref": "sandbox_approve", "return_url": "https://app.example.com/done" }
@@ -36,7 +36,7 @@ call, see CONTRACTS §7.2). Live sessions answer 403 to this call.
 
 ## 3. Receive the webhook
 
-Create an endpoint once (`POST /v1/webhook-endpoints`, scope `kyc.config:write`; https, port
+Create an endpoint once (`POST /v1/webhook-endpoints`, scope `kyc:config.write`; https, port
 443, a real DNS name). The response shows the signing secret once.
 
 Each delivery is `POST` JSON with the header `X-2earl-Signature: t=<unix>,v1=<hex>`. The
@@ -55,7 +55,7 @@ const ok = await verifyWebhook({
 
 Answer 2xx quickly. Anything else is retried with growing delays (30 s × 4ⁿ, capped at 24 h,
 8 attempts). Deliveries can repeat: de-duplicate on `event.id`. The body never contains
-identity fields; fetch them with `GET /v1/sessions/:id/identity` (scope `kyc.identity:read`).
+identity fields; fetch them with `GET /v1/sessions/:id/identity` (scope `kyc:identity.read`).
 
 ## 4. Verify the attestation
 

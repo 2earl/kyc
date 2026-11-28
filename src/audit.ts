@@ -69,7 +69,8 @@ export type AuditAction =
   | 'backoffice.task_claimed'
   | 'backoffice.identity_viewed'
   | 'backoffice.file_viewed'
-  | 'backoffice.review_decided';
+  | 'backoffice.review_decided'
+  | 'account.deleted';
 
 const GENESIS = '0'.repeat(64);
 

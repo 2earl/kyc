@@ -16,11 +16,11 @@ import { usage, workflows } from './workflows';
  * (which checks the role itself) or through their own integration, not through lists.
  */
 export const ROLE_SCOPES: Record<Role, readonly Scope[]> = {
-  owner: ['kyc.sessions:read', 'kyc.config:write', 'kyc.usage:read', 'kyc.data:delete'],
-  admin: ['kyc.sessions:read', 'kyc.config:write', 'kyc.usage:read', 'kyc.data:delete'],
-  developer: ['kyc.sessions:read', 'kyc.config:write', 'kyc.usage:read'],
-  reviewer: ['kyc.sessions:read'],
-  auditor: ['kyc.sessions:read', 'kyc.usage:read'],
+  owner: ['kyc:sessions.read', 'kyc:config.write', 'kyc:usage.read', 'kyc:data.delete'],
+  admin: ['kyc:sessions.read', 'kyc:config.write', 'kyc:usage.read', 'kyc:data.delete'],
+  developer: ['kyc:sessions.read', 'kyc:config.write', 'kyc:usage.read'],
+  reviewer: ['kyc:sessions.read'],
+  auditor: ['kyc:sessions.read', 'kyc:usage.read'],
 };
 
 const TENANT = /^[a-z0-9][a-z0-9_-]{2,63}$/;
@@ -58,8 +58,8 @@ const DAY = 86400;
 
 /** Numbers for the overview: the last 30 days, no personal data. */
 dashboard.get('/overview', async (c) => {
-  if (!c.get('scopes').includes('kyc.sessions:read'))
-    return problem(c, 403, 'insufficient_scope', 'kyc.sessions:read');
+  if (!c.get('scopes').includes('kyc:sessions.read'))
+    return problem(c, 403, 'insufficient_scope', 'kyc:sessions.read');
   const tenantId = c.get('tenantId');
   const since = systemClock.now() - 30 * DAY;
   const [states, decisions, times, open] = await c.env.DB.batch([
