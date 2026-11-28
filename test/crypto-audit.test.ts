@@ -52,7 +52,8 @@ describe('crypto (WP-05)', () => {
     const jpeg = Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4]);
     const blob = await encryptEvidence(raw, aad, jpeg);
     expect(blob[0]).toBe(1);
-    expect(blob[13]).not.toBe(0xff);
+    // The image is not there in the clear (one random byte may well be 0xff; all eight won't be).
+    expect(Array.from(blob.slice(13, 13 + jpeg.length))).not.toEqual(Array.from(jpeg));
     expect(await decryptEvidence(raw, aad, blob)).toEqual(jpeg);
     expect(
       await decryptEvidence(await ring.openSessionKey('t1', 'ses_a', wrapped), aad, blob),
