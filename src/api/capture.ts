@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { systemClock, todayUtc } from '../adapters/system';
-import { appendAudit, safeId } from '../audit';
+import { appendAudit, safeId, safeToken } from '../audit';
 import { requireCapture } from '../capture/auth';
 import type { ChallengeSubmission, ReasonCode, TraceSample } from '../contracts';
 import { Keyring, sha256Hex } from '../crypto';
@@ -761,6 +761,32 @@ capture.post('/cannot', async (c) => {
     });
   }
   return c.json({ state: r.state });
+});
+
+/**
+ * What broke in the person's browser (CCR-17): the step and an error code, logged, never stored.
+ * Codes only: the client sends no error text, and anything that is not a short code is refused,
+ * so nothing about the person can reach a log line this way.
+ */
+const DIAG_WHERE = new Set(['capture', 'camera', 'liveness', 'card', 'documents']);
+capture.post('/diagnostics', (c) => {
+  const b = json({ body: c.get('body') });
+  const code = (v: unknown) => typeof v === 'string' && /^[a-z0-9_]{1,48}$/.test(v);
+  if (
+    !isObject(b) ||
+    typeof b.where !== 'string' ||
+    !DIAG_WHERE.has(b.where) ||
+    !code(b.code) ||
+    !code(b.browser)
+  )
+    return problem(c, 422, 'invalid_field');
+  log('warn', 'capture_client_error', {
+    session: safeId(c.get('sessionId')),
+    where: safeToken(b.where),
+    code: safeToken(b.code as string),
+    browser: safeToken(b.browser as string),
+  });
+  return c.json({ ok: true });
 });
 
 /** Test and integration path: no camera. Only sessions made with a sandbox client, only magic subjects. */

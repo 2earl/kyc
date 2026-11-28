@@ -9,12 +9,11 @@
 // Standalone: `node e2e/capture.e2e.mjs` after `pnpm client:build`. Shots in e2e/.shots/capture-*.
 import { chromium } from 'playwright-core';
 import { createServer } from 'node:http';
-import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 
 const ROOT = 'public';
-const withModels =
-  existsSync('public/capture/models') && readdirSync('public/capture/models').length >= 2;
+const withModels = existsSync('public/capture/models/face_landmarker.f16.v1.task');
 // The CSP the Worker sends (src/pages.ts CAPTURE_CSP), read from the source so they cannot drift.
 const pagesSrc = readFileSync('src/pages.ts', 'utf8');
 const cspBlock = pagesSrc.slice(
@@ -74,7 +73,12 @@ async function run({ name, viewport, locale, sessionLocale, scheme }) {
   const page = await ctx.newPage();
   page.on('pageerror', (e) => problems.push(`${name}: page error ${e.message}`));
   page.on('console', (m) => {
-    if (m.type() === 'error' && /Content Security Policy|Refused/.test(m.text()))
+    // MediaPipe's usage metrics to Google are refused by the CSP on purpose; anything else is not.
+    if (
+      m.type() === 'error' &&
+      /Content Security Policy|Refused/.test(m.text()) &&
+      !m.text().includes('odml.pa.googleapis.com')
+    )
       problems.push(`${name}: ${m.text()}`);
   });
   await page.route('https://challenges.cloudflare.com/**', (r) =>

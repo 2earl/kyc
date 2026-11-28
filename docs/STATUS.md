@@ -241,6 +241,37 @@ Verified: Worker flow tests (`test/client-flow.test.ts`, 5 new), pose tests (`te
 `e2e/capture.e2e.mjs` in headless Chrome under the real CSP (phone TR light, desktop EN dark).
 Not verified: a real face on a real phone (angles, thresholds, GPU delegate); iOS Safari.
 
+## Capture app: second live failure (2026-11-28, later)
+
+Owner: after the deploy the camera step still "ended as failure". The live session stayed in
+`liveness` with a challenge issued and nothing judged. The browser error itself was not
+reachable, so the face check was rebuilt to be tested end to end:
+
+- `e2e/liveness.e2e.mjs`: the real Worker, the real models and a **synthetic person** (MediaPipe's
+  canonical face mesh, `e2e/fixtures`, drawn on a canvas that replaces the camera and moves as
+  the screen asks). Turns and looks up/down are accepted by the server on the first try; blink
+  and smile are not drawable, so the synthetic person takes "I can't do this" for those.
+- Found with it [Kesin]: a straight face reads ~6° of pitch, so an absolute neutral band either
+  never let people start or failed them at the server's neutral rule. Angles are now measured
+  from the person's own held pose (`relativeTo`), and the hold requires stillness, not an angle.
+- Found with it [Kesin]: the landmark-geometry sign rule flipped near zero and made jumps of up to
+  13° between samples. MediaPipe's matrix sign was checked on the synthetic face (left turn
+  `r(0,2) > 0`, look up `r(1,2) > 0`) and is used as is; the matrices are pinned in
+  `test/pose.test.ts`.
+- The hand model loads separately: it is needed for one challenge at most and no longer fails
+  or delays the face check.
+- A GPU that fails during inference is replaced by the CPU once; any other camera or model error
+  now goes to the camera-free route (card photos, review), never to the error screen.
+- CCR-17 (implemented): `POST /c/v1/diagnostics` takes the step and an error code (never text) and
+  logs `capture_client_error`. The next field failure names its step and cause in the Worker log.
+- MediaPipe 1.2.x sends usage metrics to `odml.pa.googleapis.com` every minute; the capture CSP
+  refuses it, on purpose (no third party). Only a console line results.
+
+Measured in headless Chrome (CPU only): ~6 samples a second. `min_samples_between` (5) is a
+sample count, so a quick movement on a slow phone can fail as `LIVENESS_DISCONTINUOUS`; a
+time-based rule is proposed for WP-32 (calibration), not changed here. Not verified: a real face
+on a real phone; blink and smile on a real face.
+
 ## Console sign-in (WP-52), added 2026-11-28
 
 - Flow: `GET /console/login?area=staff|tenant&next=/path` → login `/authorize` (PKCE S256,

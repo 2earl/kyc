@@ -24,10 +24,22 @@ export const CLIENT_POLICY: LivenessPolicy = {
   smile_on: DEFAULT_POLICY.liveness.smile_on + 0.08,
   gesture_hold_ms: DEFAULT_POLICY.liveness.gesture_hold_ms + 250,
 };
-/** Straight enough to start: inside the server's neutral band with room to spare. */
-export const NEUTRAL_DEG = DEFAULT_POLICY.liveness.neutral_max_deg - 3;
+/**
+ * Roughly facing the camera. The server's neutral band is checked on angles relative to the
+ * person's own held pose (`relativeTo`), because a face looking "straight" at a phone held below
+ * it reads several degrees of pitch: an absolute band failed people who did nothing wrong.
+ */
+export const FRONTAL_YAW_DEG = 12;
+export const FRONTAL_PITCH_DEG = 18;
+/** Held still: the pose may wander this much during the hold. */
+export const STILL_SPREAD_DEG = 4;
 
-/** Head angles from MediaPipe's 4x4 facial transformation matrix (column-major), unsigned use. */
+/**
+ * Head angles from MediaPipe's 4x4 facial transformation matrix (column-major). Signs as the
+ * contract wants them: positive yaw is the person's left, positive pitch is up. Checked on the
+ * canonical face mesh turned by known angles in a real MediaPipe run (e2e/liveness.e2e.mjs): a
+ * turn to the left gives r(0,2) > 0, looking up gives r(1,2) > 0.
+ */
 export function anglesFrom(m: ArrayLike<number>): { yaw: number; pitch: number; roll: number } {
   const r = (row: number, col: number) => m[col * 4 + row] ?? 0;
   const pitch = deg(Math.asin(Math.max(-1, Math.min(1, r(1, 2)))));
@@ -36,45 +48,20 @@ export function anglesFrom(m: ArrayLike<number>): { yaw: number; pitch: number; 
   return { yaw, pitch, roll };
 }
 
-type Pt = { x: number; y: number };
-/**
- * Direction from the landmarks themselves, in the unmirrored frame the model sees. The person's
- * left is the image's right, so a nose moving right of the cheeks' midpoint is a turn to the
- * person's left (positive yaw in the contract). A nose moving up between forehead and chin is
- * looking up (positive pitch).
- */
-export function geometry(lm: readonly Pt[]): { gy: number; gp: number } {
-  const nose = lm[1];
-  const left = lm[234];
-  const right = lm[454];
-  const top = lm[10];
-  const chin = lm[152];
-  if (!nose || !left || !right || !top || !chin) return { gy: 0, gp: 0 };
-  const w = Math.abs(right.x - left.x) || 1;
-  const h = Math.abs(chin.y - top.y) || 1;
-  return { gy: (nose.x - (left.x + right.x) / 2) / w, gp: ((top.y + chin.y) / 2 - nose.y) / h };
-}
-
-/** Signed angles: the matrix gives the size, the geometry (against the neutral pose) the side. */
-export function signedAngles(
-  m: { yaw: number; pitch: number; roll: number },
-  g: { gy: number; gp: number },
-  base: { gy: number; gp: number },
+/** Angles against the person's neutral pose, measured while they held still. */
+export function relativeTo(
+  a: { yaw: number; pitch: number; roll: number },
+  base: { yaw: number; pitch: number },
 ) {
-  const side = (d: number) => (d >= 0 ? 1 : -1);
-  return {
-    yaw: Math.abs(m.yaw) * side(g.gy - base.gy),
-    pitch: Math.abs(m.pitch) * side(g.gp - base.gp),
-    roll: m.roll,
-  };
+  return { yaw: a.yaw - base.yaw, pitch: a.pitch - base.pitch, roll: a.roll };
 }
 
 /** What keeps a face from being ready, in the order a person should fix it. */
 export function alignIssue(s: {
   faces: number;
   box: [number, number, number, number];
-  absYaw: number;
-  absPitch: number;
+  yaw: number;
+  pitch: number;
 }): FaceIssue {
   if (s.faces === 0) return 'no_face';
   if (s.faces > 1) return 'many_faces';
@@ -84,8 +71,17 @@ export function alignIssue(s: {
   const cx = x + w / 2;
   const cy = y + h / 2;
   if (Math.abs(cx - 0.5) > 0.14 || Math.abs(cy - 0.47) > 0.16) return 'off_centre';
-  if (s.absYaw > NEUTRAL_DEG || s.absPitch > NEUTRAL_DEG) return 'not_straight';
+  if (Math.abs(s.yaw) > FRONTAL_YAW_DEG || Math.abs(s.pitch) > FRONTAL_PITCH_DEG)
+    return 'not_straight';
   return null;
+}
+
+/** Whether a run of poses is still enough to be someone's neutral pose. */
+export function heldStill(poses: readonly { yaw: number; pitch: number }[]): boolean {
+  if (poses.length === 0) return false;
+  const spread = (k: 'yaw' | 'pitch') =>
+    Math.max(...poses.map((p) => p[k])) - Math.min(...poses.map((p) => p[k]));
+  return spread('yaw') <= STILL_SPREAD_DEG && spread('pitch') <= STILL_SPREAD_DEG;
 }
 
 /** 0..1 for the progress ring: how much of the asked movement the person has made. */
