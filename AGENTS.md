@@ -24,7 +24,7 @@ memory. The documents are the memory. Follow these rules exactly.
   `crypto.getRandomValues` (take a clock and a random source as arguments). This is what makes an
   on-premises build possible later; it is not optional.
 - Every decision the server makes about a person is made on the server from data the server
-  holds. Anything the browser computes is a *claim*, stored with `source: 'client'`.
+  holds. Anything the browser computes is a _claim_, stored with `source: 'client'`.
   Never let a client-supplied score decide `approved` on its own.
 - Personal data never goes into logs, error messages, URLs, analytics or test snapshots. Test
   fixtures use synthetic people and synthetic ID numbers that pass the check digits

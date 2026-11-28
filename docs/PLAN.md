@@ -57,43 +57,43 @@ server) → ID card back and front → data extraction and consistency checks �
 
 ## 3. Decisions taken (change only by editing this table)
 
-| #   | Decision                                                                                                   |
-| --- | ---------------------------------------------------------------------------------------------------------- |
-| D1  | Repo `2earl/kyc`, public to read, proprietary. One Worker `kyc`, one Durable Object class, D1, R2.          |
-| D2  | Same stack and conventions as `2earl/login` (Hono, jose, pnpm, Vitest, Terraform, production only).         |
-| D3  | Tenants are login organizations. API auth is OAuth 2 access tokens from `login.2earl.com`; KYC is a resource server. Console sign-in is OIDC with login. No separate user database. |
-| D4  | Assurance levels AL1–AL4 are part of every result (DESIGN §2). v1 ships AL1.                                |
-| D5  | Vision runs in the browser; the server issues challenges, checks protocol integrity, stores evidence, decides. Client scores are claims. |
-| D6  | Verification logic sits behind ports (`Verifier`, `Registry`, `Store`, `Blobs`); `src/domain` is portable.  |
-| D7  | v1 document: new-type T.C. Kimlik Kartı only. Passport, driving licence, residence permit are later adapters.|
-| D8  | v1 AL1 policy default: nothing is auto-approved; a clean session goes to `review` with a one-click approve. Tenants may switch on auto-approve per workflow, with the risk stated in the console. |
+| #   | Decision                                                                                                                                                                                                                               |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| D1  | Repo `2earl/kyc`, public to read, proprietary. One Worker `kyc`, one Durable Object class, D1, R2.                                                                                                                                     |
+| D2  | Same stack and conventions as `2earl/login` (Hono, jose, pnpm, Vitest, Terraform, production only).                                                                                                                                    |
+| D3  | Tenants are login organizations. API auth is OAuth 2 access tokens from `login.2earl.com`; KYC is a resource server. Console sign-in is OIDC with login. No separate user database.                                                    |
+| D4  | Assurance levels AL1–AL4 are part of every result (DESIGN §2). v1 ships AL1.                                                                                                                                                           |
+| D5  | Vision runs in the browser; the server issues challenges, checks protocol integrity, stores evidence, decides. Client scores are claims.                                                                                               |
+| D6  | Verification logic sits behind ports (`Verifier`, `Registry`, `Store`, `Blobs`); `src/domain` is portable.                                                                                                                             |
+| D7  | v1 document: new-type T.C. Kimlik Kartı only. Passport, driving licence, residence permit are later adapters.                                                                                                                          |
+| D8  | v1 AL1 policy default: nothing is auto-approved; a clean session goes to `review` with a one-click approve. Tenants may switch on auto-approve per workflow, with the risk stated in the console.                                      |
 | D9  | Evidence is encrypted per tenant before it reaches R2; identity fields are sealed in D1; the ID number is stored as a keyed hash plus a sealed value. Default evidence retention 30 days, configurable, zero-retention mode available. |
-| D10 | Results are delivered as a signed JWS attestation as well as JSON, so tenants can keep proof without keeping biometrics. |
-| D11 | No staging environment. A tenant-level **sandbox mode** (test credentials, deterministic outcomes, no real data) replaces it and is also a product feature. |
-| D12 | Usage is metered per tenant from the first session (table `usage_events`); billing integration waits, as already decided for 2earl. |
-| D13 | Models are self-hosted from R2 behind the Worker with pinned hashes; no third-party CDN at run time.         |
+| D10 | Results are delivered as a signed JWS attestation as well as JSON, so tenants can keep proof without keeping biometrics.                                                                                                               |
+| D11 | No staging environment. A tenant-level **sandbox mode** (test credentials, deterministic outcomes, no real data) replaces it and is also a product feature.                                                                            |
+| D12 | Usage is metered per tenant from the first session (table `usage_events`); billing integration waits, as already decided for 2earl.                                                                                                    |
+| D13 | Models are self-hosted from R2 behind the Worker with pinned hashes; no third-party CDN at run time.                                                                                                                                   |
 
 ## 4. Open questions for the owner
 
-| #  | Question                                                                                                   | Blocks        |
-| -- | ---------------------------------------------------------------------------------------------------------- | ------------- |
-| Q1 | Is "free tier" a hard rule (no paid compute ever) or "no new cost for now"? If the account's existing Workers Paid may be used, AL2 (server-side verification inside the Worker) becomes a Phase 5 option at no new fixed cost. | Phase 5       |
-| Q2 | Public repo: detection thresholds and risk rules would be readable by attackers. The plan keeps them in configuration, not in the repo. Is a private repo for this one service acceptable instead (the org already has private repos)? | none; advisable before launch |
-| Q3 | Who reviews? AL1 needs human reviewers. For Emanet that is 2earl staff. For outside tenants: their own staff (default in this plan), or a 2earl-run review service (a different business)? | WP-22         |
-| Q4 | Which legal entity is the processor: Ferhat as an individual in Germany (as for login), or the Turkish company that runs Emanet? This decides KVKK/GDPR roles and the transfer mechanism. | launch        |
-| Q5 | Is Emanet Saha a native app or a web app? NFC (AL3) needs native. If Saha stays web, AL3 means a separate small "2earl Kimlik" app. | Phase 5       |
-| Q6 | KPS access: will the Turkish company apply for it? Without it there is no registry check at all.            | AL4           |
+| #   | Question                                                                                                                                                                                                                               | Blocks                        |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------- |
+| Q1  | Is "free tier" a hard rule (no paid compute ever) or "no new cost for now"? If the account's existing Workers Paid may be used, AL2 (server-side verification inside the Worker) becomes a Phase 5 option at no new fixed cost.        | Phase 5                       |
+| Q2  | Public repo: detection thresholds and risk rules would be readable by attackers. The plan keeps them in configuration, not in the repo. Is a private repo for this one service acceptable instead (the org already has private repos)? | none; advisable before launch |
+| Q3  | Who reviews? AL1 needs human reviewers. For Emanet that is 2earl staff. For outside tenants: their own staff (default in this plan), or a 2earl-run review service (a different business)?                                             | WP-22                         |
+| Q4  | Which legal entity is the processor: Ferhat as an individual in Germany (as for login), or the Turkish company that runs Emanet? This decides KVKK/GDPR roles and the transfer mechanism.                                              | launch                        |
+| Q5  | Is Emanet Saha a native app or a web app? NFC (AL3) needs native. If Saha stays web, AL3 means a separate small "2earl Kimlik" app.                                                                                                    | Phase 5                       |
+| Q6  | KPS access: will the Turkish company apply for it? Without it there is no registry check at all.                                                                                                                                       | AL4                           |
 
 ## 5. Phases
 
-| Phase | Outcome                                                                                     | Work packages | Free plan |
-| ----- | ------------------------------------------------------------------------------------------- | ------------- | --------- |
-| 0     | Repo, CI, infra, contracts as code. Deployable empty Worker at kyc.2earl.com.               | WP-01 … WP-04 | yes       |
-| 1     | Server core: sessions, state machine, challenges, evidence, audit, results, webhooks.       | WP-05 … WP-13 | yes       |
-| 2     | Capture client: consent, camera, liveness, gestures, document, MRZ, face match.             | WP-14 … WP-21 | yes       |
-| 3     | Decision engine, review console, tenant console, sandbox.                                   | WP-22 … WP-25 | yes       |
-| 4     | Hardening and launch: retention, abuse limits, observability, e2e, security review, legal, Emanet integration, calibration. | WP-26 … WP-33 | yes |
-| 5     | Beyond AL1 (each needs a decision first): server-side verification (AL2), NFC app (AL3), registry and agent video (AL4), on-premises packaging, billing. | WP-40 … WP-45 | no  |
+| Phase | Outcome                                                                                                                                                  | Work packages | Free plan |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | --------- |
+| 0     | Repo, CI, infra, contracts as code. Deployable empty Worker at kyc.2earl.com.                                                                            | WP-01 … WP-04 | yes       |
+| 1     | Server core: sessions, state machine, challenges, evidence, audit, results, webhooks.                                                                    | WP-05 … WP-13 | yes       |
+| 2     | Capture client: consent, camera, liveness, gestures, document, MRZ, face match.                                                                          | WP-14 … WP-21 | yes       |
+| 3     | Decision engine, review console, tenant console, sandbox.                                                                                                | WP-22 … WP-25 | yes       |
+| 4     | Hardening and launch: retention, abuse limits, observability, e2e, security review, legal, Emanet integration, calibration.                              | WP-26 … WP-33 | yes       |
+| 5     | Beyond AL1 (each needs a decision first): server-side verification (AL2), NFC app (AL3), registry and agent video (AL4), on-premises packaging, billing. | WP-40 … WP-45 | no        |
 
 Phases 1 and 2 can run in parallel after Phase 0. Dependencies per work package are in
 ROADMAP.md.

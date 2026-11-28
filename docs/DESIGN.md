@@ -7,11 +7,11 @@ why they are what they are. Confidence tags as in PLAN.md.
 
 **Who uses it**
 
-- *Tenant developer*: creates sessions by API, receives webhooks, verifies attestations.
-- *Person* (data subject): opens a link on their phone, gives consent, follows prompts.
-- *Reviewer*: decides sessions the machine could not; sees evidence; every view is logged.
-- *Tenant admin*: configures workflows, retention, webhooks, reviewers; reads usage.
-- *2earl staff*: onboards tenants, sees health and abuse signals, never sees evidence by default.
+- _Tenant developer_: creates sessions by API, receives webhooks, verifies attestations.
+- _Person_ (data subject): opens a link on their phone, gives consent, follows prompts.
+- _Reviewer_: decides sessions the machine could not; sees evidence; every view is logged.
+- _Tenant admin_: configures workflows, retention, webhooks, reviewers; reads usage.
+- _2earl staff_: onboards tenants, sees health and abuse signals, never sees evidence by default.
 
 **What a tenant integrates** (three calls and one webhook)
 
@@ -32,12 +32,12 @@ are stable and documented; a core that can be installed on-premises for regulate
 Every result carries `assurance_level`. A tenant picks the level a workflow requires; a session
 that cannot reach it ends in `review` or `declined`, never silently at a lower level.
 
-| Level | Name      | What is proven                                                                                         | Needs                                   |
-| ----- | --------- | ------------------------------------------------------------------------------------------------------ | --------------------------------------- |
-| AL1   | basic     | The session followed the live challenge protocol; the card data is internally consistent; client-side liveness, match and spoof scores are recorded as claims; a human reviewed the evidence (default). | Free plan. v1.                          |
-| AL2   | verified  | As AL1, and the server recomputed face match, liveness consistency and presentation-attack detection from the stored frames. | Server-side inference (paid compute).   |
-| AL3   | chip      | As AL2, and the card's chip was read; its data signature chains to the Turkish state's signing certificate; the live face matches the chip photo. | Native app with NFC; TR CSCA trust anchor. |
-| AL4   | regulated | As AL3, plus registry confirmation (KPS) and/or a recorded live video call with a trained agent.        | KPS contract; agent console; usually on-premises. |
+| Level | Name      | What is proven                                                                                                                                                                                          | Needs                                             |
+| ----- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| AL1   | basic     | The session followed the live challenge protocol; the card data is internally consistent; client-side liveness, match and spoof scores are recorded as claims; a human reviewed the evidence (default). | Free plan. v1.                                    |
+| AL2   | verified  | As AL1, and the server recomputed face match, liveness consistency and presentation-attack detection from the stored frames.                                                                            | Server-side inference (paid compute).             |
+| AL3   | chip      | As AL2, and the card's chip was read; its data signature chains to the Turkish state's signing certificate; the live face matches the chip photo.                                                       | Native app with NFC; TR CSCA trust anchor.        |
+| AL4   | regulated | As AL3, plus registry confirmation (KPS) and/or a recorded live video call with a trained agent.                                                                                                        | KPS contract; agent console; usually on-premises. |
 
 AL1 without human review exists as a workflow option (`review_policy: 'auto'`) and is labelled
 `AL1` with `reviewed: false`. The console tells the admin, in plain words, that a person with
@@ -163,7 +163,7 @@ by MediaPipe Face Landmarker and Gesture Recognizer in the page.
   frame stays under threshold (claim in AL1; recomputed in AL2).
 
 **What this does and does not prove.** The one-at-a-time nonce protocol proves the footage was
-produced *after* the server chose the challenge, which defeats recordings [Certain]. It does not
+produced _after_ the server chose the challenge, which defeats recordings [Certain]. It does not
 prove the camera is real: a virtual camera fed by a real-time deepfake can follow prompts. AL1
 answers that with human review of the key frames; AL2 adds server-side spoof detection; AL3
 makes it mostly irrelevant, because the attacker then also needs the victim's physical card.
@@ -205,16 +205,16 @@ overlap between genuine and impostor scores: three bands (`match`, `uncertain` �
 
 ## 7. Data, keys and retention
 
-| Data                               | Where          | Protection                                                        | Default life            |
-| ---------------------------------- | -------------- | ----------------------------------------------------------------- | ----------------------- |
-| Key frames, card images            | R2, EU         | AES-256-GCM, per-session data key wrapped by a per-tenant key     | 30 days after decision  |
-| Extracted identity fields          | D1             | sealed per field with the tenant key; never in logs               | same as evidence        |
-| ID number                          | D1             | keyed hash for lookup + sealed value                              | hash: tenant-configured |
-| Face embeddings                    | nowhere        | computed in the page, used, discarded; never sent in AL1           | none                    |
-| Traces (angles, timings)           | DO, then D1    | no biometric template; kept with the session                      | same as evidence        |
-| Decision, checks, reason codes     | D1             | tenant-scoped                                                     | tenant-configured, default 5 years |
-| Audit log                          | D1             | append-only hash chain; contains ids and hashes, never personal data | 10 years             |
-| Consent record                     | D1             | text version, time, session                                       | as decision             |
+| Data                           | Where       | Protection                                                           | Default life                       |
+| ------------------------------ | ----------- | -------------------------------------------------------------------- | ---------------------------------- |
+| Key frames, card images        | R2, EU      | AES-256-GCM, per-session data key wrapped by a per-tenant key        | 30 days after decision             |
+| Extracted identity fields      | D1          | sealed per field with the tenant key; never in logs                  | same as evidence                   |
+| ID number                      | D1          | keyed hash for lookup + sealed value                                 | hash: tenant-configured            |
+| Face embeddings                | nowhere     | computed in the page, used, discarded; never sent in AL1             | none                               |
+| Traces (angles, timings)       | DO, then D1 | no biometric template; kept with the session                         | same as evidence                   |
+| Decision, checks, reason codes | D1          | tenant-scoped                                                        | tenant-configured, default 5 years |
+| Audit log                      | D1          | append-only hash chain; contains ids and hashes, never personal data | 10 years                           |
+| Consent record                 | D1          | text version, time, session                                          | as decision                        |
 
 **Key hierarchy.** One master secret (`MASTER_KEY`, a Worker secret, versioned) → per-tenant key
 by HKDF(tenant id, purpose, version) → per-session data key, random, stored wrapped. Rotating
@@ -251,35 +251,35 @@ grant from that tenant's admin, logged on both sides.
 
 ## 9. Threat model (summary; WP-30 expands it into docs/THREAT_MODEL.md)
 
-| Attack                                         | AL1 answer                                                                 | Residual risk |
-| ---------------------------------------------- | -------------------------------------------------------------------------- | ------------- |
-| Printed photo, photo on a screen               | Cannot follow challenges; fails trace rules                                | low           |
-| Replayed video of the victim                   | Challenges are random and issued one at a time after the previous is done | low           |
-| Video of the victim doing every movement, switched live | Gesture set and order make the library large; timing; reviewer sees cuts | medium     |
-| Real-time face swap through a virtual camera   | Hand-beside-face gesture; virtual-camera signals; reviewer                 | **high without review**; AL2/AL3 lower it |
-| Modified client reporting perfect scores       | Scores are claims; server rules on traces; evidence always uploaded; default policy sends to review | medium; this is why D8 exists |
-| Stolen or borrowed genuine card + impostor face| Face match; reviewer                                                       | medium        |
-| Edited card image / forged card                | Check digits and front/back consistency catch sloppy edits only            | **high**; AL3 closes it |
-| Session link stolen                            | Capture token bound to a key held in the page; single device               | low           |
-| Enumeration / brute force of attempts          | Attempt caps per session, per subject, per IP; Turnstile                   | low           |
-| Tenant A reading tenant B                      | Tenant id in every key, row and object path; per-tenant keys; tests for it | low           |
-| Reviewer misuse                                | Watermark, per-view audit, no bulk access, four-eyes option                | medium        |
-| Webhook forgery / replay                       | Signed, timestamped, unique id                                             | low           |
-| Insider at 2earl / stolen DB or bucket         | Field sealing and evidence encryption; keys only in Worker secrets          | medium        |
+| Attack                                                  | AL1 answer                                                                                          | Residual risk                             |
+| ------------------------------------------------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Printed photo, photo on a screen                        | Cannot follow challenges; fails trace rules                                                         | low                                       |
+| Replayed video of the victim                            | Challenges are random and issued one at a time after the previous is done                           | low                                       |
+| Video of the victim doing every movement, switched live | Gesture set and order make the library large; timing; reviewer sees cuts                            | medium                                    |
+| Real-time face swap through a virtual camera            | Hand-beside-face gesture; virtual-camera signals; reviewer                                          | **high without review**; AL2/AL3 lower it |
+| Modified client reporting perfect scores                | Scores are claims; server rules on traces; evidence always uploaded; default policy sends to review | medium; this is why D8 exists             |
+| Stolen or borrowed genuine card + impostor face         | Face match; reviewer                                                                                | medium                                    |
+| Edited card image / forged card                         | Check digits and front/back consistency catch sloppy edits only                                     | **high**; AL3 closes it                   |
+| Session link stolen                                     | Capture token bound to a key held in the page; single device                                        | low                                       |
+| Enumeration / brute force of attempts                   | Attempt caps per session, per subject, per IP; Turnstile                                            | low                                       |
+| Tenant A reading tenant B                               | Tenant id in every key, row and object path; per-tenant keys; tests for it                          | low                                       |
+| Reviewer misuse                                         | Watermark, per-view audit, no bulk access, four-eyes option                                         | medium                                    |
+| Webhook forgery / replay                                | Signed, timestamped, unique id                                                                      | low                                       |
+| Insider at 2earl / stolen DB or bucket                  | Field sealing and evidence encryption; keys only in Worker secrets                                  | medium                                    |
 
 Honest summary: **AL1 with review is comparable to a person checking a photo of an ID and a
 short video. AL1 without review should not guard anything of value.**
 
 ## 10. Models and licences
 
-| Purpose               | Model                               | Licence     | Runs  | Size [Likely] |
-| --------------------- | ----------------------------------- | ----------- | ----- | ------------- |
-| Face landmarks, pose, blendshapes | MediaPipe Face Landmarker | Apache-2.0  | page  | ~4 MB         |
-| Hand gestures         | MediaPipe Gesture Recognizer        | Apache-2.0  | page  | ~8 MB         |
-| Face detect + align   | YuNet (OpenCV Zoo)                  | MIT         | page  | <1 MB         |
-| Face embedding        | SFace (OpenCV Zoo), quantised       | Apache-2.0  | page  | ~10 MB        |
-| MRZ OCR               | Tesseract.js + OCR-B/MRZ traineddata| Apache-2.0  | page  | ~5 MB         |
-| Spoof detection (later) | MiniFASNet (Silent-Face)          | Apache-2.0 [Likely; confirm in WP-40] | page/server | ~2 MB |
+| Purpose                           | Model                                | Licence                               | Runs        | Size [Likely] |
+| --------------------------------- | ------------------------------------ | ------------------------------------- | ----------- | ------------- |
+| Face landmarks, pose, blendshapes | MediaPipe Face Landmarker            | Apache-2.0                            | page        | ~4 MB         |
+| Hand gestures                     | MediaPipe Gesture Recognizer         | Apache-2.0                            | page        | ~8 MB         |
+| Face detect + align               | YuNet (OpenCV Zoo)                   | MIT                                   | page        | <1 MB         |
+| Face embedding                    | SFace (OpenCV Zoo), quantised        | Apache-2.0                            | page        | ~10 MB        |
+| MRZ OCR                           | Tesseract.js + OCR-B/MRZ traineddata | Apache-2.0                            | page        | ~5 MB         |
+| Spoof detection (later)           | MiniFASNet (Silent-Face)             | Apache-2.0 [Likely; confirm in WP-40] | page/server | ~2 MB         |
 
 Do not use InsightFace model packs (non-commercial). Every model file is listed with its
 SHA-256 and licence in `models/manifest.json`; the client refuses a file whose hash differs.

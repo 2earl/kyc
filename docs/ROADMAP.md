@@ -37,10 +37,11 @@ routes exist.
 ## Phase 0: foundations
 
 ### WP-01 Repository skeleton
+
 - **Read:** AGENTS.md; `2earl/login` root config files (copy them: `.editorconfig`, `.nvmrc`,
   `.prettierrc.json`, `eslint.config.js`, `tsconfig.json`, `pnpm-workspace.yaml`, CI workflows).
 - **Produce:** `package.json` (`@2earl/kyc`, scripts `dev build typecheck lint format test
-  test:e2e client:build`), `wrangler.jsonc` (name `kyc`, `workers_dev: false`, observability as
+test:e2e client:build`), `wrangler.jsonc` (name `kyc`, `workers_dev: false`, observability as
   in `emanet-core`, no bindings yet), `src/index.ts` returning `200 ok` on `/healthz` and 404
   elsewhere, `src/security-headers.ts`, `.github/workflows/ci.yml` (typecheck, lint, test),
   `SECURITY.md`, `CODEOWNERS`, dependabot config.
@@ -48,6 +49,7 @@ routes exist.
   returns 200 with the security headers of §11/login. **AC3** CI runs on pull requests.
 
 ### WP-02 Infrastructure as code
+
 - **Depends on:** WP-01. **Read:** `2earl/login` `infra/`, `2earl/emanet-core` `infra/`; §3, §7.
 - **Produce:** `infra/*.tf`: Worker route `kyc.2earl.com/*`, D1 `kyc` (EU jurisdiction), R2
   buckets `kyc-evidence` and `kyc-models` (EU jurisdiction, no public access), Queue
@@ -61,6 +63,7 @@ routes exist.
   (stated per resource in `infra/README.md`).
 
 ### WP-03 Contracts as code
+
 - **Depends on:** WP-01. **Read:** all of CONTRACTS.md.
 - **Produce:** `src/contracts.ts` (every type in C§2–C§8), `src/ports.ts` (C§10 plus the `Store`
   interface: one method per query needed by WP-08…WP-13, listed in the PR), `src/domain/ids.ts`,
@@ -74,6 +77,7 @@ routes exist.
   computed by an independent implementation inside the test.
 
 ### WP-04 CPU budget harness
+
 - **Depends on:** WP-01.
 - **Produce:** `test/budget.ts`: helper that runs a handler in the Workers test pool and records
   CPU time; `src/ops.ts` structured logger (ids and codes only; a lint rule or test that rejects
@@ -88,6 +92,7 @@ routes exist.
 ## Phase 1: server core
 
 ### WP-05 Crypto
+
 - **Depends on:** WP-03. **Read:** §7 key hierarchy; C§6.
 - **Produce:** `src/crypto.ts`: `tenantKey(master, tenantId, purpose, version)` (HKDF-SHA-256),
   `seal/unseal` for strings (AES-256-GCM, versioned prefix), `keyedHash(purpose, value)`
@@ -98,6 +103,7 @@ routes exist.
   in. **AC5** Key version 2 can unseal version 1 data when both master versions are configured.
 
 ### WP-06 Audit log
+
 - **Depends on:** WP-03. **Read:** C§9 `audit_log`; `2earl/login` `src/audit.ts` for style.
 - **Produce:** `src/audit.ts`: `auditStatement(...)` returning a D1 statement to batch with the
   change it records; `verifyChain(tenantId)`; action name constants.
@@ -105,6 +111,7 @@ routes exist.
   **AC3** Type-level test: `detail` accepts only ids, codes, numbers.
 
 ### WP-07 Authentication against login
+
 - **Depends on:** WP-03. **Read:** `2earl/login` `docs/API.md`, `docs/GATEWAY_INTEGRATION.md`,
   `src/token-check.ts`, `src/service-exports.ts`; §11; C§8.
 - **Produce:** `src/auth/login-token.ts` (validate access token for resource
@@ -119,6 +126,7 @@ routes exist.
   not 403). **AC3** Console requires second factor for `reviewer` and `admin` (claim from login).
 
 ### WP-08 Sessions API
+
 - **Depends on:** WP-05, WP-06, WP-07. **Read:** §4 step 1, §11; C§2, C§7.1, C§9.
 - **Produce:** `src/adapters/d1-store.ts` (methods used here), `src/api/sessions.ts`
   (`POST/GET/list/cancel`), `src/api/workflows.ts`, idempotency middleware, problem-details
@@ -129,6 +137,7 @@ routes exist.
   access returns 404. **AC5** `url` disappears once state passes `opened`. **AC6** Budget test.
 
 ### WP-09 Session Durable Object
+
 - **Depends on:** WP-08. **Read:** §3 "Why a Durable Object", §4; C§2, C§7.2 (`open`, `session`,
   `consent`, `device`, `cannot`).
 - **Produce:** `src/session-do.ts` (SQLite storage; state, counters, alarm for expiry; every
@@ -143,6 +152,7 @@ routes exist.
   `CONSENT_REFUSED`; consent row stored with versions.
 
 ### WP-10 Challenge engine
+
 - **Depends on:** WP-09. **Read:** §5 entirely; C§3, C§4 reason codes `LIVENESS_*`.
 - **Produce:** `src/domain/challenge.ts` (sequence drawing from `Random`, rules: no immediate
   repeat, no left/right adjacent pair), `src/domain/trace.ts` (all server-side trace rules,
@@ -156,6 +166,7 @@ routes exist.
   200-sample trace.
 
 ### WP-11 Evidence store and document checks
+
 - **Depends on:** WP-09, WP-05. **Read:** §6, §7; C§5, C§6, C§7.2 (`evidence`, `document/*`,
   `face-match`); `2earl/emanet-core` `src/kyc.ts` (`validTckn`).
 - **Produce:** `src/adapters/r2-blobs.ts`, `src/capture/evidence.ts`, `src/domain/tckn.ts`,
@@ -172,6 +183,7 @@ routes exist.
   **AC7** Budget test on a 600 KB upload.
 
 ### WP-12 Decision and attestation
+
 - **Depends on:** WP-10, WP-11. **Read:** §2, §4 steps 8–9; C§4, C§7.4.
 - **Produce:** `src/domain/decision.ts` (C§4 rule, pure), `src/capture/complete.ts`,
   `src/adapters/signer.ts` + `signing_keys` handling, `/.well-known/jwks.json`,
@@ -184,6 +196,7 @@ routes exist.
   C§7.4; no identity field in it. **AC4** Key rotation: old attestations still verify.
 
 ### WP-13 Webhooks
+
 - **Depends on:** WP-12. **Read:** §11 webhooks; C§7.3.
 - **Produce:** `src/api/webhooks.ts`, `src/adapters/queue-notifier.ts`, queue consumer in
   `src/index.ts` (sign, deliver, backoff 1 m → 24 h, dead-letter), delivery log, SSRF guard
@@ -197,6 +210,7 @@ routes exist.
 ## Phase 2: capture client
 
 ### WP-14 Client shell, API client, mock server
+
 - **Depends on:** WP-03. **Read:** §4; C§7.2; `2earl/login` `public/app.css` for look.
 - **Produce:** `client/` Vite project built into `public/capture/`; `main.ts`, `flow.ts` (step
   router driven by `GET /c/v1/session`), `api.ts` (key pair in IndexedDB as non-extractable,
@@ -208,6 +222,7 @@ routes exist.
   **AC4** CSP has no `unsafe-inline`/`unsafe-eval` except `wasm-unsafe-eval`.
 
 ### WP-15 Consent and device check
+
 - **Depends on:** WP-14. **Read:** §4 steps 3–4; COMPLIANCE.md §2.
 - **Produce:** `client/steps/consent.ts` (notice, then explicit consent as its own unticked
   control; decline path), `client/steps/device.ts`, `client/camera.ts` (front/back camera
@@ -218,6 +233,7 @@ routes exist.
   fake devices). **AC3** Screen-reader labels and focus order tested.
 
 ### WP-16 Face tracking module
+
 - **Depends on:** WP-14. **Read:** §5 trace, §10; C§3 `TraceSample`.
 - **Produce:** `client/vision/face.ts` wrapping MediaPipe Face Landmarker: load from
   `/models/…` with hash check against `models/manifest.json`, emit `TraceSample` at ≥ 10 Hz
@@ -231,6 +247,7 @@ routes exist.
   **AC4** Models are cached; second load makes no network request for them.
 
 ### WP-17 Liveness step
+
 - **Depends on:** WP-16, WP-10 (or the mock). **Read:** §5; C§3.
 - **Produce:** `client/steps/liveness.ts`: reference neutral frame, loop
   `next → prompt → track → upload 3 frames → submit`, prompts with icon + text + optional voice
@@ -240,6 +257,7 @@ routes exist.
   **AC3** No frame leaves the device before consent state (network assertion).
 
 ### WP-18 Hand gestures
+
 - **Depends on:** WP-17. **Read:** §5 gestures; C§3 label mapping.
 - **Produce:** `client/vision/gestures.ts` (MediaPipe Gesture Recognizer, lazy-loaded only when
   a gesture challenge is issued), hand fields in `TraceSample`, on-screen hint showing where
@@ -249,6 +267,7 @@ routes exist.
   downloaded in sessions without a gesture challenge.
 
 ### WP-19 Card capture and MRZ (back side)
+
 - **Depends on:** WP-14, WP-11 (or the mock). **Read:** §6; C§5.
 - **Produce:** `client/vision/card.ts` (guide frame, sharpness by Laplacian variance, glare by
   saturated-pixel ratio, auto-capture when steady), `client/vision/mrz-ocr.ts` (Tesseract.js
@@ -263,6 +282,7 @@ routes exist.
   load only at this step.
 
 ### WP-20 Card front and tilt
+
 - **Depends on:** WP-19. **Read:** §4 step 7, §6 front.
 - **Produce:** front capture, portrait crop (YuNet), printed-field OCR (ID number, document
   number, dates; names best-effort), tilt prompt capturing two frames ≥ 15° apart (device
@@ -272,6 +292,7 @@ routes exist.
   **AC3** Tilt frames differ in measured angle.
 
 ### WP-21 Face match in the browser
+
 - **Depends on:** WP-16, WP-20. **Read:** §6 face match, §10.
 - **Produce:** `client/vision/match.ts` (YuNet align + SFace via ONNX Runtime Web WASM;
   embeddings never leave the page), similarity claim sent with `face-match`; same-face
@@ -286,6 +307,7 @@ routes exist.
 ## Phase 3: decisions by people, and tenants
 
 ### WP-22 Review console
+
 - **Depends on:** WP-12, WP-07. **Read:** §8; C§8.
 - **Produce:** `src/console/review.ts`: queue (oldest first, filter by reason), session page as
   described in §8, approve/decline/retry actions writing `reviews`, a `human_review` check, new
@@ -296,6 +318,7 @@ routes exist.
   **AC4** Retry reopens liveness once only. **AC5** Keyboard-only review possible.
 
 ### WP-23 Tenant console
+
 - **Depends on:** WP-13, WP-07.
 - **Produce:** `src/console/tenant.ts`: workflows (with the plain-language warning when
   `review_policy` is `auto`, §2), webhook endpoints and delivery log, allowed origins, sessions
@@ -305,6 +328,7 @@ routes exist.
   contain no personal data (schema test). **AC3** Usage equals `usage_events` counts.
 
 ### WP-24 Staff console
+
 - **Depends on:** WP-23.
 - **Produce:** `src/console/staff.ts`: tenant onboarding (create `pending`, record processing
   agreement date, activate, suspend), platform health, quota gauges, time-limited support
@@ -313,6 +337,7 @@ routes exist.
   activated without `dpa_signed_at`.
 
 ### WP-25 Sandbox mode
+
 - **Depends on:** WP-12, WP-14. **Read:** §11 sandbox; PLAN D11.
 - **Produce:** sandbox flag from token; magic `subject_ref` values (`sandbox_approve`,
   `sandbox_decline_<REASON>`, `sandbox_review`); banner in the hosted flow; a "skip camera"
@@ -326,6 +351,7 @@ routes exist.
 ## Phase 4: hardening and launch
 
 ### WP-26 Retention and erasure
+
 - **Depends on:** WP-11. **Read:** §7.
 - **Produce:** `purge_at` set at completion per workflow retention; cron purge (delete wrapped
   key first, then R2 objects, then sealed columns; write `session.data_deleted`); `zero`
@@ -336,6 +362,7 @@ routes exist.
   idempotent and resumable. **AC3** Audit proves erasure without containing the data.
 
 ### WP-27 Abuse limits
+
 - **Depends on:** WP-09.
 - **Produce:** rate limits per IP, per tenant, per `subject_ref`, per session (in the DO and
   with Cloudflare rate-limiting rules in `infra/`), free-plan budget guard of §12, Turnstile
@@ -344,6 +371,7 @@ routes exist.
   sessions and lets running ones finish.
 
 ### WP-28 Observability
+
 - **Depends on:** WP-12.
 - **Produce:** metrics and alerts of §12 (Workers logs, traces, notification policies in
   `infra/`), funnel events without personal data, `docs/OPERATIONS.md` runbook (quota reached,
@@ -352,6 +380,7 @@ routes exist.
   no ID number pattern, no name from fixtures, no token in any log line of the e2e run.
 
 ### WP-29 End-to-end tests
+
 - **Depends on:** all WPs of phases 1–3.
 - **Produce:** Playwright suite with Chrome fake-camera video files (synthetic face and card
   renders): happy path, each decline, review path, expiry, abandon, two-tab race, stolen-link,
@@ -359,6 +388,7 @@ routes exist.
 - **AC1** All scenarios pass on Chromium and WebKit. **AC2** Suite runs under 10 minutes.
 
 ### WP-30 Security review
+
 - **Depends on:** WP-29.
 - **Produce:** `docs/THREAT_MODEL.md` (full version of §9, STRIDE per component), findings
   list with severity, fixes for high findings or issues filed, dependency audit, headers and
@@ -367,6 +397,7 @@ routes exist.
   by the owner in STATUS.md.
 
 ### WP-31 Legal texts and data-protection documents
+
 - **Depends on:** none (can start any time). **Read:** COMPLIANCE.md.
 - **Produce:** drafts in `docs/legal/` (TR primary, EN translation): privacy notice for the
   hosted flow, explicit-consent text, processing agreement template for tenants, sub-processor
@@ -375,6 +406,7 @@ routes exist.
 - **AC1** Texts are versioned and the version shown is the version stored in `consents`.
 
 ### WP-32 Calibration
+
 - **Depends on:** WP-21, WP-29.
 - **Produce:** `tools/calibrate/` (runs the client vision modules headless over a local folder
   of consented test sessions and attack attempts; never uploads); report with genuine/impostor
@@ -384,6 +416,7 @@ routes exist.
 - **AC1** Launch criteria of PLAN §6 evaluated with numbers; unmet ones listed.
 
 ### WP-33 Emanet integration
+
 - **Depends on:** WP-13, WP-29. **Read:** `2earl/emanet-core` `src/kyc.ts`, `docs/DESIGN.md` §6.
 - **Produce (PRs in the Emanet repos, not here):** new `kyc_checks.kind` value for this
   service, session creation at agent onboarding with `expect.tckn`, webhook receiver, attestation
@@ -395,11 +428,11 @@ routes exist.
 
 ## Phase 5: beyond AL1 (do not start without a decision in PLAN §4)
 
-| WP    | Title                         | Decision needed | Sketch |
-| ----- | ----------------------------- | --------------- | ------ |
-| WP-40 | Server-side verifier (AL2)    | Q1              | Spike first: ONNX Runtime WASM inside a Worker on Workers Paid (models from R2, measure CPU and memory) versus Cloudflare Containers. Then a real `Verifier` adapter: face match, same-face, spoof model. |
-| WP-41 | NFC app (AL3)                 | Q5              | Native module (Android first): read chip with the MRZ-derived key, send DG1, DG2 and the security object; server does passive authentication against the Turkish CSCA certificate (source of the trust anchor must be established first) and matches the live face to DG2. Hand-off from web by QR or deep link. |
-| WP-42 | Registry adapter (AL4)        | Q6              | `Registry` adapter for KPS under the Turkish company's contract. |
-| WP-43 | Agent video call (AL4)        | market          | Reviewer joins a recorded call; checklist per the banking regulation; Cloudflare Realtime or on-premises media server. |
-| WP-44 | On-premises packaging         | first regulated buyer | Node + Postgres + S3 adapters, container images, install guide. |
-| WP-45 | Billing                       | 2earl payments decision | Plans and invoices from `usage_events`. |
+| WP    | Title                      | Decision needed         | Sketch                                                                                                                                                                                                                                                                                                           |
+| ----- | -------------------------- | ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| WP-40 | Server-side verifier (AL2) | Q1                      | Spike first: ONNX Runtime WASM inside a Worker on Workers Paid (models from R2, measure CPU and memory) versus Cloudflare Containers. Then a real `Verifier` adapter: face match, same-face, spoof model.                                                                                                        |
+| WP-41 | NFC app (AL3)              | Q5                      | Native module (Android first): read chip with the MRZ-derived key, send DG1, DG2 and the security object; server does passive authentication against the Turkish CSCA certificate (source of the trust anchor must be established first) and matches the live face to DG2. Hand-off from web by QR or deep link. |
+| WP-42 | Registry adapter (AL4)     | Q6                      | `Registry` adapter for KPS under the Turkish company's contract.                                                                                                                                                                                                                                                 |
+| WP-43 | Agent video call (AL4)     | market                  | Reviewer joins a recorded call; checklist per the banking regulation; Cloudflare Realtime or on-premises media server.                                                                                                                                                                                           |
+| WP-44 | On-premises packaging      | first regulated buyer   | Node + Postgres + S3 adapters, container images, install guide.                                                                                                                                                                                                                                                  |
+| WP-45 | Billing                    | 2earl payments decision | Plans and invoices from `usage_events`.                                                                                                                                                                                                                                                                          |

@@ -4,3 +4,4 @@ dist
 worker-configuration.d.ts
 pnpm-lock.yaml
 public/capture
+docs/CONTRACTS.md

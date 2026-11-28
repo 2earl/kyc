@@ -1,0 +1,7 @@
+# Contract, crypto and money-adjacent code need a second pair of eyes.
+/docs/CONTRACTS.md  @2earl/maintainers
+/migrations/        @2earl/maintainers
+/src/crypto.ts      @2earl/maintainers
+/src/audit.ts       @2earl/maintainers
+/src/domain/        @2earl/maintainers
+/infra/             @2earl/maintainers
