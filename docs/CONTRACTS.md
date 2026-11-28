@@ -295,6 +295,7 @@ interface SessionResource {
 | `POST /c/v1/face-match` | `{ similarity, reference_evidence_id }` (claim) |
 | `POST /c/v1/complete` | Ask the server to decide; returns `{ state, return_url, documents_url? }` (§13) |
 | `POST /c/v1/cannot` | "I can't do this" for the current step |
+| `POST /c/v1/diagnostics` | CCR-17: `{ where: 'capture'\|'camera'\|'liveness'\|'card'\|'documents', code: /^[a-z0-9_]{1,48}$/, browser: same pattern }`. Logged as `capture_client_error`, never stored; anything but codes is `422` |
 
 Capture token: opaque, 256-bit, bound to `session_id` and the P-256 public key sent at `open`.
 Every later request carries `X-Signature`: ECDSA P-256 over `method|path|sha256(body)|timestamp`,

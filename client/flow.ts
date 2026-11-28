@@ -151,8 +151,56 @@ export async function runCapture(
     return end(api, ui, state);
   } catch (e) {
     vision.stop();
+    if (!(e instanceof ApiError && e.status === 410)) await report(api, 'capture', e);
     if (e instanceof ApiError && e.status === 410) return ui.finish('expired', null);
     return ui.finish('error', null);
+  }
+}
+
+/**
+ * A short code for what went wrong, never its text: the report must not be able to carry
+ * anything about the person (CCR-17, DESIGN §12).
+ */
+export function errorCode(e: unknown): string {
+  const clean = (s: string) =>
+    s
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, '_')
+      .slice(0, 48);
+  if (e instanceof ApiError) return clean(`api_${e.status}_${e.code}`);
+  if (e instanceof CameraError) return clean(`camera_${e.kind}`);
+  if (e instanceof ModelsMissing) return /^[a-z0-9_]{1,40}$/.test(e.message) ? e.message : 'models';
+  if (e instanceof Error) return clean(`js_${e.name}`);
+  return 'unknown';
+}
+
+/** The browser family and whether it is a phone: enough to reproduce, not enough to identify. */
+export function browserCode(ua: string): string {
+  const family = /Edg\//.test(ua)
+    ? 'edge'
+    : /SamsungBrowser/.test(ua)
+      ? 'samsung'
+      : /Firefox|FxiOS/.test(ua)
+        ? 'firefox'
+        : /Chrome|CriOS/.test(ua)
+          ? 'chrome'
+          : /Safari/.test(ua)
+            ? 'safari'
+            : 'other';
+  return `${family}_${/Mobi|Android|iPhone|iPad/.test(ua) ? 'mobile' : 'desktop'}`;
+}
+
+/** Tells the server which step broke and how, as codes (CCR-17). Never throws, never waits long. */
+async function report(api: CaptureApi, where: string, e: unknown): Promise<void> {
+  console.error(`capture: ${where}`, e);
+  try {
+    await api.json('POST', '/c/v1/diagnostics', {
+      where,
+      code: errorCode(e),
+      browser: typeof navigator === 'undefined' ? 'other' : browserCode(navigator.userAgent),
+    });
+  } catch {
+    // Reporting is best effort.
   }
 }
 
@@ -280,11 +328,13 @@ async function liveness(
       }
     }
   } catch (e) {
-    if (e instanceof Cannot || e instanceof ModelsMissing) {
-      if (e instanceof ModelsMissing) await ui.modelsMissing();
-      return (await cannot(api)).state;
-    }
-    throw e;
+    if (e instanceof Cannot) return (await cannot(api)).state;
+    // A server answer is the server's to explain. Anything the camera or the models do wrong
+    // takes the person on without the face check, to review, instead of to an error screen.
+    if (e instanceof ApiError) throw e;
+    await report(api, 'liveness', e);
+    await ui.modelsMissing();
+    return (await cannot(api)).state;
   }
   return 'error';
 }
@@ -388,7 +438,8 @@ async function photographCard(
         }
       }
     } catch (e) {
-      if (!(e instanceof Cannot || e instanceof CameraError)) throw e;
+      if (e instanceof ApiError) throw e;
+      if (!(e instanceof Cannot)) await report(api, 'card', e);
     }
   }
   vision.stop();

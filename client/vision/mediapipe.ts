@@ -5,7 +5,9 @@
 // - the trace is sampled at ~20 Hz instead of every animation frame and kept whole (it used to be
 //   cut to the first 200 frames, about 3 s at 60 fps, so a turn made later was never in it);
 // - every challenge starts from a held, straight pose (`align`), which the server requires;
-// - the sign of yaw and pitch is taken from the face's own geometry, not guessed from the matrix;
+// - angles are measured against the person's own held pose (a straight look at a phone held low
+//   reads several degrees of pitch), with the matrix's sign convention checked on a synthetic face;
+// - the hand model loads on its own, so the face check never waits for it or fails with it;
 // - "I can't do this" interrupts a running step.
 import { FaceLandmarker, FilesetResolver, GestureRecognizer } from '@mediapipe/tasks-vision';
 import type { ChallengeType, TraceSample } from '../../src/contracts';
@@ -26,8 +28,8 @@ import {
   actionProgress,
   alignIssue,
   anglesFrom,
-  geometry,
-  signedAngles,
+  heldStill,
+  relativeTo,
 } from './pose';
 
 const SAMPLE_MS = 50;
@@ -42,10 +44,9 @@ interface Seen {
   yaw: number;
   pitch: number;
   roll: number;
-  absYaw: number;
-  absPitch: number;
+  /** Raw angles, before the neutral pose is taken off. */
+  raw: { yaw: number; pitch: number };
   box: [number, number, number, number];
-  geo: { gy: number; gp: number };
   blink_l: number;
   blink_r: number;
   smile: number;
@@ -57,8 +58,11 @@ export class MediaPipeVision implements Vision {
   private face: FaceLandmarker | null = null;
   private gesture: GestureRecognizer | null = null;
   private loading: Promise<void> | null = null;
+  private delegate: 'GPU' | 'CPU' = 'GPU';
+  private fileset: Awaited<ReturnType<typeof FilesetResolver.forVisionTasks>> | null = null;
+  private gestureLoading: Promise<GestureRecognizer | null> | null = null;
   private lastTs = 0;
-  private base = { gy: 0, gp: 0 };
+  private base = { yaw: 0, pitch: 0 };
   private reference: Promise<Bytes> | null = null;
 
   constructor(
@@ -72,39 +76,46 @@ export class MediaPipeVision implements Vision {
   }
 
   private async load(): Promise<void> {
-    const fileset = await FilesetResolver.forVisionTasks('/capture/wasm');
+    this.fileset ??= await FilesetResolver.forVisionTasks('/capture/wasm');
+    const fileset = this.fileset;
     // GPU where the browser offers it (much faster on phones), the CPU otherwise.
     const make = async <T>(create: (d: 'GPU' | 'CPU') => Promise<T>) => {
-      try {
-        return await create('GPU');
-      } catch {
-        return create('CPU');
+      if (this.delegate === 'GPU') {
+        try {
+          return await create('GPU');
+        } catch {
+          // No usable GPU: the CPU it is.
+        }
       }
+      return create('CPU');
     };
-    [this.face, this.gesture] = await Promise.all([
-      make((delegate) =>
-        FaceLandmarker.createFromOptions(fileset, {
-          baseOptions: {
-            modelAssetPath: `${this.modelBase}/face_landmarker.f16.v1.task`,
-            delegate,
-          },
-          runningMode: 'VIDEO',
-          numFaces: 2,
-          outputFaceBlendshapes: true,
-          outputFacialTransformationMatrixes: true,
-        }),
-      ),
-      make((delegate) =>
-        GestureRecognizer.createFromOptions(fileset, {
-          baseOptions: {
-            modelAssetPath: `${this.modelBase}/gesture_recognizer.f16.v1.task`,
-            delegate,
-          },
-          runningMode: 'VIDEO',
-          numHands: 1,
-        }),
-      ),
-    ]);
+    // The hand model is needed for one challenge at most and is twice the size: it loads on its
+    // own, so the face check never waits for it or fails with it.
+    this.gestureLoading = make((delegate) =>
+      GestureRecognizer.createFromOptions(fileset, {
+        baseOptions: {
+          modelAssetPath: `${this.modelBase}/gesture_recognizer.f16.v1.task`,
+          delegate,
+        },
+        runningMode: 'VIDEO',
+        numHands: 1,
+      }),
+    ).then(
+      (g) => (this.gesture = g),
+      () => null,
+    );
+    this.face = await make((delegate) =>
+      FaceLandmarker.createFromOptions(fileset, {
+        baseOptions: {
+          modelAssetPath: `${this.modelBase}/face_landmarker.f16.v1.task`,
+          delegate,
+        },
+        runningMode: 'VIDEO',
+        numFaces: 2,
+        outputFaceBlendshapes: true,
+        outputFacialTransformationMatrixes: true,
+      }),
+    );
   }
 
   async ready(): Promise<void> {
@@ -112,7 +123,7 @@ export class MediaPipeVision implements Vision {
     try {
       await this.loading;
     } catch {
-      throw new ModelsMissing('models could not be loaded');
+      throw new ModelsMissing('models_not_loaded');
     }
   }
 
@@ -174,10 +185,40 @@ export class MediaPipeVision implements Vision {
     return this.facing;
   }
 
+  /**
+   * A GPU that loads but fails while running (a driver, a lost WebGL context) is replaced by the
+   * CPU once, and the step goes on. A second failure is reported as missing models, which takes
+   * the person to the camera-free route instead of an error screen.
+   */
+  private async look(withHand: ChallengeType | null) {
+    try {
+      return this.observe(withHand);
+    } catch (e) {
+      if (e instanceof ModelsMissing) throw e;
+      if (this.delegate === 'GPU') {
+        this.delegate = 'CPU';
+        this.face?.close();
+        this.gesture?.close();
+        this.face = null;
+        this.gesture = null;
+        this.loading = this.load();
+        try {
+          await this.loading;
+          return this.observe(withHand);
+        } catch {
+          // Fall through to the report below.
+        }
+      }
+      // The error text stays in the browser; the report carries a code only (CCR-17).
+      console.error('inference failed', e);
+      throw new ModelsMissing(`inference_failed_${this.delegate.toLowerCase()}`);
+    }
+  }
+
   /** One look at the current frame. Timestamps must rise strictly for MediaPipe's VIDEO mode. */
   private observe(withHand: ChallengeType | null): { seen: Seen; hand: TraceSample['hand'] } {
     const face = this.face;
-    if (!face) throw new ModelsMissing('not loaded');
+    if (!face) throw new ModelsMissing('models_not_loaded');
     const ts = Math.max(performance.now(), this.lastTs + 1);
     this.lastTs = ts;
     const f = face.detectForVideo(this.video, ts);
@@ -186,8 +227,7 @@ export class MediaPipeVision implements Vision {
     const score = (n: string) => cats.find((c) => c.categoryName === n)?.score ?? 0;
     const m = f.facialTransformationMatrixes[0]?.data;
     const raw = m ? anglesFrom(m) : { yaw: 0, pitch: 0, roll: 0 };
-    const geo = geometry(lm);
-    const a = signedAngles(raw, geo, this.base);
+    const a = relativeTo(raw, this.base);
     let hand: TraceSample['hand'] = null;
     if (withHand && GESTURE_LABEL[withHand] && this.gesture) {
       const h = this.gesture.recognizeForVideo(this.video, ts);
@@ -212,10 +252,8 @@ export class MediaPipeVision implements Vision {
       seen: {
         faces: f.faceLandmarks.length,
         ...a,
-        absYaw: Math.abs(raw.yaw),
-        absPitch: Math.abs(raw.pitch),
+        raw: { yaw: raw.yaw, pitch: raw.pitch },
         box: faceBox(lm),
-        geo,
         blink_l: score('eyeBlinkLeft'),
         blink_r: score('eyeBlinkRight'),
         smile: (score('mouthSmileLeft') + score('mouthSmileRight')) / 2,
@@ -235,27 +273,32 @@ export class MediaPipeVision implements Vision {
   async align(hooks: StepHooks = {}): Promise<void> {
     await this.ready();
     let heldSince: number | null = null;
-    const geos: { gy: number; gp: number }[] = [];
+    const poses: { yaw: number; pitch: number }[] = [];
     for (;;) {
       if (hooks.signal?.aborted) throw new Cannot();
       await this.nextFrame();
-      const { seen } = this.observe(null);
-      const issue = alignIssue(seen);
+      const { seen } = await this.look(null);
+      const issue = alignIssue({ faces: seen.faces, box: seen.box, ...seen.raw });
       const now = performance.now();
       if (issue === null) {
         heldSince ??= now;
-        geos.push(seen.geo);
+        poses.push(seen.raw);
+        // Moving during the hold starts it again from here.
+        if (!heldStill(poses)) {
+          poses.splice(0, poses.length - 1);
+          heldSince = now;
+        }
       } else {
         heldSince = null;
-        geos.length = 0;
+        poses.length = 0;
       }
       const held = heldSince === null ? 0 : now - heldSince;
       hooks.onTick?.({ issue, progress: Math.min(1, held / HOLD_MS) });
-      if (held >= HOLD_MS) {
-        // The neutral pose is the reference for which side a later movement goes to.
+      if (held >= HOLD_MS && poses.length >= 3) {
+        // The held pose is this person's "straight": movements are measured from it.
         this.base = {
-          gy: geos.reduce((s, g) => s + g.gy, 0) / geos.length,
-          gp: geos.reduce((s, g) => s + g.gp, 0) / geos.length,
+          yaw: poses.reduce((s, p) => s + p.yaw, 0) / poses.length,
+          pitch: poses.reduce((s, p) => s + p.pitch, 0) / poses.length,
         };
         this.reference ??= this.snapshot(LIVE_MAX_BYTES, 640);
         return;
@@ -265,6 +308,8 @@ export class MediaPipeVision implements Vision {
 
   async challenge(type: ChallengeType, deadlineMs: number, hooks: StepHooks = {}) {
     await this.ready();
+    if (GESTURE_LABEL[type] && !(await this.gestureLoading))
+      throw new ModelsMissing('hand_model_not_loaded');
     const trace: TraceSample[] = [];
     const t0 = performance.now();
     let last = -Infinity;
@@ -276,7 +321,7 @@ export class MediaPipeVision implements Vision {
       const now = performance.now();
       if (now - last < SAMPLE_MS) continue;
       last = now;
-      const { seen, hand } = this.observe(type);
+      const { seen, hand } = await this.look(type);
       trace.push({
         t: Math.round(now - t0),
         faces: seen.faces,
@@ -344,7 +389,7 @@ export class MediaPipeVision implements Vision {
   // licences and checksums are not decided (docs/STATUS.md). Until then `cardReader()` is false,
   // the card is photographed for a reviewer and the session ends in review.
   scanBack(): Promise<{ image: Bytes; mrz: [string, string, string] }> {
-    return Promise.reject(new ModelsMissing('MRZ reader not installed'));
+    return Promise.reject(new ModelsMissing('mrz_reader_missing'));
   }
   scanFront(): Promise<{
     front: Bytes;
@@ -352,10 +397,10 @@ export class MediaPipeVision implements Vision {
     tilt: [Bytes, Bytes];
     fields: FrontFields;
   }> {
-    return Promise.reject(new ModelsMissing('card reader not installed'));
+    return Promise.reject(new ModelsMissing('card_reader_missing'));
   }
   match(): Promise<number> {
-    return Promise.reject(new ModelsMissing('face matcher not installed'));
+    return Promise.reject(new ModelsMissing('face_matcher_missing'));
   }
   signals() {
     return {

@@ -13,6 +13,8 @@ import {
   type PdfProblem,
   type SessionInfo,
   type Ui,
+  browserCode,
+  errorCode,
   watchWindow,
 } from '../client/flow';
 import { DOC_CONSENT_VERSION } from '../client/i18n';
@@ -518,5 +520,58 @@ describe('capture without a card reader (live build)', () => {
     expect(watchWindow({ issued_at: at, deadline: '2026-11-28T10:00:08.000Z' })).toBe(6500);
     expect(watchWindow({ issued_at: at, deadline: '2026-11-28T10:00:02.000Z' })).toBe(3000);
     expect(watchWindow({ issued_at: at, deadline: 'nonsense' })).toBe(8000);
+  });
+});
+
+describe('nothing the camera does ends in an error screen (2026-11-28 live failure)', () => {
+  it('an unexpected error in the face check goes on without it, to review', async () => {
+    const { link } = await session(true);
+    const ui = new FakeUi();
+    await runCapture(
+      api(),
+      new FakeVision({ cardReader: false, failChallenge: new TypeError('webgl context lost') }),
+      ui,
+      link,
+      'good',
+    );
+    expect(ui.log).toContain('camera:models');
+    expect(ui.log.filter((l) => l.startsWith('photo:'))).toEqual(['photo:front', 'photo:back']);
+    expect(ui.final?.state).toBe('review');
+  });
+
+  it('reports what broke as codes only (CCR-17)', () => {
+    expect(errorCode(new TypeError('Cannot read 12345678950'))).toBe('js_typeerror');
+    expect(errorCode(new ModelsMissing('inference_failed_gpu'))).toBe('inference_failed_gpu');
+    expect(errorCode(new ModelsMissing('free text with spaces'))).toBe('models');
+    expect(errorCode(new CameraError('denied'))).toBe('camera_denied');
+    expect(browserCode('Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) AppleWebKit Safari/604.1')).toBe(
+      'safari_mobile',
+    );
+    expect(browserCode('Mozilla/5.0 (Macintosh) AppleWebKit Chrome/140 Safari/537.36')).toBe(
+      'chrome_desktop',
+    );
+  });
+
+  it('the diagnostics route takes codes and refuses text', async () => {
+    const { link } = await session(true);
+    const a = api();
+    await a.open(link, 'good');
+    await expect(
+      a.json('POST', '/c/v1/diagnostics', {
+        where: 'liveness',
+        code: 'js_typeerror',
+        browser: 'chrome_desktop',
+      }),
+    ).resolves.toEqual({ ok: true });
+    await expect(
+      a.json('POST', '/c/v1/diagnostics', {
+        where: 'liveness',
+        code: 'TCKN 12345678950',
+        browser: 'x',
+      }),
+    ).rejects.toMatchObject({ status: 422 });
+    await expect(
+      a.json('POST', '/c/v1/diagnostics', { where: 'anywhere', code: 'x', browser: 'x' }),
+    ).rejects.toMatchObject({ status: 422 });
   });
 });
