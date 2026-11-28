@@ -13,9 +13,11 @@ Confidence tags as in PLAN.md.
 - When a 2earl service is the tenant (Emanet), the company running that service is the
   controller; the same agreement applies between the two 2earl roles if they are different
   legal persons.
-- Which legal person operates KYC is open (PLAN Q4). If it is operated from Germany, GDPR
-  applies to the operator as well, and biometric data used to identify a person is special
-  category data there too (Art. 9), with explicit consent as the workable basis. [Likely]
+- The operator is a company in Turkey (PLAN D14); its name and details are configuration
+  (ADMIN §3). KVKK applies to it directly as processor, and as controller for its own use.
+  GDPR may still reach it where it serves customers or people in the EU. [Likely] **[Lawyer]**
+- The operator's back-office staff are the processor's personnel; when a customer buys managed
+  review or document verification they see identity data and documents (ADMIN §8).
 
 ## 2. KVKK: biometric data
 
@@ -91,9 +93,9 @@ Automating the citizen-facing web form or solving its CAPTCHA is not an acceptab
 
 ## 6a. Supplementary documents from e-Devlet (added 2026-11-28)
 
-- Criminal-conviction data is special-category data (KVKK Art. 6). [Kesin] The 2024 amendment
+- Criminal-conviction data is special-category data (KVKK Art. 6). [Certain] The 2024 amendment
   (Law 7499, in force 1 June 2024) made explicit consent one of several conditions instead of the
-  only one; a condition is still required. [Kesin] Whether a customer may ask for a criminal
+  only one; a condition is still required. [Certain] Whether a customer may ask for a criminal
   record for its purpose is decided per customer. **[Lawyer]**
 - Design answer (ADMIN §6.4): plan gate and per-tenant approval by compliance with the declared
   legal basis; a separate explicit consent; only a present/absent flag is returned; the file is
@@ -101,7 +103,7 @@ Automating the citizen-facing web form or solving its CAPTCHA is not an acceptab
 - Residence and population-register documents contain other people's data (household, family).
   The finding returned is limited to what the catalogue defines; the file follows the workflow's
   retention. **[Lawyer]** to confirm the notice text covers third parties' data on these documents.
-- Verification uses the public barcode service by hand. Automating it is out of scope. [Muhtemel]
+- Verification uses the public barcode service by hand. Automating it is out of scope. [Likely]
   that automated use would breach the service's terms; not verified.
 - Back-office staff of the operator see identity data and documents: this is processing by the
   processor's personnel and must be in the processing agreement, with confidentiality undertakings
@@ -117,4 +119,5 @@ Automating the citizen-facing web form or solving its CAPTCHA is not an acceptab
 - Türkiye Cumhuriyeti Kimlik Kartı Elektronik Kimlik Doğrulama Sistemi Yönetmeliği, 22 Oct 2020
 - W3C Web NFC specification (scope: NDEF only)
 - Cloudflare Workers, D1, Durable Objects, Queues and Workers AI pricing and limits pages
+- e-Devlet Kapısı, Barkodlu Belge Doğrulama (turkiye.gov.tr/belge-dogrulama), consulted 2026-11-28
 - InsightFace model zoo licence statement; OpenCV Zoo YuNet and SFace licences
