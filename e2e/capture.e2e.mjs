@@ -1,0 +1,255 @@
+// The capture app (/s/:link) in headless Chrome with a fake camera, under the page's real CSP,
+// against synthetic capture-API answers (Playwright routing). It checks that every screen renders
+// in both languages, that the company's language wins over the browser's, that the "I can't do
+// this" path and the card photos work, and that no CSP violation or page error occurs.
+//
+// With the model files built in (.cache/models, always in CI), it also checks that MediaPipe loads
+// under the CSP and the face step starts: the fake camera shows no face, so the guidance must say
+// so. Without them (an offline build) it checks the camera-free route instead.
+// Standalone: `node e2e/capture.e2e.mjs` after `pnpm client:build`. Shots in e2e/.shots/capture-*.
+import { chromium } from 'playwright-core';
+import { createServer } from 'node:http';
+import { existsSync, mkdirSync, readFileSync, readdirSync } from 'node:fs';
+import { extname, join, normalize } from 'node:path';
+
+const ROOT = 'public';
+const withModels =
+  existsSync('public/capture/models') && readdirSync('public/capture/models').length >= 2;
+// The CSP the Worker sends (src/pages.ts CAPTURE_CSP), read from the source so they cannot drift.
+const pagesSrc = readFileSync('src/pages.ts', 'utf8');
+const cspBlock = pagesSrc.slice(
+  pagesSrc.indexOf('CAPTURE_CSP = ['),
+  pagesSrc.indexOf("].join('; ')"),
+);
+const CSP = [...cspBlock.matchAll(/"([^"]+)"|'([^']+)'/g)]
+  .map((m) => m[1] ?? m[2])
+  .filter((s) => s && s !== 'CAPTURE_CSP')
+  .join('; ');
+const TYPES = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript',
+  '.css': 'text/css',
+  '.woff2': 'font/woff2',
+  '.wasm': 'application/wasm',
+  '.task': 'application/octet-stream',
+  '.svg': 'image/svg+xml',
+};
+const server = createServer((req, res) => {
+  const url = new URL(req.url ?? '/', 'http://x');
+  let path = url.pathname;
+  if (path.startsWith('/s/') || path.startsWith('/d/')) path = '/capture/index.html';
+  const file = normalize(join(ROOT, path));
+  if (!file.startsWith(ROOT) || !existsSync(file)) {
+    res.writeHead(404).end('not found');
+    return;
+  }
+  res.writeHead(200, {
+    'content-type': TYPES[extname(file)] ?? 'application/octet-stream',
+    'content-security-policy': CSP,
+    'permissions-policy': 'camera=(self)',
+  });
+  res.end(readFileSync(file));
+});
+await new Promise((r) => server.listen(8790, r));
+const BASE = 'http://localhost:8790';
+
+mkdirSync('e2e/.shots', { recursive: true });
+const browser = await chromium.launch({
+  executablePath: process.env.CHROME ?? '/usr/bin/google-chrome',
+  args: ['--no-sandbox', '--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream'],
+});
+const problems = [];
+const step = (s) => console.log('—', s);
+const LINK = `ses_${'a'.repeat(26)}.${'b'.repeat(43)}`;
+const DOC_URL = `${BASE.replace('http:', 'https:')}/d/${'c'.repeat(40)}`;
+
+async function run({ name, viewport, locale, sessionLocale, scheme }) {
+  const ctx = await browser.newContext({
+    viewport,
+    locale,
+    colorScheme: scheme,
+    deviceScaleFactor: 2,
+    permissions: ['camera'],
+  });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => problems.push(`${name}: page error ${e.message}`));
+  page.on('console', (m) => {
+    if (m.type() === 'error' && /Content Security Policy|Refused/.test(m.text()))
+      problems.push(`${name}: ${m.text()}`);
+  });
+  await page.route('https://challenges.cloudflare.com/**', (r) =>
+    r.fulfill({
+      contentType: 'text/javascript',
+      body: 'window.turnstile={render(el,o){setTimeout(()=>o.callback("tok"),400)}};',
+    }),
+  );
+  let cannots = 0;
+  const api = { challenges: 0 };
+  await page.route('**/c/v1/**', async (r) => {
+    const u = new URL(r.request().url());
+    const p = u.pathname.replace('/c/v1', '');
+    const json = (body, status = 200) => r.fulfill({ status, json: body });
+    if (p === '/open') return json({ token: 'cap_test' });
+    if (p === '/session')
+      return json({
+        state: 'opened',
+        locale: sessionLocale,
+        tenant_name: 'Örnek Katılım Bankası',
+        progress: null,
+      });
+    if (p === '/consent' || p === '/device') return json({ ok: true });
+    if (p === '/evidence')
+      return json({ evidence_id: `evd_${String(Date.now()).padStart(26, '0')}` });
+    if (p === '/challenges/next') {
+      api.challenges++;
+      const now = Date.now();
+      return json({
+        challenge: {
+          id: `chl_${'d'.repeat(26)}`,
+          type: 'turn_left',
+          nonce: 'n',
+          index: 0,
+          total: 3,
+          issued_at: new Date(now).toISOString(),
+          deadline: new Date(now + 8000).toISOString(),
+        },
+      });
+    }
+    if (p === '/cannot') {
+      cannots++;
+      return json(
+        cannots === 1
+          ? { state: 'document' }
+          : {
+              state: 'review',
+              return_url: 'https://bank.example.com/done',
+              documents_url: DOC_URL,
+            },
+      );
+    }
+    if (p === '/documents')
+      return json({
+        data: [
+          {
+            code: 'residence',
+            name_tr: 'Yerleşim yeri belgesi (ikametgâh)',
+            name_en: 'Certificate of residence',
+            source_url:
+              'https://www.turkiye.gov.tr/nvi-yerlesim-yeri-ve-diger-adres-belgesi-sorgulama',
+            sensitive: false,
+            max_age_days: 30,
+            uploaded: false,
+          },
+        ],
+      });
+    if (p.startsWith('/documents/')) return json({ id: 'doc_1' }, 201);
+    return json({ code: 'not_found' }, 404);
+  });
+
+  const shot = (s) =>
+    page.screenshot({ path: `e2e/.shots/capture-${name}-${s}.png`, fullPage: true });
+  await page.goto(`${BASE}/s/${LINK}`);
+  await page.waitForSelector(
+    'h1:has-text("' +
+      (sessionLocale === 'en' ? 'verify your identity' : 'Kimliğinizi doğrulayalım') +
+      '")',
+  );
+  // The company's language wins over the browser's, and the address bar no longer holds the link.
+  if ((await page.evaluate(() => document.documentElement.lang)) !== sessionLocale)
+    problems.push(`${name}: page language is not the session's`);
+  if (page.url().includes(LINK)) problems.push(`${name}: link left in the address bar`);
+  await shot('1-welcome');
+
+  // Consent: the button explains instead of doing nothing.
+  const accept = page.locator('button.btn.action');
+  await accept.click();
+  if (!(await page.locator('.field-msg').isVisible())) problems.push(`${name}: no consent hint`);
+  await page.locator('#consent').check();
+  await accept.click();
+  step(`${name}: consent given`);
+
+  if (withModels) {
+    // MediaPipe loads under the CSP; the fake camera has no face, so the person is told.
+    await page.waitForSelector('.stage.face', { timeout: 30000 });
+    await page.waitForFunction(() => document.querySelector('.chip')?.textContent?.length, null, {
+      timeout: 60000,
+    });
+    await page.waitForTimeout(1500);
+    await shot('2-face-align');
+    const chip = await page.locator('.chip').textContent();
+    step(`${name}: face step says "${chip}"`);
+    if (!/frame|çerçeve/i.test(chip ?? ''))
+      problems.push(`${name}: unexpected face guidance "${chip}"`);
+    // "I can't do this", asked twice.
+    await page.getByRole('button', { name: /can't do this|yapamıyorum/i }).click();
+    await shot('3-cannot-confirm');
+    await page.getByRole('button', { name: /Yes, skip|Evet, atla/ }).click();
+  } else {
+    await page.waitForSelector('.illus + .head h1', { timeout: 30000 });
+    await shot('2-models-missing');
+    await page.locator('button.btn.action').click();
+  }
+
+  // Card photos with the fake camera.
+  for (const side of ['front', 'back']) {
+    await page.waitForSelector('.stage.card video', { timeout: 15000 });
+    await page.waitForTimeout(600);
+    await shot(`4-card-${side}`);
+    await page.locator('button.btn.action').click();
+    await page.waitForSelector('.stage.still img');
+    await shot(`5-card-${side}-review`);
+    await page.locator('button.btn.action').click();
+  }
+  step(`${name}: card photographed`);
+
+  // Documents.
+  await page.waitForSelector('.drop');
+  await shot('6-document');
+  await page.locator('#doc-file').setInputFiles({
+    name: 'ikametgah.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.4\n% synthetic\n'),
+  });
+  await page.locator('button.btn.action').click();
+
+  await page.waitForSelector('.illus.big');
+  await shot('7-finish');
+  const finishText = await page.locator('.screen').textContent();
+  if (!finishText?.includes('Örnek Katılım Bankası'))
+    problems.push(`${name}: no way back to the company`);
+
+  // Switching language redraws the current screen.
+  await page.locator('button.lang').click();
+  const other = sessionLocale === 'en' ? 'tr' : 'en';
+  if ((await page.evaluate(() => document.documentElement.lang)) !== other)
+    problems.push(`${name}: language switch did not apply`);
+  await shot('8-finish-switched');
+  await ctx.close();
+}
+
+try {
+  await run({
+    name: 'phone-tr',
+    viewport: { width: 390, height: 844 },
+    locale: 'en-US',
+    sessionLocale: 'tr',
+    scheme: 'light',
+  });
+  await run({
+    name: 'desktop-en-dark',
+    viewport: { width: 1280, height: 900 },
+    locale: 'tr-TR',
+    sessionLocale: 'en',
+    scheme: 'dark',
+  });
+} catch (e) {
+  problems.push(`run failed: ${e.message}`);
+}
+await browser.close();
+server.close();
+console.log(withModels ? 'models: present' : 'models: absent (offline build)');
+if (problems.length) {
+  console.error(problems.join('\n'));
+  process.exit(1);
+}
+console.log('capture e2e: ok');

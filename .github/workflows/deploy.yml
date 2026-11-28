@@ -46,6 +46,8 @@ jobs:
           terraform_wrapper: false
       - run: pnpm install --frozen-lockfile
       - run: pnpm client:build && pnpm console:build
+        env:
+          REQUIRE_MODELS: '1'
       - name: Typecheck and test before deploying
         run: pnpm typecheck && pnpm test
 

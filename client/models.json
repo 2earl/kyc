@@ -1,0 +1,20 @@
+{
+  "comment": "Browser models for the capture app (MediaPipe Tasks, Apache-2.0, Google). scripts/fetch-models.mjs downloads them from storage.googleapis.com, refuses any file whose SHA-256 differs, and the client build copies them to public/capture/models. Never commit the files. Hashes taken 2026-11-28; Google's md5 header matched.",
+  "base": "https://storage.googleapis.com/mediapipe-models/",
+  "models": [
+    {
+      "name": "face_landmarker.f16.v1.task",
+      "path": "face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+      "sha256": "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+      "bytes": 3758596,
+      "licence": "Apache-2.0"
+    },
+    {
+      "name": "gesture_recognizer.f16.v1.task",
+      "path": "gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task",
+      "sha256": "97952348cf6a6a4915c2ea1496b4b37ebabc50cbbf80571435643c455f2b0482",
+      "bytes": 8373440,
+      "licence": "Apache-2.0"
+    }
+  ]
+}

@@ -11,3 +11,4 @@ public/console-app/
 e2e/.*
 verifier/models/
 __pycache__/
+.cache/

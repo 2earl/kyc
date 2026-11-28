@@ -1,80 +1,156 @@
-// UNVERIFIED: written without a camera or the model files, so none of this has run.
-// What needs a device before it can be trusted is listed in docs/STATUS.md ("Unverified").
-// The protocol around it (client/flow.ts) is tested against a fake Vision.
+// The camera and MediaPipe adapter. The protocol around it (client/flow.ts) is tested against a
+// fake Vision; this file is what needs a real device. What changed on 2026-11-28 after the first
+// live capture failed at the camera:
+// - the model files are built into /capture/models (they were never uploaded, so every load 404'd);
+// - the trace is sampled at ~20 Hz instead of every animation frame and kept whole (it used to be
+//   cut to the first 200 frames, about 3 s at 60 fps, so a turn made later was never in it);
+// - every challenge starts from a held, straight pose (`align`), which the server requires;
+// - the sign of yaw and pitch is taken from the face's own geometry, not guessed from the matrix;
+// - "I can't do this" interrupts a running step.
 import { FaceLandmarker, FilesetResolver, GestureRecognizer } from '@mediapipe/tasks-vision';
 import type { ChallengeType, TraceSample } from '../../src/contracts';
+import { evaluateTrace } from '../../src/domain/trace';
 import type { Bytes } from '../api';
-import { CameraError, ModelsMissing, type FrontFields, type Vision } from '../vision';
+import {
+  CameraError,
+  Cannot,
+  ModelsMissing,
+  type Facing,
+  type FrontFields,
+  type StepHooks,
+  type Vision,
+} from '../vision';
+import {
+  CLIENT_POLICY,
+  GESTURE_LABEL,
+  actionProgress,
+  alignIssue,
+  anglesFrom,
+  geometry,
+  signedAngles,
+} from './pose';
 
-const GESTURE_LABEL: Partial<Record<ChallengeType, string>> = {
-  gesture_open_palm: 'Open_Palm',
-  gesture_victory: 'Victory',
-  gesture_thumb_up: 'Thumb_Up',
-  gesture_fist: 'Closed_Fist',
-  gesture_point_up: 'Pointing_Up',
-};
-const GESTURES = new Set(Object.keys(GESTURE_LABEL));
-const deg = (r: number) => (r * 180) / Math.PI;
+const SAMPLE_MS = 50;
+const MAX_SAMPLES = 200;
+const HOLD_MS = 700;
+/** Keep watching this long after the client sees the action done, so the server sees it too. */
+const TAIL_MS = 450;
+const LIVE_MAX_BYTES = 190 * 1024;
 
-/**
- * Head angles from MediaPipe's 4x4 facial transformation matrix (column-major).
- * Sign convention of the contract: the person's own left is positive yaw, up is positive pitch.
- * The video is shown mirrored to the person, but landmarks are computed on the unmirrored frame,
- * so the signs below are a best guess that a real device must confirm (CALIBRATE).
- */
-export function anglesFrom(m: ArrayLike<number>): { yaw: number; pitch: number; roll: number } {
-  const r = (row: number, col: number) => m[col * 4 + row] ?? 0;
-  const pitch = deg(Math.asin(-Math.max(-1, Math.min(1, r(1, 2)))));
-  const yaw = deg(Math.atan2(r(0, 2), r(2, 2)));
-  const roll = deg(Math.atan2(r(1, 0), r(1, 1)));
-  return { yaw: -yaw, pitch: -pitch, roll };
+interface Seen {
+  faces: number;
+  yaw: number;
+  pitch: number;
+  roll: number;
+  absYaw: number;
+  absPitch: number;
+  box: [number, number, number, number];
+  geo: { gy: number; gp: number };
+  blink_l: number;
+  blink_r: number;
+  smile: number;
 }
 
 export class MediaPipeVision implements Vision {
   private stream: MediaStream | null = null;
-  private video: HTMLVideoElement | null = null;
+  private facing: Facing = 'user';
   private face: FaceLandmarker | null = null;
   private gesture: GestureRecognizer | null = null;
+  private loading: Promise<void> | null = null;
+  private lastTs = 0;
+  private base = { gy: 0, gp: 0 };
+  private reference: Promise<Bytes> | null = null;
 
   constructor(
-    private readonly video_: HTMLVideoElement,
-    private readonly modelBase = '/models',
-  ) {
-    this.video = video_;
+    private readonly video: HTMLVideoElement,
+    private readonly modelBase = '/capture/models',
+  ) {}
+
+  preload(): void {
+    this.loading ??= this.load();
+    this.loading.catch(() => undefined);
+  }
+
+  private async load(): Promise<void> {
+    const fileset = await FilesetResolver.forVisionTasks('/capture/wasm');
+    // GPU where the browser offers it (much faster on phones), the CPU otherwise.
+    const make = async <T>(create: (d: 'GPU' | 'CPU') => Promise<T>) => {
+      try {
+        return await create('GPU');
+      } catch {
+        return create('CPU');
+      }
+    };
+    [this.face, this.gesture] = await Promise.all([
+      make((delegate) =>
+        FaceLandmarker.createFromOptions(fileset, {
+          baseOptions: {
+            modelAssetPath: `${this.modelBase}/face_landmarker.f16.v1.task`,
+            delegate,
+          },
+          runningMode: 'VIDEO',
+          numFaces: 2,
+          outputFaceBlendshapes: true,
+          outputFacialTransformationMatrixes: true,
+        }),
+      ),
+      make((delegate) =>
+        GestureRecognizer.createFromOptions(fileset, {
+          baseOptions: {
+            modelAssetPath: `${this.modelBase}/gesture_recognizer.f16.v1.task`,
+            delegate,
+          },
+          runningMode: 'VIDEO',
+          numHands: 1,
+        }),
+      ),
+    ]);
+  }
+
+  async ready(): Promise<void> {
+    this.preload();
+    try {
+      await this.loading;
+    } catch {
+      throw new ModelsMissing('models could not be loaded');
+    }
   }
 
   async start(): Promise<void> {
+    await this.open('user');
+  }
+
+  private async open(facing: Facing): Promise<void> {
+    if (!window.isSecureContext || !navigator.mediaDevices?.getUserMedia)
+      throw new CameraError('insecure');
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
+        video: {
+          facingMode: { ideal: facing },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+        },
         audio: false,
       });
     } catch (e) {
       const name = e instanceof DOMException ? e.name : '';
       throw new CameraError(
-        name === 'NotFoundError' ? 'none' : name === 'NotReadableError' ? 'busy' : 'denied',
+        name === 'NotFoundError' || name === 'OverconstrainedError'
+          ? 'none'
+          : name === 'NotReadableError' || name === 'AbortError'
+            ? 'busy'
+            : 'denied',
       );
     }
-    if (!this.video) return;
+    const reported = this.stream.getVideoTracks()[0]?.getSettings().facingMode;
+    this.facing = reported === 'environment' ? 'environment' : 'user';
     this.video.srcObject = this.stream;
     await this.video.play();
-    try {
-      const fileset = await FilesetResolver.forVisionTasks('/capture/wasm');
-      this.face = await FaceLandmarker.createFromOptions(fileset, {
-        baseOptions: { modelAssetPath: `${this.modelBase}/face_landmarker.task` },
-        runningMode: 'VIDEO',
-        numFaces: 2,
-        outputFaceBlendshapes: true,
-        outputFacialTransformationMatrixes: true,
+    // Wait for real dimensions: a still taken before the first frame is empty.
+    if (this.video.videoWidth === 0)
+      await new Promise<void>((r) => {
+        this.video.addEventListener('loadeddata', () => r(), { once: true });
       });
-      this.gesture = await GestureRecognizer.createFromOptions(fileset, {
-        baseOptions: { modelAssetPath: `${this.modelBase}/gesture_recognizer.task` },
-        runningMode: 'VIDEO',
-        numHands: 1,
-      });
-    } catch {
-      throw new ModelsMissing('models could not be loaded');
-    }
   }
 
   stop(): void {
@@ -82,81 +158,191 @@ export class MediaPipeVision implements Vision {
       t.stop();
     });
     this.stream = null;
+    this.video.srcObject = null;
   }
 
-  async challenge(type: ChallengeType, deadlineMs: number) {
+  async useCamera(facing: Facing): Promise<Facing> {
+    if (this.stream && this.facing === facing) return facing;
+    this.stop();
+    try {
+      await this.open(facing);
+    } catch (e) {
+      // A device without that camera: go back to the one that worked.
+      if (facing === 'environment') await this.open('user');
+      else throw e;
+    }
+    return this.facing;
+  }
+
+  /** One look at the current frame. Timestamps must rise strictly for MediaPipe's VIDEO mode. */
+  private observe(withHand: ChallengeType | null): { seen: Seen; hand: TraceSample['hand'] } {
     const face = this.face;
-    const video = this.video;
-    if (!face || !video) throw new ModelsMissing('not started');
-    const trace: TraceSample[] = [];
-    const t0 = performance.now();
-    while (performance.now() - t0 < deadlineMs) {
-      const now = performance.now();
-      const f = face.detectForVideo(video, now);
-      const h =
-        GESTURES.has(type) && this.gesture ? this.gesture.recognizeForVideo(video, now) : null;
-      const cats = f.faceBlendshapes[0]?.categories ?? [];
-      const score = (n: string) => cats.find((c) => c.categoryName === n)?.score ?? 0;
-      const m = f.facialTransformationMatrixes[0]?.data;
-      const top = h?.gestures[0]?.[0];
-      const lm = h?.landmarks[0];
-      const xs = lm?.map((p) => p.x) ?? [];
-      const ys = lm?.map((p) => p.y) ?? [];
-      const a = m ? anglesFrom(m) : { yaw: 0, pitch: 0, roll: 0 };
-      const box = faceBox(f.faceLandmarks[0]);
-      trace.push({
-        t: Math.round(now - t0),
+    if (!face) throw new ModelsMissing('not loaded');
+    const ts = Math.max(performance.now(), this.lastTs + 1);
+    this.lastTs = ts;
+    const f = face.detectForVideo(this.video, ts);
+    const lm = f.faceLandmarks[0] ?? [];
+    const cats = f.faceBlendshapes[0]?.categories ?? [];
+    const score = (n: string) => cats.find((c) => c.categoryName === n)?.score ?? 0;
+    const m = f.facialTransformationMatrixes[0]?.data;
+    const raw = m ? anglesFrom(m) : { yaw: 0, pitch: 0, roll: 0 };
+    const geo = geometry(lm);
+    const a = signedAngles(raw, geo, this.base);
+    let hand: TraceSample['hand'] = null;
+    if (withHand && GESTURE_LABEL[withHand] && this.gesture) {
+      const h = this.gesture.recognizeForVideo(this.video, ts);
+      const top = h.gestures[0]?.[0];
+      const hl = h.landmarks[0];
+      if (top && hl) {
+        const xs = hl.map((p) => p.x);
+        const ys = hl.map((p) => p.y);
+        hand = {
+          label: top.categoryName,
+          score: top.score,
+          box: [
+            Math.min(...xs),
+            Math.min(...ys),
+            Math.max(...xs) - Math.min(...xs),
+            Math.max(...ys) - Math.min(...ys),
+          ],
+        };
+      }
+    }
+    return {
+      seen: {
         faces: f.faceLandmarks.length,
         ...a,
-        box,
+        absYaw: Math.abs(raw.yaw),
+        absPitch: Math.abs(raw.pitch),
+        box: faceBox(lm),
+        geo,
         blink_l: score('eyeBlinkLeft'),
         blink_r: score('eyeBlinkRight'),
         smile: (score('mouthSmileLeft') + score('mouthSmileRight')) / 2,
-        hand:
-          top && lm
-            ? {
-                label: top.categoryName,
-                score: top.score,
-                box: [
-                  Math.min(...xs),
-                  Math.min(...ys),
-                  Math.max(...xs) - Math.min(...xs),
-                  Math.max(...ys) - Math.min(...ys),
-                ],
-              }
-            : null,
+      },
+      hand,
+    };
+  }
+
+  private nextFrame(): Promise<void> {
+    return new Promise((r) => {
+      if ('requestVideoFrameCallback' in this.video)
+        this.video.requestVideoFrameCallback(() => r());
+      else requestAnimationFrame(() => r());
+    });
+  }
+
+  async align(hooks: StepHooks = {}): Promise<void> {
+    await this.ready();
+    let heldSince: number | null = null;
+    const geos: { gy: number; gp: number }[] = [];
+    for (;;) {
+      if (hooks.signal?.aborted) throw new Cannot();
+      await this.nextFrame();
+      const { seen } = this.observe(null);
+      const issue = alignIssue(seen);
+      const now = performance.now();
+      if (issue === null) {
+        heldSince ??= now;
+        geos.push(seen.geo);
+      } else {
+        heldSince = null;
+        geos.length = 0;
+      }
+      const held = heldSince === null ? 0 : now - heldSince;
+      hooks.onTick?.({ issue, progress: Math.min(1, held / HOLD_MS) });
+      if (held >= HOLD_MS) {
+        // The neutral pose is the reference for which side a later movement goes to.
+        this.base = {
+          gy: geos.reduce((s, g) => s + g.gy, 0) / geos.length,
+          gp: geos.reduce((s, g) => s + g.gp, 0) / geos.length,
+        };
+        this.reference ??= this.snapshot(LIVE_MAX_BYTES, 640);
+        return;
+      }
+    }
+  }
+
+  async challenge(type: ChallengeType, deadlineMs: number, hooks: StepHooks = {}) {
+    await this.ready();
+    const trace: TraceSample[] = [];
+    const t0 = performance.now();
+    let last = -Infinity;
+    let doneAt: number | null = null;
+    let frame: Promise<Bytes> | null = null;
+    while (performance.now() - t0 < deadlineMs && trace.length < MAX_SAMPLES) {
+      if (hooks.signal?.aborted) throw new Cannot();
+      await this.nextFrame();
+      const now = performance.now();
+      if (now - last < SAMPLE_MS) continue;
+      last = now;
+      const { seen, hand } = this.observe(type);
+      trace.push({
+        t: Math.round(now - t0),
+        faces: seen.faces,
+        yaw: seen.yaw,
+        pitch: seen.pitch,
+        roll: seen.roll,
+        box: seen.box,
+        blink_l: seen.blink_l,
+        blink_r: seen.blink_r,
+        smile: seen.smile,
+        hand,
       });
-      await new Promise((r) => requestAnimationFrame(r));
+      const progress = actionProgress(type, trace);
+      hooks.onTick?.({
+        issue: seen.faces === 0 ? 'no_face' : seen.faces > 1 ? 'many_faces' : null,
+        progress: doneAt === null ? progress : 1,
+      });
+      // The frame the server keeps is the one where the movement is at its fullest.
+      if (frame === null && progress >= 1) frame = this.snapshot(LIVE_MAX_BYTES, 640);
+      if (doneAt === null && trace.length >= 10 && evaluateTrace(type, trace, CLIENT_POLICY).ok)
+        doneAt = now;
+      if (doneAt !== null && now - doneAt >= TAIL_MS) break;
     }
     return {
-      trace: trace.slice(0, 200),
-      frame: await this.snapshot(),
+      trace,
+      frame: await (frame ?? this.snapshot(LIVE_MAX_BYTES, 640)),
       claims: { same_face_min_similarity: 1, spoof_score: null },
     };
   }
 
   async referenceFace(): Promise<Bytes> {
-    return this.snapshot();
+    return this.reference ?? this.snapshot(LIVE_MAX_BYTES, 640);
   }
 
-  private async snapshot(): Promise<Bytes> {
+  cardReader(): boolean {
+    return false;
+  }
+
+  still(maxBytes: number): Promise<Bytes> {
+    return this.snapshot(maxBytes, 1600);
+  }
+
+  /** A JPEG of the current frame, scaled to `maxSide` and re-encoded until it fits `maxBytes`. */
+  private async snapshot(maxBytes: number, maxSide: number): Promise<Bytes> {
     const v = this.video;
-    if (!v) throw new ModelsMissing('no video');
-    const scale = Math.min(1, 640 / Math.max(v.videoWidth, v.videoHeight));
-    const c = document.createElement('canvas');
-    c.width = Math.round(v.videoWidth * scale);
-    c.height = Math.round(v.videoHeight * scale);
-    c.getContext('2d')?.drawImage(v, 0, 0, c.width, c.height);
-    const blob = await new Promise<Blob | null>((r) => {
-      c.toBlob(r, 'image/jpeg', 0.8);
-    });
-    if (!blob) throw new ModelsMissing('could not encode frame');
-    return new Uint8Array(await blob.arrayBuffer());
+    if (v.videoWidth === 0) throw new CameraError('busy');
+    let scale = Math.min(1, maxSide / Math.max(v.videoWidth, v.videoHeight));
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const c = document.createElement('canvas');
+      c.width = Math.round(v.videoWidth * scale);
+      c.height = Math.round(v.videoHeight * scale);
+      c.getContext('2d')?.drawImage(v, 0, 0, c.width, c.height);
+      const quality = Math.max(0.55, 0.9 - attempt * 0.08);
+      const blob = await new Promise<Blob | null>((r) => {
+        c.toBlob(r, 'image/jpeg', quality);
+      });
+      if (!blob) break;
+      if (blob.size <= maxBytes) return new Uint8Array(await blob.arrayBuffer());
+      if (quality <= 0.6) scale *= 0.8;
+    }
+    throw new CameraError('busy');
   }
 
   // Not built yet: reading the MRZ and matching faces need OCR and embedding models whose files,
-  // licences and checksums are not decided (docs/STATUS.md). Until then people take the
-  // "I can't do this" route and a reviewer reads the card.
+  // licences and checksums are not decided (docs/STATUS.md). Until then `cardReader()` is false,
+  // the card is photographed for a reviewer and the session ends in review.
   scanBack(): Promise<{ image: Bytes; mrz: [string, string, string] }> {
     return Promise.reject(new ModelsMissing('MRZ reader not installed'));
   }
@@ -179,8 +365,8 @@ export class MediaPipeVision implements Vision {
   }
 }
 
-function faceBox(lm: { x: number; y: number }[] | undefined): [number, number, number, number] {
-  if (!lm || lm.length === 0) return [0, 0, 0, 0];
+function faceBox(lm: readonly { x: number; y: number }[]): [number, number, number, number] {
+  if (lm.length === 0) return [0, 0, 0, 0];
   const xs = lm.map((p) => p.x);
   const ys = lm.map((p) => p.y);
   const x = Math.min(...xs);
