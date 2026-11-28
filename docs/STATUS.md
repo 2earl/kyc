@@ -136,8 +136,8 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - Whether `/s/:link` is served in the test pool (the test returns early when assets are not built).
 - Terraform, deploys, the model files (no names, hashes or licences decided; `models/manifest.json` not written).
 - The 10 ms CPU limit on the free plan.
-- WP-40: the verifier image has never been built here (no Docker in the session); CI job
-  `verifier` builds it and runs its tests. Accuracy on real faces (AC2), cold start and cost
+- WP-40: the verifier image builds and its four tests pass inside it in CI (job `verifier`,
+  2026-11-28); it has not run on Cloudflare. Accuracy on real faces (AC2), cold start and cost
   (AC3) are not measured. The thresholds in `policy.face` were set for the browser's model,
   not for SFace (OpenCV suggests cosine 0.363 for SFace) [Muhtemel].
 
