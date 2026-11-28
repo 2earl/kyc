@@ -3,7 +3,7 @@ import { systemClock, todayUtc } from '../adapters/system';
 import { appendAudit, safeId } from '../audit';
 import { requireCapture } from '../capture/auth';
 import type { ChallengeSubmission, ReasonCode, TraceSample } from '../contracts';
-import { Keyring, encryptEvidence, sha256Hex } from '../crypto';
+import { Keyring, sha256Hex } from '../crypto';
 import { checkDocument, type CheckDraft, type FrontFields } from '../domain/document';
 import { newId } from '../domain/ids';
 import { parseTd1, type MrzData } from '../domain/mrz';
@@ -13,6 +13,13 @@ import { finalize, putCheck } from '../finalize';
 import { ApiError, type AppEnv, isObject, problem } from '../http';
 import { sessionStub } from '../session-do';
 import { emitEvent } from '../webhooks';
+import {
+  deleteEvidence,
+  openDocumentTasks,
+  requiredDocuments,
+  storeEvidence,
+  syncDocumentsCheck,
+} from '../documents';
 import { log } from '../ops';
 import { LIMITS, hit, ipKey, peek } from '../limits';
 import { sandboxChecks, parseSandboxSubject } from '../sandbox';
@@ -274,42 +281,8 @@ capture.put('/evidence', async (c) => {
     .first<{ n: number }>();
   if ((count?.n ?? 0) >= MAX_OBJECTS) return problem(c, 429, 'evidence_limit');
 
-  const ring = Keyring.parse(c.env.MASTER_KEY);
-  let wrapped =
-    (
-      await c.env.DB.prepare('SELECT wrapped_key FROM sessions WHERE id = ?')
-        .bind(sessionId)
-        .first<{ wrapped_key: string | null }>()
-    )?.wrapped_key ?? null;
-  if (!wrapped) {
-    const fresh = await ring.newSessionKey(tenantId, sessionId);
-    await c.env.DB.prepare(
-      'UPDATE sessions SET wrapped_key = ? WHERE id = ? AND wrapped_key IS NULL',
-    )
-      .bind(fresh.wrapped, sessionId)
-      .run();
-    wrapped =
-      (
-        await c.env.DB.prepare('SELECT wrapped_key FROM sessions WHERE id = ?')
-          .bind(sessionId)
-          .first<{ wrapped_key: string }>()
-      )?.wrapped_key ?? fresh.wrapped;
-  }
-  const dataKey = await ring.openSessionKey(tenantId, sessionId, wrapped);
-  const evidenceId = newId('evd', systemClock, systemRandom);
-  const sealed = await encryptEvidence(
-    dataKey,
-    { tenant: tenantId, session: sessionId, evidence: evidenceId, kind },
-    body,
-  );
-  const sha = await sha256Hex(body);
-  await c.env.EVIDENCE.put(`t/${tenantId}/s/${sessionId}/${evidenceId}`, sealed);
-  await c.env.DB.prepare(
-    'INSERT INTO evidence (id, tenant_id, session_id, kind, challenge_id, sha256, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-  )
-    .bind(evidenceId, tenantId, sessionId, kind, challenge, sha, body.length, systemClock.now())
-    .run();
-  return c.json({ evidence_id: evidenceId, sha256: sha }, 201);
+  const stored = await storeEvidence(c.env, tenantId, sessionId, kind, challenge, body);
+  return c.json({ evidence_id: stored.evidenceId, sha256: stored.sha256 }, 201);
 });
 
 capture.post('/challenges/next', async (c) => {
@@ -683,9 +656,91 @@ capture.post('/complete', async (c) => {
   const now = systemClock.now();
   const moved = await sessionStub(c.env, sessionId).transition('processing', now);
   if (!moved.ok) return problem(c, moved.status, moved.code);
+  await syncDocumentsCheck(c.env, tenantId, sessionId, now);
+  await openDocumentTasks(c.env, tenantId, sessionId, now);
   const result = await finalize(c.env, tenantId, sessionId, 'system', now);
   const ctx = await context(c.env, tenantId, sessionId);
   return c.json({ state: result.decision, return_url: ctx.return_url });
+});
+
+const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
+const PDF_MAX = 650 * 1024;
+
+/** What this session's workflow asks for, with where to get each document and what is uploaded. */
+capture.get('/documents', async (c) => {
+  const { tenantId, sessionId } = { tenantId: c.get('tenantId'), sessionId: c.get('sessionId') };
+  const required = await requiredDocuments(c.env.DB, tenantId, sessionId);
+  if (required.length === 0) return c.json({ data: [] });
+  const types = await c.env.DB.prepare(
+    'SELECT code, name_tr, name_en, source_url, sensitive, max_age_days FROM document_types',
+  ).all<{ code: string; sensitive: number }>();
+  const done = await c.env.DB.prepare(
+    'SELECT type FROM document_requests WHERE tenant_id = ? AND session_id = ?',
+  )
+    .bind(tenantId, sessionId)
+    .all<{ type: string }>();
+  return c.json({
+    data: required.map((code) => {
+      const t = types.results.find((x) => x.code === code);
+      return {
+        ...t,
+        code,
+        sensitive: t?.sensitive === 1,
+        uploaded: done.results.some((d) => d.type === code),
+      };
+    }),
+  });
+});
+
+/** An e-Devlet PDF for one required document. A second upload replaces the first. */
+capture.put('/documents/:type', async (c) => {
+  const { tenantId, sessionId } = { tenantId: c.get('tenantId'), sessionId: c.get('sessionId') };
+  const type = c.req.param('type');
+  if (c.req.header('content-type') !== 'application/pdf')
+    return problem(c, 415, 'unsupported_media_type');
+  const body = c.get('body');
+  if (body.length === 0 || body.length > PDF_MAX) return problem(c, 413, 'payload_too_large');
+  if (!PDF_MAGIC.every((m, i) => body[i] === m)) return problem(c, 422, 'not_a_pdf');
+  const required = await requiredDocuments(c.env.DB, tenantId, sessionId);
+  if (!required.includes(type)) return problem(c, 422, 'document_not_requested');
+  const sum = await sessionStub(c.env, sessionId).summary();
+  if (sum?.state !== 'document') return problem(c, 409, 'invalid_state');
+  const meta = await c.env.DB.prepare(
+    `SELECT s.mode, t.sensitive FROM sessions s, document_types t WHERE s.tenant_id = ? AND s.id = ? AND t.code = ?`,
+  )
+    .bind(tenantId, sessionId, type)
+    .first<{ mode: string; sensitive: number }>();
+  if (!meta) return problem(c, 422, 'document_not_requested');
+  // A sensitive document needs its own explicit consent, not the general one (ADMIN §6.4).
+  const consent = c.req.header('x-document-consent') ?? null;
+  if (meta.sensitive === 1 && (consent === null || !/^[A-Za-z0-9._-]{1,32}$/.test(consent)))
+    return problem(c, 422, 'consent_required');
+  if (meta.mode === 'sandbox') return c.json({ ok: true, stored: false });
+
+  const now = systemClock.now();
+  const prev = await c.env.DB.prepare(
+    'SELECT id, evidence_id FROM document_requests WHERE session_id = ? AND type = ?',
+  )
+    .bind(sessionId, type)
+    .first<{ id: string; evidence_id: string | null }>();
+  const stored = await storeEvidence(c.env, tenantId, sessionId, `supp_${type}`, null, body);
+  if (prev?.evidence_id) await deleteEvidence(c.env, tenantId, sessionId, prev.evidence_id, now);
+  const id = prev?.id ?? newId('dcr', systemClock, systemRandom);
+  await c.env.DB.prepare(
+    `INSERT INTO document_requests (id, tenant_id, session_id, type, status, evidence_id, consent_version, created_at)
+     VALUES (?1, ?2, ?3, ?4, 'uploaded', ?5, ?6, ?7)
+     ON CONFLICT (session_id, type) DO UPDATE SET evidence_id = ?5, consent_version = ?6, status = 'uploaded'`,
+  )
+    .bind(id, tenantId, sessionId, type, stored.evidenceId, consent, now)
+    .run();
+  await appendAudit(c.env.DB, {
+    tenant_id: tenantId,
+    at: now,
+    actor: 'person',
+    action: 'document.uploaded',
+    target: safeId(id),
+  });
+  return c.json({ id, type, status: 'uploaded' }, 201);
 });
 
 capture.post('/cannot', async (c) => {
@@ -707,6 +762,8 @@ capture.post('/cannot', async (c) => {
     now,
   );
   if (r.state === 'processing') {
+    await syncDocumentsCheck(c.env, tenantId, sessionId, now);
+    await openDocumentTasks(c.env, tenantId, sessionId, now);
     const result = await finalize(c.env, tenantId, sessionId, 'system', now);
     const ctx = await context(c.env, tenantId, sessionId);
     return c.json({ state: result.decision, return_url: ctx.return_url });
@@ -730,6 +787,21 @@ capture.post('/sandbox/complete', async (c) => {
   if (!moved.ok) return problem(c, moved.status, moved.code);
   for (const check of sandboxChecks(outcome)) {
     await putCheck(c.env.DB, tenantId, sessionId, check, now);
+  }
+  if ((await requiredDocuments(c.env.DB, tenantId, sessionId)).length > 0) {
+    await putCheck(
+      c.env.DB,
+      tenantId,
+      sessionId,
+      {
+        kind: 'supplementary_documents',
+        status: 'pass',
+        source: 'server',
+        score: null,
+        reasons: [],
+      },
+      now,
+    );
   }
   const to = await sessionStub(c.env, sessionId).summary();
   if (to?.state !== 'processing') return problem(c, 409, 'invalid_state');

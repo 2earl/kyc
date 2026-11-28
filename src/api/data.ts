@@ -5,6 +5,8 @@ import { requireScope } from '../auth/login-token';
 import { Keyring, decryptEvidence } from '../crypto';
 import type { AppEnv } from '../http';
 import { problem } from '../http';
+import { periodOf } from '../domain/billing';
+import { activePlan, liveSessionsStarted, usageOf } from '../entitlements';
 import { purgeSession } from '../purge';
 
 export const data = new Hono<AppEnv>();
@@ -122,4 +124,78 @@ data.delete('/subjects/:ref', requireScope('kyc.data:delete'), async (c) => {
     else if (out === 'not_final') active++;
   }
   return c.json({ erased, still_active: active });
+});
+
+/** Supplementary documents of a session: status and the structured finding, never the file. */
+data.get('/sessions/:id/documents', requireScope('kyc.identity:read'), async (c) => {
+  const tenantId = c.get('tenantId');
+  const id = c.req.param('id');
+  const rows = await c.env.DB.prepare(
+    'SELECT type, status, outcome_reason, finding_sealed, decided_at FROM document_requests WHERE tenant_id = ? AND session_id = ? ORDER BY created_at',
+  )
+    .bind(tenantId, id)
+    .all<{
+      type: string;
+      status: string;
+      outcome_reason: string | null;
+      finding_sealed: string | null;
+      decided_at: number | null;
+    }>();
+  const ring = Keyring.parse(c.env.MASTER_KEY);
+  const out = [];
+  for (const r of rows.results) {
+    out.push({
+      type: r.type,
+      status: r.status,
+      reason: r.outcome_reason,
+      decided_at: r.decided_at === null ? null : new Date(r.decided_at * 1000).toISOString(),
+      finding: r.finding_sealed
+        ? (JSON.parse(await ring.unseal(tenantId, 'doc-finding', r.finding_sealed)) as unknown)
+        : null,
+    });
+  }
+  if (out.some((d) => d.finding !== null)) {
+    await appendAudit(c.env.DB, {
+      tenant_id: tenantId,
+      at: systemClock.now(),
+      actor: `client:${c.get('clientId')}`,
+      action: 'identity.viewed',
+      target: safeId(id),
+    });
+  }
+  return c.json({ data: out });
+});
+
+/** The customer's own plan, what it allows, and this month's use against it. */
+data.get('/plan', requireScope('kyc.usage:read'), async (c) => {
+  const tenantId = c.get('tenantId');
+  const plan = await activePlan(c.env.DB, tenantId);
+  if (!plan) return problem(c, 404, 'no_subscription');
+  const now = systemClock.now();
+  const period = periodOf(now);
+  return c.json({
+    plan: { code: plan.code, version: plan.version, name: plan.name },
+    currency: plan.currency,
+    monthly_fee_minor: plan.monthly_fee_minor,
+    included_sessions: plan.included_sessions,
+    quota_mode: plan.quota_mode,
+    billing: plan.billing,
+    features: plan.features,
+    prices: plan.prices,
+    period,
+    sessions_started: await liveSessionsStarted(c.env.DB, tenantId, now),
+    usage: await usageOf(c.env.DB, tenantId, period),
+  });
+});
+
+/** Finalised statements only: a draft is the operator's working paper. */
+data.get('/statements', requireScope('kyc.usage:read'), async (c) => {
+  const rows = await c.env.DB.prepare(
+    "SELECT id, period, currency, billing, lines, total_minor FROM statements WHERE tenant_id = ? AND status = 'final' ORDER BY period DESC LIMIT 36",
+  )
+    .bind(c.get('tenantId'))
+    .all<{ lines: string }>();
+  return c.json({
+    data: rows.results.map((r) => ({ ...r, lines: JSON.parse(r.lines) as unknown })),
+  });
 });

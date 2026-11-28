@@ -25,9 +25,9 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 | WP-19 | Card capture and MRZ                  | blocked     |     | MRZ reader not built; needs OCR model decision                                                                     |
 | WP-20 | Card front and tilt                   | blocked     |     | needs card reader                                                                                                  |
 | WP-21 | Face match in the browser             | blocked     |     | needs face-embedding model and licence decision (not InsightFace)                                                  |
-| WP-22 | Review console                        | in progress |     | review API done; no UI                                                                                             |
-| WP-23 | Tenant console                        | in progress |     | tenant API done; no UI                                                                                             |
-| WP-24 | Staff console                         | todo        |     |                                                                                                                    |
+| WP-22 | Review console                        | replaced    |     | by WP-54 (API done in WP-51)                                                                                       |
+| WP-23 | Tenant console                        | replaced    |     | by WP-55                                                                                                           |
+| WP-24 | Staff console                         | replaced    |     | by WP-53 (API done in WP-50)                                                                                       |
 | WP-25 | Sandbox mode                          | done        |     | magic subjects, /c/v1/sandbox/complete, docs/INTEGRATION.md, examples/verify.ts; banner in client not done         |
 | WP-26 | Retention and erasure                 | done        |     | erasure + retention cron                                                                                           |
 | WP-27 | Abuse limits                          | done        |     | per-IP open, Turnstile lockout, tenant/hour, daily budget guard; Cloudflare rate-limit rules in infra/ not written |
@@ -37,6 +37,15 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 | WP-31 | Legal texts and data-protection docs  | todo        |     |                                                                                                                    |
 | WP-32 | Calibration                           | todo        |     | thresholds are placeholders                                                                                        |
 | WP-33 | Emanet integration                    | todo        |     |                                                                                                                    |
+| WP-50 | Admin core API                        | done        |     | settings, staff, plans, tenants, subscriptions, entitlements, statements                                           |
+| WP-51 | Documents and back-office API         | done        |     | catalogue, upload, queue, claim, blind second approval, managed review                                             |
+| WP-52 | Console sign-in                       | todo        |     | OIDC with login; nothing built                                                                                     |
+| WP-53 | Admin screens                         | todo        |     |                                                                                                                    |
+| WP-54 | Back-office screens                   | todo        |     |                                                                                                                    |
+| WP-55 | Customer dashboard                    | todo        |     |                                                                                                                    |
+| WP-56 | Capture: document step                | todo        |     | server route exists; no client screen, no follow-up link                                                           |
+| WP-57 | Back-office quality and capacity      | todo        |     |                                                                                                                    |
+| WP-58 | Statement export                      | todo        |     |                                                                                                                    |
 
 ## Measurements
 
@@ -51,20 +60,23 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 | --- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
 | Q1  | Free tier is a hard rule for v1. AL2 (server-side inference) stays out until paid compute is approved.                                                   | [Tahmin]   |
 | Q2  | Repo stays public (org rule). Calibrated thresholds live in D1 workflow config, never in the repo; the defaults in the repo are public and conservative. | [Muhtemel] |
-| Q3  | Tenants review with their own staff (`tenant_members`); 2earl staff review for Emanet.                                                                   | [Muhtemel] |
-| Q4  | Working assumption for drafting: the tenant (e.g. Emanet's company) is controller, 2earl is processor. The legal entity behind 2earl is unknown to me.   | [Tahmin]   |
+| Q3  | Superseded by the owner's brief (PLAN D16): the customer's staff or the operator's back office (paid).                                                   | [Kesin]    |
+| Q4  | Answered by the owner (PLAN D14): a company in Turkey, name to follow; it is configuration in the admin API.                                             | [Kesin]    |
 | Q5  | Emanet Saha is treated as a web app. NFC (AL3) is out of v1.                                                                                             | [Tahmin]   |
 | Q6  | No KPS access in v1; no registry check (AL4 out).                                                                                                        | [Muhtemel] |
 
 ## Things the owner must do by hand
 
-- Confirm or correct Q4, Q5, Q6 above (facts only the owner knows).
+- Confirm or correct Q5 and Q6 above (facts only the owner knows).
+- Enter the operator's legal entity, the first plans and prices, and the first staff (`BOOTSTRAP_STAFF`), once the company exists.
+- A lawyer's view on criminal-record checks per customer type (COMPLIANCE §6a).
 - After WP-02: `MASTER_KEY` and `TURNSTILE_SECRET` secrets; first `terraform apply`.
 - After WP-07: register the KYC resource server, scopes and console client in login.
 
 ## Contract change requests
 
 - CCR-1: `tenant_clients` table maps a login client to a tenant.
+- CCR-3: administration, plans, supplementary documents (ADMIN.md, CONTRACTS §12, migration 0005).
 - CCR-2: `tenant_members` table holds reviewer roles; reviewers authenticate with a login token plus membership.
 
 ## Deviations from the design
@@ -85,9 +97,9 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 ## Open items
 
 - Unique index on `sessions.link_token_hash`.
-- Consoles, e2e, security review, legal texts, calibration, Emanet.
+- All screens (WP-52 to WP-56), e2e, security review, legal texts, calibration, Emanet.
 - `github.com/2earl/kyc` exists and is empty. `git push` was denied by the permission classifier ("sensitive information leakage"); a scan found no secrets in 93 files or in history. Push still needs to happen.
 
 ## Notes for the next session
 
-140 tests pass at HEAD. Next: model decision for WP-19/21, consoles (WP-22–24), WP-28 metrics, Playwright (WP-29).
+164+ tests pass at HEAD. Next: console sign-in (WP-52), then back-office screens (WP-54) because that is where paid work happens; then WP-56.

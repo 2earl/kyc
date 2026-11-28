@@ -9,6 +9,7 @@ import { newId } from './domain/ids';
 import { type CheckRow } from './resource';
 import { sessionStub } from './session-do';
 import { emitEvent } from './webhooks';
+import { dueAt } from './documents';
 
 const RETENTION_DAYS = { standard: 30, short: 7, zero: 0 } as const;
 
@@ -77,7 +78,7 @@ export async function finalize(
   opts: { reviewPolicy?: 'always' | 'auto' } = {},
 ) {
   const s = await env.DB.prepare(
-    `SELECT s.subject_ref, s.mode, s.identity_sealed, w.review_policy, w.required_level, w.retention
+    `SELECT s.subject_ref, s.mode, s.identity_sealed, w.review_policy, w.required_level, w.retention, w.review_mode, w.documents
      FROM sessions s JOIN workflows w ON w.id = s.workflow_id WHERE s.tenant_id = ? AND s.id = ?`,
   )
     .bind(tenantId, sessionId)
@@ -88,6 +89,8 @@ export async function finalize(
       review_policy: 'always' | 'auto';
       required_level: AssuranceLevel;
       retention: keyof typeof RETENTION_DAYS;
+      review_mode: 'auto' | 'tenant' | 'managed';
+      documents: string;
     }>();
   if (!s) throw new Error('session vanished');
 
@@ -99,6 +102,8 @@ export async function finalize(
     checks,
     review_policy: opts.reviewPolicy ?? s.review_policy,
     required_level: s.required_level,
+    // A workflow with documents can never be approved without them, not even by a reviewer.
+    also_required: s.documents === '[]' ? [] : ['supplementary_documents'],
   });
 
   let attestation: string | null = null;
@@ -150,8 +155,37 @@ export async function finalize(
     )
     .run();
 
-  const moved = await sessionStub(env, sessionId).transition(result.decision, now);
-  if (!moved.ok) throw new Error(`cannot move to ${result.decision}: ${moved.code}`);
+  // Re-deciding a session that waits for a person (a document was verified, say) may leave it
+  // waiting: then there is no transition and no second "review required" event.
+  const before = (await sessionStub(env, sessionId).summary())?.state;
+  const stays = before === 'review' && result.decision === 'review';
+  if (!stays) {
+    const moved = await sessionStub(env, sessionId).transition(result.decision, now);
+    if (!moved.ok) throw new Error(`cannot move to ${result.decision}: ${moved.code}`);
+  }
+  if (final) {
+    await env.DB.prepare(
+      "UPDATE backoffice_tasks SET status = 'cancelled', done_at = ? WHERE session_id = ? AND status = 'open'",
+    )
+      .bind(now, sessionId)
+      .run();
+  } else if (s.review_mode === 'managed' && s.mode === 'live' && !result.reviewed) {
+    // The operator's back office reviews this customer's sessions (ADMIN §5, §8).
+    await env.DB.prepare(
+      `INSERT INTO backoffice_tasks (id, tenant_id, session_id, kind, sensitive, due_at, created_at)
+       SELECT ?1, ?2, ?3, 'identity_review', 0, ?4, ?5
+       WHERE NOT EXISTS (SELECT 1 FROM backoffice_tasks WHERE session_id = ?3 AND kind = 'identity_review' AND status = 'open')`,
+    )
+      .bind(
+        newId('tsk', systemClock, systemRandom),
+        tenantId,
+        sessionId,
+        await dueAt(env.DB, tenantId, now),
+        now,
+      )
+      .run();
+  }
+  if (stays) return result;
   await appendAudit(env.DB, {
     tenant_id: tenantId,
     at: now,
@@ -162,7 +196,7 @@ export async function finalize(
   });
   if (final) {
     await env.DB.prepare(
-      'INSERT INTO usage_events (id, tenant_id, session_id, mode, kind, at) VALUES (?, ?, ?, ?, ?, ?)',
+      'INSERT INTO usage_events (id, tenant_id, session_id, mode, kind, at) VALUES (?, ?, ?, ?, ?, ?)', // item: none
     )
       .bind(
         newId('whd', systemClock, systemRandom),

@@ -16,12 +16,12 @@ checks beyond the ID card. Administration was the least designed part of the pro
 
 ## 2. Parties and surfaces
 
-| Party                         | Who                                                 | Surface               |
-| ----------------------------- | --------------------------------------------------- | --------------------- |
-| Operator                      | The Turkish company that runs the service           | Admin (`/admin`)      |
-| Back office                   | The operator's verification staff                   | Back office (`/backoffice`) |
-| Customer (tenant)             | A company that buys KYC, or Emanet (internal)       | Dashboard (`/console`) |
-| Person                        | The individual being verified                       | Capture (`/s/:link`)  |
+| Party             | Who                                           | Surface                     |
+| ----------------- | --------------------------------------------- | --------------------------- |
+| Operator          | The Turkish company that runs the service     | Admin (`/admin`)            |
+| Back office       | The operator's verification staff             | Back office (`/backoffice`) |
+| Customer (tenant) | A company that buys KYC, or Emanet (internal) | Dashboard (`/console`)      |
+| Person            | The individual being verified                 | Capture (`/s/:link`)        |
 
 One Worker, one database, three role-gated surfaces. Each surface is server-rendered HTML over
 the same JSON APIs that tests exercise, so nothing a console can do is untested.
@@ -32,10 +32,10 @@ the same JSON APIs that tests exercise, so nothing a console can do is untested.
 audit row; old versions are kept because consent records and statements refer to what was true
 when they were made.
 
-| Key            | Content                                                                                     |
-| -------------- | ------------------------------------------------------------------------------------------- |
+| Key            | Content                                                                                                          |
+| -------------- | ---------------------------------------------------------------------------------------------------------------- |
 | `legal_entity` | name, address, MERSİS no, tax office and number, KEP address, contact e-mail, VERBİS no, data-protection contact |
-| `support`      | support e-mail and hours shown to customers                                                 |
+| `support`      | support e-mail and hours shown to customers                                                                      |
 
 Rules: no tenant can be activated for live use until `legal_entity` is set (a processing
 agreement needs a counterparty), and the capture page names the operator from this setting. The
@@ -50,15 +50,15 @@ problem; it makes the operator the party that must sign and notify the standard 
 
 Staff sign in through login.2earl.com; `staff_members` maps a login user to roles.
 
-| Role                 | May                                                                              | May not                         |
-| -------------------- | -------------------------------------------------------------------------------- | ------------------------------- |
-| `platform_admin`     | operator settings, staff, tenants, subscriptions, document catalogue             | see evidence or identity        |
-| `finance`            | plans, prices, statements                                                        | see evidence; change tenants    |
-| `compliance`         | approve a tenant for sensitive documents, read audit logs, erasure requests      | change prices                   |
-| `backoffice_reviewer`| claim and decide tasks; see evidence of the task they hold                       | anything outside a claimed task |
-| `sensitive_reviewer` | as reviewer, plus tasks for sensitive documents (criminal record)                |                                 |
-| `backoffice_lead`    | assign and release tasks, see queue metrics, second approval                     | decide a task they first-reviewed |
-| `support`            | tenant metadata, delivery logs, health                                           | evidence without a tenant grant |
+| Role                  | May                                                                         | May not                           |
+| --------------------- | --------------------------------------------------------------------------- | --------------------------------- |
+| `platform_admin`      | operator settings, staff, tenants, subscriptions, document catalogue        | see evidence or identity          |
+| `finance`             | plans, prices, statements                                                   | see evidence; change tenants      |
+| `compliance`          | approve a tenant for sensitive documents, read audit logs, erasure requests | change prices                     |
+| `backoffice_reviewer` | claim and decide tasks; see evidence of the task they hold                  | anything outside a claimed task   |
+| `sensitive_reviewer`  | as reviewer, plus tasks for sensitive documents (criminal record)           |                                   |
+| `backoffice_lead`     | assign and release tasks, see queue metrics, second approval                | decide a task they first-reviewed |
+| `support`             | tenant metadata, delivery logs, health                                      | evidence without a tenant grant   |
 
 A person can hold several roles, but `finance` and the reviewer roles cannot be combined with
 `platform_admin` on one account once there is more than one staff member (checked on write).
@@ -103,11 +103,11 @@ and expensive", and it is also the selling point: a human-verified, identity-bou
 
 `document_types` rows; the admin adds types without a deploy.
 
-| Code                  | Document (e-Devlet service)                 | Sensitive | Max age (default) | Structured finding returned to the customer |
-| --------------------- | ------------------------------------------- | --------- | ----------------- | ------------------------------------------- |
-| `residence`           | Yerleşim Yeri (İkametgâh) Belgesi           | no        | 30 days           | address as on the document                  |
-| `population_register` | Nüfus Kayıt Örneği                          | no        | 30 days           | none (verified / not verified)              |
-| `criminal_record`     | Adli Sicil Kaydı                            | **yes**   | 30 days           | `record_present: true/false` only           |
+| Code                  | Document (e-Devlet service)       | Sensitive | Max age (default) | Structured finding returned to the customer |
+| --------------------- | --------------------------------- | --------- | ----------------- | ------------------------------------------- |
+| `residence`           | Yerleşim Yeri (İkametgâh) Belgesi | no        | 30 days           | address as on the document                  |
+| `population_register` | Nüfus Kayıt Örneği                | no        | 30 days           | none (verified / not verified)              |
+| `criminal_record`     | Adli Sicil Kaydı                  | **yes**   | 30 days           | `record_present: true/false` only           |
 
 Candidates for later, same mechanism: SGK hizmet dökümü, öğrenci belgesi, askerlik durum
 belgesi, vergi levhası.
@@ -118,15 +118,19 @@ belgesi, vergi levhası.
    them (they need their e-Devlet password); the capture page shows, per document, where to get
    it and that it must be newer than the maximum age.
 2. After the ID card step the person uploads each PDF (`PUT /c/v1/documents/:type`, PDF only,
-   up to 1.5 MB). It is encrypted like other evidence. Sandbox sessions discard it.
+   up to 650 KB). It is encrypted like other evidence. Sandbox sessions discard it.
 3. `/complete` adds a check `supplementary_documents`: `inconclusive` with `SUPP_DOC_PENDING` when
    all are uploaded, `SUPP_DOC_MISSING` when one is absent. The session goes to `review` and a
    back-office task is created per uploaded document.
-4. A reviewer claims a task (a lock of 15 minutes), sees the PDF and the session's TCKN, does the
-   e-Devlet lookup, and records `verified` (with the finding) or `rejected` (with a reason).
+4. A reviewer claims a task (a lock of 15 minutes, one task at a time), sees the PDF and the
+   session's TCKN, does the e-Devlet lookup, and records one of: `verified` (with the finding,
+   and an explicit statement that the lookup was done), `rejected` (not found at source, content
+   differs, another person's document), or `unusable` (too old, unreadable, wrong document,
+   expired at source).
    Every view of the PDF or the TCKN is an audit row.
 5. When all documents of a session are verified the check becomes `pass`. A rejection makes it
-   `fail` with `SUPP_DOC_REJECTED` (hard: declined). The decision rule then runs again. A
+   `fail` with `SUPP_DOC_REJECTED` (hard: declined). An unusable document leaves the session in
+   review with `SUPP_DOC_MISSING`. The decision rule then runs again. A
    workflow that requires documents can never be approved without that `pass`, not even by a
    reviewer (it is a server-required check).
 6. The customer reads findings with `GET /v1/sessions/:id/documents` (scope `kyc.identity:read`).
@@ -155,7 +159,7 @@ its purpose is a legal question per customer. **[Lawyer]** The design therefore:
   the document step is on the roadmap (WP-56); until then such workflows should use a longer
   session lifetime. [Muhtemel]
 - A document can expire in e-Devlet before the back office looks. The task carries a due time
-  (plan SLA, default 8 working hours) and the queue is ordered by it.
+  (plan SLA in hours, default 8) and the queue is ordered by it.
 - Throughput is bounded by people. One reviewer handles perhaps 15 to 25 documents an hour
   [Tahmin]; pricing must cover that, and the budget guard should cap open tasks.
 
@@ -176,7 +180,8 @@ these tables.
 - **Internal customers** (Emanet): `billing: internal`. Usage is metered exactly like anyone
   else's, so the real cost is visible, and the statement is zero-rated and marked "internal".
 - **Metering**: `usage_events` kinds `session_completed`, `managed_review`, `document_verified`
-  (with the document code). Sandbox usage is metered separately and never priced.
+  (with the document code). A document is charged when the back office reaches a result,
+  `verified` or `rejected`; an `unusable` upload is not charged. Sandbox usage is metered separately and never priced.
 - **Statement** (`statements`): one per tenant and month, built from usage and the subscription's
   plan version; `draft` until finance finalises it; a final statement is immutable.
 - **Enforcement**: a live session needs an active subscription (`402 no_subscription`); a `hard`
@@ -218,12 +223,25 @@ the operator in v1, not self-service.
 
 ## 11. Decisions taken here
 
-| #   | Decision                                                                                  | Tag        |
-| --- | ----------------------------------------------------------------------------------------- | ---------- |
-| A1  | Operator identity is versioned configuration; nothing in code names a company.            | [Kesin]    |
-| A2  | Commercial package = three dials on a workflow, limited by the plan; AL stays technical.  | [Muhtemel] |
-| A3  | e-Devlet documents are verified by people through the public barcode service, bound to the session's TCKN; no scraping. | [Muhtemel] |
-| A4  | Criminal records: double gate, separate consent, boolean finding, immediate deletion.     | [Muhtemel] |
-| A5  | This service meters and states; invoices and payments stay in the accounting tool.        | [Muhtemel] |
-| A6  | Emanet is an `internal` tenant: metered, zero-rated.                                      | [Kesin]    |
-| A7  | Both review models exist: the customer's own staff, or the operator's back office (paid). This replaces the earlier Q3 answer. | [Kesin] |
+| #   | Decision                                                                                                                       | Tag        |
+| --- | ------------------------------------------------------------------------------------------------------------------------------ | ---------- |
+| A1  | Operator identity is versioned configuration; nothing in code names a company.                                                 | [Kesin]    |
+| A2  | Commercial package = three dials on a workflow, limited by the plan; AL stays technical.                                       | [Muhtemel] |
+| A3  | e-Devlet documents are verified by people through the public barcode service, bound to the session's TCKN; no scraping.        | [Muhtemel] |
+| A4  | Criminal records: double gate, separate consent, boolean finding, immediate deletion.                                          | [Muhtemel] |
+| A5  | This service meters and states; invoices and payments stay in the accounting tool.                                             | [Muhtemel] |
+| A6  | Emanet is an `internal` tenant: metered, zero-rated.                                                                           | [Kesin]    |
+| A7  | Both review models exist: the customer's own staff, or the operator's back office (paid). This replaces the earlier Q3 answer. | [Kesin]    |
+
+## 12. Built and not built (2026-11-28)
+
+Built and tested as JSON APIs: operator settings, staff roles and bootstrap, plans and versions,
+tenant lifecycle, subscriptions, entitlement checks, statements, the document catalogue, PDF
+upload, back-office queue, claim, blind second approval, decisions, managed identity review,
+metering, the customer's plan, statement and document endpoints.
+
+Not built: every screen (admin, back office, dashboard); console sign-in through login (OIDC);
+the capture client's document step and the separate consent screen; the follow-up link for
+documents (WP-56); quality sampling (WP-57); a cap on open tasks; four-eyes for managed identity
+review; statement export for the accounting tool; reading the barcode out of the PDF to save the
+reviewer typing.

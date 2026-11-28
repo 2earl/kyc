@@ -1,0 +1,157 @@
+import { systemClock, systemRandom } from './adapters/system';
+import { Keyring, encryptEvidence, sha256Hex } from './crypto';
+import type { CheckDraft } from './domain/document';
+import { newId } from './domain/ids';
+import { activePlan } from './entitlements';
+import { putCheck } from './finalize';
+
+/** Supplementary documents (docs/ADMIN.md §6). */
+export type RequestStatus = 'uploaded' | 'verified' | 'rejected' | 'unusable';
+
+/** Encrypts and stores one object under the session's data key; shared by images and PDFs. */
+export async function storeEvidence(
+  env: Env,
+  tenantId: string,
+  sessionId: string,
+  kind: string,
+  challenge: string | null,
+  body: Uint8Array,
+): Promise<{ evidenceId: string; sha256: string }> {
+  const ring = Keyring.parse(env.MASTER_KEY);
+  const read = () =>
+    env.DB.prepare('SELECT wrapped_key FROM sessions WHERE id = ?')
+      .bind(sessionId)
+      .first<{ wrapped_key: string | null }>();
+  let wrapped = (await read())?.wrapped_key ?? null;
+  if (!wrapped) {
+    const fresh = await ring.newSessionKey(tenantId, sessionId);
+    await env.DB.prepare('UPDATE sessions SET wrapped_key = ? WHERE id = ? AND wrapped_key IS NULL')
+      .bind(fresh.wrapped, sessionId)
+      .run();
+    wrapped = (await read())?.wrapped_key ?? fresh.wrapped;
+  }
+  const dataKey = await ring.openSessionKey(tenantId, sessionId, wrapped);
+  const evidenceId = newId('evd', systemClock, systemRandom);
+  const sealed = await encryptEvidence(
+    dataKey,
+    { tenant: tenantId, session: sessionId, evidence: evidenceId, kind },
+    body,
+  );
+  const sha256 = await sha256Hex(body);
+  await env.EVIDENCE.put(`t/${tenantId}/s/${sessionId}/${evidenceId}`, sealed);
+  await env.DB.prepare(
+    'INSERT INTO evidence (id, tenant_id, session_id, kind, challenge_id, sha256, bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+  )
+    .bind(evidenceId, tenantId, sessionId, kind, challenge, sha256, body.length, systemClock.now())
+    .run();
+  return { evidenceId, sha256 };
+}
+
+export async function deleteEvidence(
+  env: Env,
+  tenantId: string,
+  sessionId: string,
+  evidenceId: string,
+  now: number,
+): Promise<void> {
+  await env.EVIDENCE.delete(`t/${tenantId}/s/${sessionId}/${evidenceId}`);
+  await env.DB.prepare('UPDATE evidence SET deleted_at = ? WHERE tenant_id = ? AND id = ?')
+    .bind(now, tenantId, evidenceId)
+    .run();
+}
+
+/**
+ * One check for all documents of a session. Pure.
+ * rejected → fail (hard); all verified → pass; something absent or unusable → missing; else pending.
+ */
+export function documentsCheck(
+  required: readonly string[],
+  requests: readonly { type: string; status: RequestStatus }[],
+): CheckDraft | null {
+  if (required.length === 0) return null;
+  const of = (t: string) => requests.find((r) => r.type === t)?.status;
+  const base = { kind: 'supplementary_documents', score: null } as const;
+  if (required.some((t) => of(t) === 'rejected'))
+    return { ...base, status: 'fail', source: 'reviewer', reasons: ['SUPP_DOC_REJECTED'] };
+  if (required.every((t) => of(t) === 'verified'))
+    return { ...base, status: 'pass', source: 'reviewer', reasons: [] };
+  if (required.some((t) => of(t) === undefined || of(t) === 'unusable'))
+    return { ...base, status: 'inconclusive', source: 'server', reasons: ['SUPP_DOC_MISSING'] };
+  return { ...base, status: 'inconclusive', source: 'server', reasons: ['SUPP_DOC_PENDING'] };
+}
+
+export async function requiredDocuments(db: D1Database, tenantId: string, sessionId: string) {
+  const r = await db
+    .prepare(
+      'SELECT w.documents FROM sessions s JOIN workflows w ON w.id = s.workflow_id WHERE s.tenant_id = ? AND s.id = ?',
+    )
+    .bind(tenantId, sessionId)
+    .first<{ documents: string }>();
+  return r ? (JSON.parse(r.documents) as string[]) : [];
+}
+
+/** Recomputes and stores the documents check from the requests as they are now. */
+export async function syncDocumentsCheck(
+  env: Env,
+  tenantId: string,
+  sessionId: string,
+  now: number,
+): Promise<CheckDraft | null> {
+  const required = await requiredDocuments(env.DB, tenantId, sessionId);
+  if (required.length === 0) return null;
+  const rows = await env.DB.prepare(
+    'SELECT type, status FROM document_requests WHERE tenant_id = ? AND session_id = ?',
+  )
+    .bind(tenantId, sessionId)
+    .all<{ type: string; status: RequestStatus }>();
+  const draft = documentsCheck(required, rows.results);
+  if (draft) {
+    // The check's source changes between server and reviewer; remove the other one first.
+    await env.DB.prepare(
+      "DELETE FROM checks WHERE tenant_id = ? AND session_id = ? AND kind = 'supplementary_documents'",
+    )
+      .bind(tenantId, sessionId)
+      .run();
+    await putCheck(env.DB, tenantId, sessionId, draft, now);
+  }
+  return draft;
+}
+
+export async function dueAt(db: D1Database, tenantId: string, now: number): Promise<number> {
+  const plan = await activePlan(db, tenantId);
+  return now + (plan?.features.sla_hours ?? 8) * 3600;
+}
+
+/** One back-office task per uploaded document that does not have one yet. */
+export async function openDocumentTasks(
+  env: Env,
+  tenantId: string,
+  sessionId: string,
+  now: number,
+): Promise<number> {
+  const rows = await env.DB.prepare(
+    `SELECT r.id, t.sensitive FROM document_requests r JOIN document_types t ON t.code = r.type
+     WHERE r.tenant_id = ? AND r.session_id = ? AND r.status = 'uploaded'
+       AND NOT EXISTS (SELECT 1 FROM backoffice_tasks k WHERE k.document_request_id = r.id AND k.status = 'open')`,
+  )
+    .bind(tenantId, sessionId)
+    .all<{ id: string; sensitive: number }>();
+  if (rows.results.length === 0) return 0;
+  const due = await dueAt(env.DB, tenantId, now);
+  await env.DB.batch(
+    rows.results.map((r) =>
+      env.DB.prepare(
+        "INSERT INTO backoffice_tasks (id, tenant_id, session_id, kind, document_request_id, sensitive, due_at, created_at) VALUES (?, ?, ?, 'document', ?, ?, ?, ?)",
+      ).bind(
+        newId('tsk', systemClock, systemRandom),
+        tenantId,
+        sessionId,
+        r.id,
+        r.sensitive,
+        due,
+        now,
+      ),
+    ),
+  );
+  return rows.results.length;
+}

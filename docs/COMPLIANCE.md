@@ -89,6 +89,24 @@ Automating the citizen-facing web form or solving its CAPTCHA is not an acceptab
 - Standards a buyer will ask about: ISO/IEC 30107-3 (presentation-attack detection testing),
   ISO/IEC 27001. v1 claims neither. An independent PAD test is a Phase 5 goal once AL2 exists.
 
+## 6a. Supplementary documents from e-Devlet (added 2026-11-28)
+
+- Criminal-conviction data is special-category data (KVKK Art. 6). [Kesin] The 2024 amendment
+  (Law 7499, in force 1 June 2024) made explicit consent one of several conditions instead of the
+  only one; a condition is still required. [Kesin] Whether a customer may ask for a criminal
+  record for its purpose is decided per customer. **[Lawyer]**
+- Design answer (ADMIN §6.4): plan gate and per-tenant approval by compliance with the declared
+  legal basis; a separate explicit consent; only a present/absent flag is returned; the file is
+  deleted when the task is decided; two reviewers.
+- Residence and population-register documents contain other people's data (household, family).
+  The finding returned is limited to what the catalogue defines; the file follows the workflow's
+  retention. **[Lawyer]** to confirm the notice text covers third parties' data on these documents.
+- Verification uses the public barcode service by hand. Automating it is out of scope. [Muhtemel]
+  that automated use would breach the service's terms; not verified.
+- Back-office staff of the operator see identity data and documents: this is processing by the
+  processor's personnel and must be in the processing agreement, with confidentiality undertakings
+  and training records per person. **[Lawyer]**
+
 ## 7. Sources consulted
 
 - BDDK, Bankalarca Kullanılacak Uzaktan Kimlik Tespiti Yöntemlerine ve Elektronik Ortamda

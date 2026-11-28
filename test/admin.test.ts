@@ -352,7 +352,14 @@ describe('statements (ADMIN §7)', () => {
     expect(s.total_minor).toBe(5000 + 2 * 700 + 2000 + 15000);
     expect(s.lines.find((l) => l.item === 'session_overage')?.quantity).toBe(2);
     expect((await make(last)).status).toBe(200); // a draft can be rebuilt
+    const mine = () => call('/v1/statements', bearer(t.client));
+    expect((await j<{ data: object[] }>(await mine())).data).toHaveLength(0); // drafts are not shown
     expect((await call(`/admin/v1/statements/${s.id}/finalise`, fin, 'POST', {})).status).toBe(200);
+    expect((await j<{ data: { id: string }[] }>(await mine())).data[0]?.id).toBe(s.id);
+    const plan = await j<{ included_sessions: number; billing: string; usage: object }>(
+      await call('/v1/plan', bearer(t.client)),
+    );
+    expect(plan).toMatchObject({ included_sessions: 1, billing: 'invoice' });
     expect(await code(await make(last))).toBe('statement_final');
     expect((await call(`/admin/v1/statements/${s.id}/finalise`, fin, 'POST', {})).status).toBe(409);
   });

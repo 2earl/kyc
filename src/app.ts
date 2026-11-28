@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { admin, setting } from './api/admin';
+import { backoffice } from './api/backoffice';
 import { capture } from './api/capture';
 import { data } from './api/data';
 import { review } from './api/review';
@@ -32,6 +33,7 @@ app.get('/operator', async (c) => {
   );
 });
 app.route('/admin/v1', admin);
+app.route('/backoffice/v1', backoffice);
 app.route('/c/v1', capture);
 app.route('/', pages);
 

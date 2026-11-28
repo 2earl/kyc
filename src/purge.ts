@@ -47,6 +47,12 @@ export async function purgeSession(
     env.DB.prepare(
       'UPDATE reviews SET note_sealed = NULL WHERE tenant_id = ? AND session_id = ?',
     ).bind(tenantId, sessionId),
+    env.DB.prepare(
+      'UPDATE document_requests SET finding_sealed = NULL WHERE tenant_id = ? AND session_id = ?',
+    ).bind(tenantId, sessionId),
+    env.DB.prepare(
+      "UPDATE backoffice_tasks SET status = 'cancelled', proposal = NULL, done_at = ? WHERE session_id = ? AND status = 'open'",
+    ).bind(now, sessionId),
   ]);
   await appendAudit(env.DB, {
     tenant_id: tenantId,

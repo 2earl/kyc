@@ -457,3 +457,21 @@ client/steps/           consent.ts device.ts liveness.ts document.ts done.ts
 models/manifest.json    name, url, sha256, licence of every model file
 migrations/  infra/  test/  test/fixtures/  e2e/  docs/
 ```
+
+## 12. Administration, plans, documents (CCR-3)
+
+Normative text: `docs/ADMIN.md`. Schema: `migrations/0005_admin_plans_documents.sql` (§9 above
+stays equal to migration 0001; later migrations are additive).
+
+| Surface | Auth | Routes |
+| --- | --- | --- |
+| Admin `/admin/v1` | login token + `staff_members` role | `settings/:key`, `staff`, `plans` (+ `activate`, `retire`), `tenants` (+ `activate`, `suspend`, `subscription`, `clients`, `members/:userId`, `sensitive-approval`), `document-types`, `statements` (+ `finalise`) |
+| Back office `/backoffice/v1` | login token + reviewer role | `tasks`, `tasks/:id` (held only), `tasks/:id/claim`, `release`, `evidence/:eid`, `decision`, `metrics` |
+| Tenant `/v1` | as §7.1 | `plan`, `statements` (`kyc.usage:read`); `sessions/:id/documents` (`kyc.identity:read`); workflows accept `review_mode`, `documents` |
+| Capture `/c/v1` | as §7.2 | `GET documents`, `PUT documents/:type` (`application/pdf`, ≤ 650 KB, `X-Document-Consent` for sensitive types) |
+| Public | none | `GET /operator` |
+
+New problem codes: `402 no_subscription`, `402 quota_exceeded`, `402 seats_exhausted`,
+`422 not_in_plan`, `409 workflow_not_in_plan`, `422 sensitive_not_approved`, `403 not_staff`,
+`403 task_not_held`.
+
