@@ -71,7 +71,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - Enter the operator's legal entity, the first plans and prices, and the first staff (`BOOTSTRAP_STAFF`), once the company exists.
 - A lawyer's view on criminal-record checks per customer type (COMPLIANCE §6a).
 - After WP-02: `MASTER_KEY` and `TURNSTILE_SECRET` secrets; first `terraform apply`.
-- After WP-07: register the KYC resource server, scopes and console client in login.
+- Register the KYC resource server, scope `kyc.console` and the console client in login (its Apps page cannot fetch the client document until the Worker is deployed).
 
 ## Contract change requests
 
@@ -96,9 +96,8 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Open items
 
-- Unique index on `sessions.link_token_hash`.
-- All screens (WP-53 to WP-56), e2e, security review, legal texts, calibration, Emanet.
-- `github.com/2earl/kyc` exists and is empty. `git push` was denied by the permission classifier ("sensitive information leakage"); a scan found no secrets in 93 files or in history. Push still needs to happen.
+- Admin screens (WP-53), customer dashboard (WP-55), follow-up link for documents, e2e, security review, legal texts, calibration, Emanet.
+- Pushed to `github.com/2earl/kyc` (2026-11-28). The earlier denial was a missing repo authorization for the session.
 
 ## Notes for the next session
 
