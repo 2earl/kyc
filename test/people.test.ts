@@ -7,7 +7,7 @@ import { seedStaff } from './helpers';
 /** People from login (CCR-9): addresses beside account IDs, search for platform admins only. */
 const HOST = 'https://kyc.2earl.com';
 const rnd = () => Math.random().toString(36).slice(2, 10);
-const call = (path: string, headers: object) =>
+const call = (path: string, headers: Record<string, string>) =>
   exports.default.fetch(`${HOST}${path}`, { headers });
 const j = async <T>(r: Response) => (await r.json()) as T;
 
