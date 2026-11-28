@@ -115,6 +115,12 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   The §10 `Verifier` port becomes one `compare(reference, probes)` with raw similarities (the old
   verdict methods had no policy to judge by and were never implemented). No new reason code,
   route or column. CONTRACTS.md §10, §17.
+- CCR-11 (owner report 2026-11-28, implemented): `POST /admin/v1/tenants/:id/activate` also takes
+  `plan_id` and `quota_mode` and writes subscription and activation together (nothing is written
+  when a condition fails; `409 invalid_state` for a customer already live); plan codes may
+  contain hyphens; `GET /operator` gains `support { email, hours }`, which default to
+  `information@2earl.com` and weekdays 09:00–18:00 Istanbul time until the operator sets them.
+  CONTRACTS.md §18.
 
 ## Deviations from the design
 

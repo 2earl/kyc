@@ -196,22 +196,65 @@ async function tenantsTab(ctx: AdminCtx): Promise<Node[]> {
       : Promise.resolve({ data: [] as Plan[] }),
   ]);
   const active = plans.data.filter((p) => p.status === 'active');
+  // The public operator card names the company once it is on file (no 404 to log).
+  const legalSet = await api.get<{ name: string | null }>('/operator').then(
+    (o) => o.name !== null,
+    () => false,
+  );
 
+  /** What live use needs, shown as a checklist; the plan can be chosen in the same step. */
   const activate = (x: Tenant) => {
     const dpa = h('input', { type: 'date', name: 'dpa' });
+    const needsDpa = x.kind === 'external' && x.dpa_signed_at === null;
+    const plan = select('plan', [
+      ...(x.plan_code
+        ? [['', `${t('a_keep_plan')}: ${x.plan_code} v${String(x.plan_version)}`]]
+        : []),
+      ...active.map((p) => [p.id, `${p.name} · ${p.code} v${String(p.version)}`]),
+    ] as [string, string][]);
+    const check = (ok: boolean, label: string, hint?: Node | string) =>
+      h(
+        'li',
+        { class: ok ? 'check ok' : 'check todo' },
+        h('span', { class: 'check-mark', 'aria-hidden': 'true' }, ok ? '✓' : '•'),
+        h('span', {}, label, hint ? h('span', { class: 'check-hint' }, ' ', hint) : null),
+      );
+    const list = h(
+      'ul',
+      { class: 'checklist' },
+      check(
+        legalSet,
+        t('a_need_operator'),
+        legalSet ? undefined : h('a', { href: '#/settings' }, t('a_go_operator')),
+      ),
+      check(
+        x.plan_code !== null || active.length > 0,
+        t('a_need_plan'),
+        x.plan_code !== null || active.length > 0
+          ? undefined
+          : h('a', { href: '#/plans' }, t('a_go_plans')),
+      ),
+      check(!needsDpa, x.kind === 'external' ? t('a_need_dpa') : t('a_need_dpa_internal')),
+    );
+    const fields: Node[] = [list];
+    if (active.length > 0) fields.push(field(t('a_plan'), plan, t('a_activate_plan_hint')));
+    if (x.kind === 'external') fields.push(field(t('a_dpa'), dpa, t('a_dpa_hint')));
     openDrawer(
       ctx,
       `${t('a_activate')}: ${x.display_name}`,
       t('a_activate_hint'),
-      [field(t('a_dpa'), dpa, t('a_dpa_hint'))],
+      fields,
       t('a_activate'),
-      () =>
-        run(
+      () => {
+        const made = activateBody(dpa.value);
+        if (made.ok && plan.value !== '') made.body = { ...made.body, plan_id: plan.value };
+        return run(
           ctx,
-          activateBody(dpa.value),
+          made,
           (b) => api.post(`/admin/v1/tenants/${x.id}/activate`, b),
           t('a_activated'),
-        ),
+        );
+      },
     );
   };
   const suspend = (x: Tenant) =>

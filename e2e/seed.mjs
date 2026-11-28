@@ -8,6 +8,15 @@ const users = {
   u_admin: ['platform_admin'],
   u_fin: ['finance', 'compliance'],
   u_rev: ['backoffice_reviewer', 'backoffice_lead'],
+  u_all: [
+    'platform_admin',
+    'finance',
+    'compliance',
+    'backoffice_reviewer',
+    'sensitive_reviewer',
+    'backoffice_lead',
+    'support',
+  ],
 };
 const tokens = {};
 let sql = '';

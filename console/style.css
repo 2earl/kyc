@@ -1052,10 +1052,10 @@ input.search-input {
   display: inline-block;
 }
 .menu-list {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  z-index: 20;
+  /* A popover in the top layer: placed by console/ui.ts menu(), never clipped by a container. */
+  position: fixed;
+  inset: auto;
+  margin: 0;
   min-width: 230px;
   padding: 4px;
   background: var(--surface);
@@ -1779,4 +1779,35 @@ ul.people-list li {
 }
 ul.people-list li + li {
   border-top: 1px solid var(--border);
+}
+
+/* ── Checklist (activation) ────────────────────────────────────────────────────────────── */
+.checklist {
+  list-style: none;
+  margin: 0 0 16px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface-2);
+  display: grid;
+  gap: 8px;
+}
+.checklist .check {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+}
+.checklist .check-mark {
+  width: 1.2em;
+  text-align: center;
+  font-weight: 600;
+}
+.checklist .ok .check-mark {
+  color: var(--good);
+}
+.checklist .todo .check-mark {
+  color: var(--wait);
+}
+.checklist .check-hint a {
+  color: var(--link);
 }

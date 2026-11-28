@@ -73,6 +73,62 @@ describe('staff gate (ADMIN §4)', () => {
   });
 });
 
+describe('activation in one step (owner report 2026-11-28)', () => {
+  it('chooses the plan with the activation and writes nothing when a condition fails', async () => {
+    const adminH = await seedStaff(`adm${rnd()}`, ['platform_admin']);
+    await call('/admin/v1/settings/legal_entity', adminH, 'PUT', { name: 'Operator A.Ş.' });
+    const id = `one-${rnd()}`;
+    await call('/admin/v1/tenants', adminH, 'POST', { id, display_name: 'One Step' });
+    const plan = await seedPlan();
+    const activate = (b: object) => call(`/admin/v1/tenants/${id}/activate`, adminH, 'POST', b);
+    // No agreement date: refused, and the plan is not saved either.
+    expect(await code(await activate({ plan_id: plan }))).toBe('dpa_required');
+    const none = await env.DB.prepare('SELECT COUNT(*) AS n FROM subscriptions WHERE tenant_id = ?')
+      .bind(id)
+      .first<{ n: number }>();
+    expect(none?.n).toBe(0);
+    expect(await code(await activate({ plan_id: 'pln_nope', dpa_signed_at: '2026-11-01' }))).toBe(
+      'plan_not_active',
+    );
+    const ok = await j<{ status: string; subscription: { plan_id: string; billing: string } }>(
+      await activate({ plan_id: plan, dpa_signed_at: '2026-11-01' }),
+    );
+    expect(ok).toMatchObject({
+      status: 'active',
+      subscription: { plan_id: plan, billing: 'invoice' },
+    });
+    expect(await code(await activate({}))).toBe('invalid_state'); // already live
+  });
+
+  it('accepts plan codes with hyphens, as the form says', async () => {
+    const fin = await seedStaff(`fin${rnd()}`, ['finance']);
+    const r = await call('/admin/v1/plans', fin, 'POST', { ...PLAN, code: `starter-${rnd()}` });
+    expect(r.status).toBe(201);
+  });
+});
+
+describe('support contact (owner, 2026-11-28)', () => {
+  it('defaults to information@2earl.com until the operator sets its own', async () => {
+    await env.DB.prepare("DELETE FROM platform_settings WHERE key = 'support'").run();
+    const adminH = await seedStaff(`adm${rnd()}`, ['platform_admin']);
+    const d = await j<{ default: boolean; value: { email: string; hours: string } }>(
+      await call('/admin/v1/settings/support', adminH),
+    );
+    expect(d).toMatchObject({ default: true, value: { email: 'information@2earl.com' } });
+    expect(d.value.hours).toContain('09:00–18:00');
+    expect(
+      (await j<{ support: { email: string } }>(await call('/operator', {}))).support.email,
+    ).toBe('information@2earl.com');
+    await call('/admin/v1/settings/support', adminH, 'PUT', {
+      email: 'destek@example.com',
+      hours: '7/24',
+    });
+    expect(await j(await call('/operator', {}))).toMatchObject({
+      support: { email: 'destek@example.com', hours: '7/24' },
+    });
+  });
+});
+
 describe('operator settings (ADMIN §3)', () => {
   it('versions the legal entity and publishes only name and contact', async () => {
     const adminH = await seedStaff(`adm${rnd()}`, ['platform_admin']);

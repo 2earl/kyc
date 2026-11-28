@@ -567,3 +567,15 @@ has no internet, keeps and logs nothing. Files: `src/domain/face.ts`, `src/adapt
 (the container adapter for the §10 `Verifier` port, which CCR-10 changed from
 `faceMatch` / `presentationAttack` / `sameFace` verdicts to one `compare` with raw similarities,
 so thresholds stay in the workflow policy), `src/face-verifier.ts`.
+
+## 18. Activation in one step, support contact (CCR-11)
+
+| Surface | Auth | Change |
+| --- | --- | --- |
+| Admin `/admin/v1` | `platform_admin` | `POST tenants/:id/activate` takes optional `plan_id`, `quota_mode`; answers `{ id, status, subscription }` (`subscription` is `null` when no plan was given); `409 invalid_state` when already active. All conditions are checked before anything is written |
+| Admin `/admin/v1` | `finance` | `POST plans`: `code` matches `^[a-z][a-z0-9_-]{1,39}$` |
+| Admin `/admin/v1` | any staff | `GET settings/support` answers the defaults with `version: 0, default: true` until set |
+| Public | none | `GET /operator` gains `support: { email, hours }` |
+
+Support defaults: `information@2earl.com`; "Pazartesi–Cuma 09:00–18:00 (TSİ) · Mon–Fri
+09:00–18:00 (Istanbul time)".

@@ -42,7 +42,8 @@ export class Api {
   }
 
   async get<T>(path: string): Promise<T> {
-    const r = await fetch(path, { credentials: 'same-origin' });
+    // Console data is live; never a cached copy (/operator is cacheable for the public).
+    const r = await fetch(path, { credentials: 'same-origin', cache: 'no-store' });
     if (!r.ok) return this.fail(r);
     return (await r.json()) as T;
   }
@@ -74,7 +75,8 @@ export class Api {
 
   /** A file as an object URL; the caller revokes it. */
   async fileUrl(path: string, type: string): Promise<string> {
-    const r = await fetch(path, { credentials: 'same-origin' });
+    // Console data is live; never a cached copy (/operator is cacheable for the public).
+    const r = await fetch(path, { credentials: 'same-origin', cache: 'no-store' });
     if (!r.ok) return this.fail(r);
     return URL.createObjectURL(new Blob([await r.arrayBuffer()], { type }));
   }

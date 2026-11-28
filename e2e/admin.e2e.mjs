@@ -84,6 +84,17 @@ await submitDrawer(a);
 step(`tenant create: ${await outcome(a)}`);
 await a.waitForSelector('table.data');
 await shot(a, '02-admin-tenants');
+// The row menu of the only row must not be clipped by the table (owner report 2026-11-28).
+await a.locator('tr', { hasText: 'Emanet' }).getByRole('button', { name: 'Actions' }).click();
+const lastItem = a.getByRole('menuitem').last();
+const box = await lastItem.boundingBox();
+const reachable = await a.evaluate(
+  ([x, y]) => document.elementFromPoint(x, y)?.closest('[role=menuitem]') !== null,
+  [box.x + box.width / 2, box.y + box.height / 2],
+);
+step(`menu not clipped: ${reachable}`);
+await shot(a, '02b-admin-row-menu');
+await a.keyboard.press('Escape');
 
 // 2. Finance: a plan, activated, then the subscription.
 const f = await as('u_fin');
@@ -192,6 +203,7 @@ const unexpected = problems.filter(
 const expected = [
   'legal entity: toast: Saved.',
   'tenant create: toast: Created',
+  'menu not clipped: true',
   'plan create: toast: Created',
   'plan activate: toast: Activated',
   'subscription: toast: Saved.',

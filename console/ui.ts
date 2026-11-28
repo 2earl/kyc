@@ -259,7 +259,9 @@ export function menu(
   items: { label: string; icon?: IconNode; onSelect: () => void; danger?: boolean }[],
 ): HTMLElement {
   if (items.length === 0) return h('span');
-  const list = h('div', { class: 'menu-list', role: 'menu', hidden: true });
+  // A popover lives in the top layer, so no table or card with overflow can clip it; it closes
+  // on Escape and on a click elsewhere by itself.
+  const list = h('div', { class: 'menu-list', role: 'menu', popover: 'auto' });
   const trigger = h(
     'button',
     {
@@ -267,21 +269,53 @@ export function menu(
       class: 'btn ghost icon-only',
       'aria-label': label,
       'aria-haspopup': 'menu',
+      'aria-expanded': 'false',
       title: label,
     },
     icon(Ellipsis),
   );
   const wrap = h('div', { class: 'menu' }, trigger, list);
-  const hide = () => {
-    list.hidden = true;
-    document.removeEventListener('click', outside);
+  const buttons = () => [...list.querySelectorAll<HTMLButtonElement>('button[role=menuitem]')];
+  const place = () => {
+    const r = trigger.getBoundingClientRect();
+    const w = list.offsetWidth;
+    const hgt = list.offsetHeight;
+    const below = window.innerHeight - r.bottom;
+    const top = below >= hgt + 8 || below >= r.top ? r.bottom + 4 : r.top - hgt - 4;
+    list.style.top = `${String(Math.max(8, top))}px`;
+    list.style.left = `${String(Math.max(8, Math.min(r.right - w, window.innerWidth - w - 8)))}px`;
   };
-  const outside = (e: Event) => {
-    if (!wrap.contains(e.target as Node)) hide();
+  const close = () => {
+    if (list.matches(':popover-open')) list.hidePopover();
   };
   trigger.addEventListener('click', () => {
-    list.hidden = !list.hidden;
-    if (!list.hidden) document.addEventListener('click', outside);
+    list.togglePopover();
+  });
+  list.addEventListener('toggle', (e) => {
+    const open = (e as ToggleEvent).newState === 'open';
+    trigger.setAttribute('aria-expanded', String(open));
+    if (open) {
+      place();
+      buttons()[0]?.focus({ preventScroll: true });
+      // Follow the trigger while the page scrolls or resizes.
+      window.addEventListener('scroll', place, { capture: true, passive: true });
+      window.addEventListener('resize', place);
+    } else {
+      window.removeEventListener('scroll', place, { capture: true });
+      window.removeEventListener('resize', place);
+    }
+  });
+  list.addEventListener('keydown', (e) => {
+    const all = buttons();
+    const at = all.indexOf(document.activeElement as HTMLButtonElement);
+    const go = (i: number) => all[(i + all.length) % all.length]?.focus();
+    if (e.key === 'ArrowDown') go(at + 1);
+    else if (e.key === 'ArrowUp') go(at - 1);
+    else if (e.key === 'Home') go(0);
+    else if (e.key === 'End') go(all.length - 1);
+    else if (e.key === 'Escape') trigger.focus();
+    else return;
+    e.preventDefault();
   });
   for (const it of items)
     list.append(
@@ -292,7 +326,7 @@ export function menu(
           role: 'menuitem',
           class: it.danger ? 'danger' : '',
           onclick: () => {
-            hide();
+            close();
             it.onSelect();
           },
         },

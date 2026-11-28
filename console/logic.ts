@@ -98,7 +98,7 @@ const bad = (error: string): Made => ({ ok: false, error });
 
 const TENANT_ID = /^[a-z0-9][a-z0-9_-]{2,63}$/;
 const ORIGIN = /^https:\/\/[a-z0-9.-]+(:\d+)?$/;
-const PLAN_CODE = /^[a-z][a-z0-9_]{1,39}$/;
+const PLAN_CODE = /^[a-z][a-z0-9_-]{1,39}$/;
 const USER_ID = /^[\x21-\x7e]{1,128}$/;
 const words = (s: string) => s.split(/[\s,]+/).filter((x) => x !== '');
 

@@ -87,8 +87,24 @@ export async function setting(db: D1Database, key: string) {
     : null;
 }
 
+/** Support contact until the operator sets its own (owner, 2026-11-28). */
+export const SUPPORT_DEFAULT = {
+  email: 'information@2earl.com',
+  hours: 'Pazartesi–Cuma 09:00–18:00 (TSİ) · Mon–Fri 09:00–18:00 (Istanbul time)',
+} as const;
+export async function supportContact(db: D1Database): Promise<{ email: string; hours: string }> {
+  const s = await setting(db, 'support');
+  return {
+    email: s?.value.email ?? SUPPORT_DEFAULT.email,
+    hours: s?.value.hours ?? SUPPORT_DEFAULT.hours,
+  };
+}
+
 admin.get('/settings/:key', requireStaff(), async (c) => {
-  const s = await setting(c.env.DB, c.req.param('key'));
+  const key = c.req.param('key');
+  const s = await setting(c.env.DB, key);
+  if (!s && key === 'support')
+    return c.json({ version: 0, set_at: null, value: { ...SUPPORT_DEFAULT }, default: true });
   return s ? c.json(s) : problem(c, 404, 'not_found');
 });
 
@@ -240,7 +256,7 @@ admin.get('/plans', requireStaff('finance', 'platform_admin'), async (c) => {
 admin.post('/plans', requireStaff('finance'), async (c) => {
   const b = await body(c);
   const code = text(b.code, 'code', 40, true) ?? '';
-  if (!/^[a-z][a-z0-9_]{1,39}$/.test(code)) throw new ApiError(422, 'invalid_field', 'code');
+  if (!/^[a-z][a-z0-9_-]{1,39}$/.test(code)) throw new ApiError(422, 'invalid_field', 'code');
   const name = text(b.name, 'name', 80, true) ?? '';
   const int = (v: unknown, f: string) => {
     if (typeof v !== 'number' || !Number.isInteger(v) || v < 0 || v > 1_000_000_000)
@@ -380,9 +396,47 @@ admin.post('/tenants', requireStaff('platform_admin'), async (c) => {
   return c.json({ id, display_name: name, kind, status: 'pending' }, 201);
 });
 
+/** A new active subscription, ending the current one: the statements that check plan and quota. */
+async function subscriptionStatements(
+  db: D1Database,
+  tenant: { id: string; kind: string },
+  b: Record<string, unknown>,
+  now: number,
+) {
+  const plan = await db
+    .prepare("SELECT id FROM plans WHERE id = ? AND status = 'active'")
+    .bind(typeof b.plan_id === 'string' ? b.plan_id : '')
+    .first<{ id: string }>();
+  if (!plan) throw new ApiError(422, 'plan_not_active');
+  const quota = b.quota_mode ?? 'hard';
+  if (quota !== 'hard' && quota !== 'overage')
+    throw new ApiError(422, 'invalid_field', 'quota_mode');
+  // Free use is a property of who the customer is, not a discount anyone can grant.
+  const billing = tenant.kind === 'internal' ? 'internal' : 'invoice';
+  if (b.billing !== undefined && b.billing !== billing)
+    throw new ApiError(422, 'billing_follows_tenant_kind');
+  const subId = newId('sub', systemClock, systemRandom);
+  return {
+    view: { id: subId, tenant_id: tenant.id, plan_id: plan.id, quota_mode: quota, billing },
+    statements: [
+      db
+        .prepare(
+          "UPDATE subscriptions SET status = 'ended', ended_at = ? WHERE tenant_id = ? AND status = 'active'",
+        )
+        .bind(now, tenant.id),
+      db
+        .prepare(
+          "INSERT INTO subscriptions (id, tenant_id, plan_id, status, quota_mode, billing, started_at) VALUES (?, ?, ?, 'active', ?, ?, ?)",
+        )
+        .bind(subId, tenant.id, plan.id, quota, billing, now),
+    ],
+  };
+}
+
 /**
  * Live use needs: the operator's legal entity on file, a subscription, and, for an external
- * customer, the date the processing agreement was signed.
+ * customer, the date the processing agreement was signed. A plan may be chosen in the same call
+ * (`plan_id`, `quota_mode`); nothing is written unless every condition holds.
  */
 admin.post('/tenants/:id/activate', requireStaff('platform_admin'), async (c) => {
   const id = c.req.param('id');
@@ -391,6 +445,7 @@ admin.post('/tenants/:id/activate', requireStaff('platform_admin'), async (c) =>
     .bind(id)
     .first<{ kind: string; status: string; dpa_signed_at: number | null }>();
   if (!t) return problem(c, 404, 'not_found');
+  if (t.status === 'active') return problem(c, 409, 'invalid_state');
   if (!(await setting(c.env.DB, 'legal_entity'))) return problem(c, 409, 'operator_not_configured');
   let dpa = t.dpa_signed_at;
   if (b.dpa_signed_at !== undefined) {
@@ -401,14 +456,21 @@ admin.post('/tenants/:id/activate', requireStaff('platform_admin'), async (c) =>
       throw new ApiError(422, 'invalid_field', 'dpa_signed_at');
   }
   if (t.kind === 'external' && dpa === null) return problem(c, 409, 'dpa_required');
-  if (!(await activePlan(c.env.DB, id))) return problem(c, 409, 'subscription_required');
-  await c.env.DB.prepare(
-    "UPDATE tenants SET status = 'active', dpa_signed_at = ?, updated_at = ? WHERE id = ?",
-  )
-    .bind(dpa, systemClock.now(), id)
-    .run();
+  const now = systemClock.now();
+  const sub =
+    b.plan_id !== undefined
+      ? await subscriptionStatements(c.env.DB, { id, kind: t.kind }, b, now)
+      : null;
+  if (!sub && !(await activePlan(c.env.DB, id))) return problem(c, 409, 'subscription_required');
+  await c.env.DB.batch([
+    ...(sub?.statements ?? []),
+    c.env.DB.prepare(
+      "UPDATE tenants SET status = 'active', dpa_signed_at = ?, updated_at = ? WHERE id = ?",
+    ).bind(dpa, now, id),
+  ]);
+  if (sub) await tenantAudit(c, id, 'tenant.subscription_set');
   await tenantAudit(c, id, 'tenant.activated');
-  return c.json({ id, status: 'active' });
+  return c.json({ id, status: 'active', subscription: sub?.view ?? null });
 });
 
 admin.post('/tenants/:id/suspend', requireStaff('platform_admin'), async (c) => {
@@ -430,29 +492,10 @@ admin.put('/tenants/:id/subscription', requireStaff('platform_admin', 'finance')
     .bind(id)
     .first<{ kind: string }>();
   if (!t) return problem(c, 404, 'not_found');
-  const plan = await c.env.DB.prepare("SELECT id FROM plans WHERE id = ? AND status = 'active'")
-    .bind(typeof b.plan_id === 'string' ? b.plan_id : '')
-    .first<{ id: string }>();
-  if (!plan) throw new ApiError(422, 'plan_not_active');
-  const quota = b.quota_mode ?? 'hard';
-  if (quota !== 'hard' && quota !== 'overage')
-    throw new ApiError(422, 'invalid_field', 'quota_mode');
-  // Free use is a property of who the customer is, not a discount anyone can grant.
-  const billing = t.kind === 'internal' ? 'internal' : 'invoice';
-  if (b.billing !== undefined && b.billing !== billing)
-    throw new ApiError(422, 'billing_follows_tenant_kind');
-  const now = systemClock.now();
-  const subId = newId('sub', systemClock, systemRandom);
-  await c.env.DB.batch([
-    c.env.DB.prepare(
-      "UPDATE subscriptions SET status = 'ended', ended_at = ? WHERE tenant_id = ? AND status = 'active'",
-    ).bind(now, id),
-    c.env.DB.prepare(
-      "INSERT INTO subscriptions (id, tenant_id, plan_id, status, quota_mode, billing, started_at) VALUES (?, ?, ?, 'active', ?, ?, ?)",
-    ).bind(subId, id, plan.id, quota, billing, now),
-  ]);
+  const sub = await subscriptionStatements(c.env.DB, { id, kind: t.kind }, b, systemClock.now());
+  await c.env.DB.batch(sub.statements);
   await tenantAudit(c, id, 'tenant.subscription_set');
-  return c.json({ id: subId, tenant_id: id, plan_id: plan.id, quota_mode: quota, billing });
+  return c.json(sub.view);
 });
 
 admin.post('/tenants/:id/clients', requireStaff('platform_admin'), async (c) => {
@@ -535,7 +578,7 @@ admin.get('/document-types', requireStaff(), async (c) => {
 
 admin.put('/document-types/:code', requireStaff('platform_admin'), async (c) => {
   const code = c.req.param('code');
-  if (!/^[a-z][a-z0-9_]{1,39}$/.test(code)) throw new ApiError(422, 'invalid_field', 'code');
+  if (!/^[a-z][a-z0-9_-]{1,39}$/.test(code)) throw new ApiError(422, 'invalid_field', 'code');
   const b = await body(c);
   const nameTr = text(b.name_tr, 'name_tr', 120, true);
   const nameEn = text(b.name_en, 'name_en', 120, true);

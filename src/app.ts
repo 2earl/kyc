@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { admin, setting } from './api/admin';
+import { admin, setting, supportContact } from './api/admin';
 import { backoffice } from './api/backoffice';
 import { capture } from './api/capture';
 import { data } from './api/data';
@@ -30,7 +30,12 @@ app.get('/operator', async (c) => {
   // Public by nature: who runs the service. Only the name and contact, never the tax numbers.
   const s = await setting(c.env.DB, 'legal_entity');
   return c.json(
-    { name: s?.value.name ?? null, email: s?.value.email ?? null, kep: s?.value.kep ?? null },
+    {
+      name: s?.value.name ?? null,
+      email: s?.value.email ?? null,
+      kep: s?.value.kep ?? null,
+      support: await supportContact(c.env.DB),
+    },
     200,
     { 'cache-control': 'public, max-age=300' },
   );
