@@ -242,8 +242,9 @@ metering, the customer's plan, statement and document endpoints.
 
 Console sign-in through login is built (STATUS.md, WP-52).
 
-Not built: every screen (admin, back office, dashboard);
-the capture client's document step and the separate consent screen; the follow-up link for
-documents (WP-56); quality sampling (WP-57); a cap on open tasks; four-eyes for managed identity
+The back-office screens (WP-54) and the capture document step with its separate consent (WP-56)
+are built; neither has run in a real browser against a deployed Worker.
+
+Not built: the admin screens and the customer dashboard; the follow-up link for documents; quality sampling (WP-57); a cap on open tasks; four-eyes for managed identity
 review; statement export for the accounting tool; reading the barcode out of the PDF to save the
 reviewer typing.

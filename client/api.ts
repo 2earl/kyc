@@ -73,6 +73,14 @@ export class CaptureApi {
     });
   }
 
+  /** An e-Devlet PDF. A sensitive document carries its own consent version (ADMIN §6.4). */
+  async putPdf<T = { id: string }>(type: string, pdf: Bytes, consent: string | null): Promise<T> {
+    return this.send<T>('PUT', `/c/v1/documents/${type}`, pdf, {
+      'content-type': 'application/pdf',
+      ...(consent ? { 'x-document-consent': consent } : {}),
+    });
+  }
+
   private async send<T>(
     method: string,
     path: string,

@@ -1,7 +1,16 @@
 import { env, exports } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CaptureApi } from '../client/api';
-import { Cannot, runCapture, type FinalState, type Ui } from '../client/flow';
+import {
+  Cannot,
+  runCapture,
+  type DocumentOffer,
+  type DocumentPick,
+  type FinalState,
+  type PdfProblem,
+  type Ui,
+} from '../client/flow';
+import { DOC_CONSENT_VERSION } from '../client/i18n';
 import { CameraError, ModelsMissing, type Vision } from '../client/vision';
 import type { ChallengeType } from '../src/contracts';
 import { mrzOf, person } from './fixtures/people';
@@ -79,8 +88,21 @@ class FakeVision implements Vision {
   }
 }
 
+const PDF = new TextEncoder().encode('%PDF-1.7\n% test\n') as Uint8Array<ArrayBuffer>;
+
 class FakeUi implements Ui {
   log: string[] = [];
+  /** What the person does at each document: a pick, or null to skip. Consumed in order. */
+  picks: (DocumentPick | null)[] = [];
+  offers: DocumentOffer[] = [];
+  documentStep(offer: DocumentOffer, i: number, n: number) {
+    this.offers.push(offer);
+    this.log.push(`document:${offer.code}:${i + 1}/${n}`);
+    return Promise.resolve(this.picks.shift() ?? null);
+  }
+  documentProblem(kind: PdfProblem) {
+    this.log.push(`docproblem:${kind}`);
+  }
   final: { state: FinalState; url: string | null } | null = null;
   constructor(private readonly consent_ = true) {}
   consent() {
@@ -234,5 +256,95 @@ describe('capture client flow against the real Worker', () => {
     expect((await read(t, id)).checks.find((c) => c.kind === 'face_match')?.reasons).toEqual([
       'FACE_MISMATCH',
     ]);
+  });
+
+  describe('documents', () => {
+    const withDocs = async (docs: string[]) => {
+      const s = await session(true);
+      await env.DB.prepare('UPDATE workflows SET documents = ? WHERE tenant_id = ?')
+        .bind(JSON.stringify(docs), s.t.tenant)
+        .run();
+      if (docs.includes('criminal_record'))
+        await env.DB.prepare('UPDATE tenants SET sensitive_documents_approved_at = 1 WHERE id = ?')
+          .bind(s.t.tenant)
+          .run();
+      return s;
+    };
+    const rows = async (id: string) =>
+      (
+        await env.DB.prepare(
+          'SELECT type, status, consent_version FROM document_requests WHERE session_id = ?',
+        )
+          .bind(id)
+          .all<{ type: string; status: string; consent_version: string | null }>()
+      ).results;
+
+    it('asks for each required document after the card and uploads what the person picks', async () => {
+      const { t, id, link } = await withDocs(['residence']);
+      const ui = new FakeUi();
+      ui.picks = [{ pdf: PDF, consent: null }];
+      await runCapture(api(), new FakeVision(), ui, link, 'good');
+      expect(ui.log).toContain('document:residence:1/1');
+      expect(ui.log.indexOf('scan:front')).toBeLessThan(ui.log.indexOf('document:residence:1/1'));
+      expect(ui.offers[0]).toMatchObject({ code: 'residence', sensitive: false });
+      expect(await rows(id)).toEqual([
+        { type: 'residence', status: 'uploaded', consent_version: null },
+      ]);
+      // Documents go to a person: never an automatic approval.
+      expect(ui.final?.state).toBe('review');
+      expect((await read(t, id)).state).toBe('review');
+    });
+
+    it('a skipped document ends in review with the missing-document reason', async () => {
+      const { t, id, link } = await withDocs(['residence']);
+      const ui = new FakeUi();
+      await runCapture(api(), new FakeVision(), ui, link, 'good');
+      expect(await rows(id)).toEqual([]);
+      const r = await read(t, id);
+      expect(r.state).toBe('review');
+      expect(r.checks.find((c) => c.kind === 'supplementary_documents')?.reasons).toContain(
+        'SUPP_DOC_MISSING',
+      );
+    });
+
+    it('sends the separate consent version for a sensitive document only', async () => {
+      const { id, link } = await withDocs(['residence', 'criminal_record']);
+      const ui = new FakeUi();
+      ui.picks = [
+        { pdf: PDF, consent: null },
+        { pdf: PDF, consent: DOC_CONSENT_VERSION },
+      ];
+      await runCapture(api(), new FakeVision(), ui, link, 'good');
+      const byType = Object.fromEntries((await rows(id)).map((r) => [r.type, r.consent_version]));
+      expect(byType).toEqual({ residence: null, criminal_record: DOC_CONSENT_VERSION });
+      expect(ui.offers.find((o) => o.code === 'criminal_record')?.sensitive).toBe(true);
+    });
+
+    it('tells the person about a bad file and asks again', async () => {
+      const { id, link } = await withDocs(['residence']);
+      const ui = new FakeUi();
+      const notPdf = new TextEncoder().encode('hello') as Uint8Array<ArrayBuffer>;
+      const huge = new Uint8Array(700 * 1024) as Uint8Array<ArrayBuffer>;
+      huge.set(PDF);
+      ui.picks = [
+        { pdf: notPdf, consent: null },
+        { pdf: huge, consent: null },
+        { pdf: PDF, consent: null },
+      ];
+      await runCapture(api(), new FakeVision(), ui, link, 'good');
+      expect(ui.log.filter((l) => l.startsWith('docproblem'))).toEqual([
+        'docproblem:not_pdf',
+        'docproblem:too_big',
+      ]);
+      expect((await rows(id))[0]?.status).toBe('uploaded');
+    });
+
+    it('does not ask when the workflow has no documents', async () => {
+      const { link } = await session(true);
+      const ui = new FakeUi();
+      await runCapture(api(), new FakeVision(), ui, link, 'good');
+      expect(ui.log.some((l) => l.startsWith('document:'))).toBe(false);
+      expect(ui.final?.state).toBe('approved');
+    });
   });
 });

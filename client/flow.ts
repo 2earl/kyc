@@ -1,5 +1,5 @@
 import type { ChallengeOutcome, ChallengeType, IssuedChallenge } from '../src/contracts';
-import { ApiError, type CaptureApi } from './api';
+import { ApiError, type Bytes, type CaptureApi } from './api';
 import { CONSENT_VERSION, NOTICE_VERSION } from './i18n';
 import { CameraError, ModelsMissing, type Vision } from './vision';
 
@@ -15,7 +15,35 @@ export interface Ui {
   retry(): void;
   working(): void;
   cameraProblem(kind: 'denied' | 'none' | 'busy' | 'models'): void;
+  /** Asks for one e-Devlet PDF. Resolves with the file, or null when the person skips it. */
+  documentStep(offer: DocumentOffer, index: number, total: number): Promise<DocumentPick | null>;
+  documentProblem(kind: PdfProblem): void;
   finish(state: FinalState, returnUrl: string | null): void;
+}
+
+export interface DocumentOffer {
+  code: string;
+  name_tr: string;
+  name_en: string;
+  source_url: string;
+  sensitive: boolean;
+  max_age_days: number;
+}
+export interface DocumentPick {
+  pdf: Bytes;
+  /** Version id of the separate consent, for a sensitive document; null otherwise. */
+  consent: string | null;
+}
+export type PdfProblem = 'too_big' | 'not_pdf' | 'rejected';
+
+export const PDF_MAX_BYTES = 650 * 1024;
+const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
+/** The server's own limits, checked first so the person is told before the upload. */
+export function checkPdf(bytes: Uint8Array): 'ok' | 'too_big' | 'not_pdf' {
+  if (bytes.length > PDF_MAX_BYTES) return 'too_big';
+  return bytes.length >= PDF_MAGIC.length && PDF_MAGIC.every((m, i) => bytes[i] === m)
+    ? 'ok'
+    : 'not_pdf';
 }
 
 const CHALLENGE_MS = 8000;
@@ -192,10 +220,53 @@ async function document(
     }
     throw e;
   }
+  // The camera is done; the person may need their time (and another app) for the documents.
+  vision.stop();
+  await documents(api, ui);
   const done = await api.json<{ state: string; return_url?: string | null }>(
     'POST',
     '/c/v1/complete',
     {},
   );
   return remember(api, done).state;
+}
+
+/**
+ * The workflow's e-Devlet documents (ADMIN §6.3). Skipping is allowed: the server then records
+ * SUPP_DOC_MISSING and the session cannot be approved without a person looking at it.
+ */
+async function documents(api: CaptureApi, ui: Ui): Promise<void> {
+  const list = await api.json<{ data?: (DocumentOffer & { uploaded: boolean })[] }>(
+    'GET',
+    '/c/v1/documents',
+  );
+  const todo = (list.data ?? []).filter((d) => !d.uploaded);
+  for (const [i, offer] of todo.entries()) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const pick = await ui.documentStep(offer, i, todo.length);
+      if (pick === null) break;
+      const problem = checkPdf(pick.pdf);
+      if (problem !== 'ok') {
+        ui.documentProblem(problem);
+        continue;
+      }
+      try {
+        await api.putPdf(offer.code, pick.pdf, pick.consent);
+        break;
+      } catch (e) {
+        // A refusal of this file is the person's to fix; anything else is not.
+        if (e instanceof ApiError && [413, 415, 422].includes(e.status)) {
+          ui.documentProblem(
+            e.code === 'payload_too_large'
+              ? 'too_big'
+              : e.code === 'not_a_pdf'
+                ? 'not_pdf'
+                : 'rejected',
+          );
+          continue;
+        }
+        throw e;
+      }
+    }
+  }
 }

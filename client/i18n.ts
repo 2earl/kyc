@@ -2,6 +2,8 @@
 // (docs/COMPLIANCE.md); their version ids are what the server stores with the consent.
 export const NOTICE_VERSION = 'notice-2026-11-draft';
 export const CONSENT_VERSION = 'consent-2026-11-draft';
+/** Separate consent for a special-category document (criminal record), COMPLIANCE §6a. */
+export const DOC_CONSENT_VERSION = 'docconsent-2026-11-draft';
 
 const tr = {
   title: 'Kimlik doğrulama',
@@ -40,6 +42,20 @@ const tr = {
     declined: 'Doğrulama tamamlanamadı.',
     review: 'Bilgileriniz incelenecek. Sonuç size bildirilecektir.',
   },
+  docStep: 'Belge {i} / {n}: {name}',
+  docHow:
+    'Belgeyi e-Devlet’ten PDF olarak indirin. En fazla {days} gün önce alınmış olmalıdır. İndirmek için e-Devlet şifrenize ihtiyacınız olur.',
+  docOpen: 'e-Devlet’i aç',
+  docPick: 'PDF dosyasını seçin',
+  docUpload: 'Yükle',
+  docSkip: 'Şimdi yükleyemiyorum',
+  docSkipNote: 'Atlarsanız başvurunuz eksik belgeyle incelemeye gider.',
+  docTooBig: 'Dosya çok büyük (en fazla 650 KB).',
+  docNotPdf: 'Bu bir PDF dosyası değil.',
+  docRejected: 'Dosya kabul edilmedi. Başka bir dosya deneyin.',
+  docSensitiveDraft: 'TASLAK: Bu rıza metni hukuk danışmanı tarafından yazılacaktır.',
+  docSensitiveConsent:
+    'Bu belge özel nitelikli kişisel veri içerir. Yalnızca bu doğrulama için ve yalnızca kayıt olup olmadığı bilgisiyle sınırlı olarak işlenmesine ayrıca açık rıza veriyorum.',
   expired: 'Bağlantının süresi doldu.',
   error: 'Bir sorun oluştu. Lütfen tekrar deneyin.',
 };
@@ -82,6 +98,20 @@ const en: Strings = {
     declined: 'Verification could not be completed.',
     review: 'Your details will be reviewed. You will be told the result.',
   },
+  docStep: 'Document {i} / {n}: {name}',
+  docHow:
+    'Download the document from e-Devlet as a PDF. It must be at most {days} days old. You need your e-Devlet password to download it.',
+  docOpen: 'Open e-Devlet',
+  docPick: 'Choose the PDF file',
+  docUpload: 'Upload',
+  docSkip: "I can't upload it now",
+  docSkipNote: 'If you skip, your application goes to review with a missing document.',
+  docTooBig: 'The file is too large (at most 650 KB).',
+  docNotPdf: 'This is not a PDF file.',
+  docRejected: 'The file was not accepted. Try another file.',
+  docSensitiveDraft: 'DRAFT: This consent text is to be written by counsel.',
+  docSensitiveConsent:
+    'This document contains special-category personal data. I give separate explicit consent to its processing for this verification only, limited to whether a record exists.',
   expired: 'This link has expired.',
   error: 'Something went wrong. Please try again.',
 };

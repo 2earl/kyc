@@ -1,6 +1,14 @@
 import type { ChallengeType } from '../src/contracts';
-import { Cannot, type FinalState, type Ui } from './flow';
-import { locales, type Locale, type Strings } from './i18n';
+import {
+  Cannot,
+  type DocumentOffer,
+  type DocumentPick,
+  type FinalState,
+  type PdfProblem,
+  type Ui,
+  checkPdf,
+} from './flow';
+import { DOC_CONSENT_VERSION, locales, type Locale, type Strings } from './i18n';
 
 /** Plain DOM, textContent only: the page's CSP has no inline script or style and no innerHTML. */
 export class DomUi implements Ui {
@@ -9,7 +17,7 @@ export class DomUi implements Ui {
 
   constructor(
     private readonly root: HTMLElement,
-    locale: Locale,
+    private readonly locale: Locale,
     readonly video: HTMLVideoElement,
   ) {
     this.t = locales[locale];
@@ -72,6 +80,87 @@ export class DomUi implements Ui {
         no,
       );
     });
+  }
+
+  documentStep(offer: DocumentOffer, index: number, total: number): Promise<DocumentPick | null> {
+    return new Promise((resolve) => {
+      const name = this.locale === 'en' ? offer.name_en : offer.name_tr;
+      const fill = (text: string) =>
+        text
+          .replace('{i}', String(index + 1))
+          .replace('{n}', String(total))
+          .replace('{name}', name)
+          .replace('{days}', String(offer.max_age_days));
+      const file = this.el('input');
+      file.type = 'file';
+      file.accept = 'application/pdf';
+      file.id = 'doc-file';
+      const fileLabel = this.el('label', this.t.docPick);
+      fileLabel.htmlFor = 'doc-file';
+      const msg = this.el('p', '', 'hint');
+      msg.setAttribute('role', 'alert');
+      const go = this.el('button', this.t.docUpload);
+      go.type = 'button';
+      go.disabled = true;
+      const skip = this.el('button', this.t.docSkip, 'secondary');
+      skip.type = 'button';
+      let consent: HTMLInputElement | null = null;
+      const refresh = () => {
+        go.disabled = !file.files?.length || (consent !== null && !consent.checked);
+      };
+      file.addEventListener('change', refresh);
+      const nodes: HTMLElement[] = [
+        this.el('h1', fill(this.t.docStep)),
+        this.el('p', fill(this.t.docHow)),
+      ];
+      if (offer.source_url.startsWith('https://')) {
+        const a = this.el('a', this.t.docOpen, 'button');
+        a.href = offer.source_url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        nodes.push(a);
+      }
+      if (offer.sensitive) {
+        // Its own box, never ticked for the person, never bundled with the general consent.
+        consent = this.el('input');
+        consent.type = 'checkbox';
+        consent.id = 'doc-consent';
+        consent.checked = false;
+        consent.addEventListener('change', refresh);
+        const label = this.el('label', this.t.docSensitiveConsent);
+        label.htmlFor = 'doc-consent';
+        nodes.push(this.el('p', this.t.docSensitiveDraft, 'draft'), consent, label);
+      }
+      nodes.push(fileLabel, file, msg, go, this.el('p', this.t.docSkipNote, 'hint'), skip);
+      this.screen(...nodes);
+      go.addEventListener('click', () => {
+        const f = file.files?.[0];
+        if (!f) return;
+        void f.arrayBuffer().then((buf) => {
+          const pdf = new Uint8Array(buf);
+          const problem = checkPdf(pdf);
+          if (problem !== 'ok') {
+            msg.textContent = problem === 'too_big' ? this.t.docTooBig : this.t.docNotPdf;
+            return;
+          }
+          resolve({ pdf, consent: offer.sensitive ? DOC_CONSENT_VERSION : null });
+        });
+      });
+      skip.addEventListener('click', () => {
+        resolve(null);
+      });
+    });
+  }
+  documentProblem(kind: PdfProblem): void {
+    const text =
+      kind === 'too_big'
+        ? this.t.docTooBig
+        : kind === 'not_pdf'
+          ? this.t.docNotPdf
+          : this.t.docRejected;
+    const p = this.el('p', text, 'hint');
+    p.setAttribute('role', 'alert');
+    this.root.append(p);
   }
 
   instruct(type: ChallengeType, index: number, total: number): void {
