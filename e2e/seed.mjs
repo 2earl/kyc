@@ -25,7 +25,6 @@ for (const [user, roles] of Object.entries(users)) {
   tokens[user] = token;
   const hash = createHash('sha256').update(token).digest('hex');
   const csrf = randomBytes(32).toString('base64url');
-  sql += `INSERT INTO staff_members (user_id, roles, status, created_at, updated_at) VALUES ('${user}', '${JSON.stringify(roles)}', 'active', ${now}, ${now});\n`;
   sql += `INSERT INTO console_sessions (id_hash, user_id, area, csrf, aal2_at, created_at, last_seen_at, expires_at) VALUES ('${hash}', '${user}', 'staff', '${csrf}', ${now}, ${now}, ${now}, ${now + 8 * 3600});\n`;
 }
 // A customer with a plan, an owner signed in to the dashboard, and a few sessions.
@@ -51,7 +50,6 @@ for (const [user, roles] of Object.entries(users)) {
   sql += `INSERT INTO workflows (id, tenant_id, name, is_default, created_at, updated_at) VALUES ('wfl_e2e', 'acme', 'default', 1, ${now}, ${now});\n`;
   sql += `INSERT INTO plans (id, code, version, name, monthly_fee_minor, included_sessions, prices, features, status, created_at) VALUES ('pln_e2e', 'pro', 1, 'Pro', 99900, 100, '${prices}', '${features}', 'active', ${now});\n`;
   sql += `INSERT INTO subscriptions (id, tenant_id, plan_id, status, quota_mode, billing, started_at) VALUES ('sub_e2e', 'acme', 'pln_e2e', 'active', 'hard', 'invoice', ${now});\n`;
-  sql += `INSERT INTO tenant_members (tenant_id, user_id, role, created_at) VALUES ('acme', 'u_owner', 'owner', ${now});\n`;
   sql += `INSERT INTO console_sessions (id_hash, user_id, area, csrf, aal2_at, created_at, last_seen_at, expires_at) VALUES ('${hash}', 'u_owner', 'tenant', '${csrf}', NULL, ${now}, ${now}, ${now + 8 * 3600});\n`;
   const rows = [
     ['approved', 'approved', 120],
@@ -65,8 +63,9 @@ for (const [user, roles] of Object.entries(users)) {
     sql += `INSERT INTO sessions (id, tenant_id, workflow_id, mode, subject_ref, state, locale, link_token_hash, created_at, expires_at, completed_at, decision) VALUES ('${id}', 'acme', 'wfl_e2e', 'live', 'ref-${i}', '${state}', 'tr', '${id}', ${created}, ${created + 86400}, ${took === null ? 'NULL' : created + took}, ${decision === null ? 'NULL' : `'${decision}'`});\n`;
   });
 }
-// People with no customer yet, signed in to the customer area: one signs up, one is invited.
-for (const user of ['u_new', 'u_inv']) {
+// People with no customer yet, signed in to the customer area: one signs up, one is invited,
+// one owns an organization on login and brings it (CCR-15).
+for (const user of ['u_new', 'u_inv', 'u_bank']) {
   const token = randomBytes(32).toString('base64url');
   tokens[user] = token;
   const hash = createHash('sha256').update(token).digest('hex');

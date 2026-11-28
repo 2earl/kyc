@@ -1753,6 +1753,25 @@ a.area-card:hover {
   background: var(--brand-tint);
   cursor: pointer;
 }
+.picker-option:disabled {
+  cursor: not-allowed;
+  color: var(--muted);
+  background: var(--surface);
+}
+.picker-option .tag {
+  margin-left: auto;
+}
+.org-cell {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.org-cell .sub {
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
 .picker-picked {
   border: 1px solid var(--field);
   border-radius: var(--r);

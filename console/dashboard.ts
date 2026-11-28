@@ -1084,7 +1084,12 @@ export async function renderDashboard(ctx: DashCtx): Promise<void> {
   const active = me.tenants.filter((x) => x.status === 'active');
   if (me.tenants.length === 0) {
     ctx.root.replaceChildren(
-      emptyState({ icon: Gauge, title: t('d_noTenant'), text: t('d_noTenant_hint') }),
+      emptyState({
+        icon: Gauge,
+        title: t('d_noTenant'),
+        text: t('d_noTenant_hint'),
+        action: h('a', { class: 'btn primary', href: '/signup' }, t('d_noTenant_signup')),
+      }),
     );
     return;
   }

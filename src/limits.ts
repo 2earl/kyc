@@ -15,6 +15,8 @@ export const LIMITS = {
    * for a person and small for anyone reading login's accounts out page by page.
    */
   peopleSearchPerUser: { max: 120, windowS: 3600 },
+  /** Organization searches one staff member may make in an hour (CCR-15). */
+  orgSearchPerUser: { max: 240, windowS: 3600 },
   /** Sign-ups and invitation acceptances one person may try in a day (CCR-13). */
   onboardingPerUser: { max: 10, windowS: 86400 },
   /** Invitations one staff member may send in an hour. */

@@ -19,6 +19,19 @@ const loginStandIn = {
       async search(q) { return 'ada@example.test ada örnek'.includes(q.toLowerCase()) ? [ADA] : []; }
       async findByEmail(e) { return e.trim().toLowerCase() === 'ada@example.test' ? ADA : null; }
       async profiles(ids) { return ids.filter((id) => id.startsWith('user_') && !id.includes('gone')).map(person); }
+      // Organizations made with testOrg/testGive/provisioning (CCR-15).
+      async searchOrganizations(q) {
+        if (globalThis.__authzDown) throw new Error('down');
+        const n = q.trim().toLowerCase();
+        if (n.length < 2) return [];
+        return [...orgs.entries()]
+          .filter(([id, o]) => id === q.trim() || o.name.toLowerCase().includes(n))
+          .slice(0, 10)
+          .map(([orgId, o]) => ({
+            orgId, name: o.name, createdAt: 0, members: o.members.size,
+            owners: [...o.members.entries()].filter(([, r]) => r === 'owner').map(([u]) => u.slice(5) + '@example.test'),
+          }));
+      }
     }
     // login's Authorization, OrganizationDirectory and OrganizationProvisioning (CCR-12). Tests
     // set grants with testGive and organizations with testOrg; a client bound with testBind

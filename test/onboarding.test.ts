@@ -544,7 +544,7 @@ describe('PayPal connection check (CONTRACTS §22)', () => {
   });
 });
 
-describe('catalogue (migration 0012)', () => {
+describe('catalogue (migrations 0012, 0013)', () => {
   it('every public paid catalogue plan is in a currency PayPal takes', async () => {
     const rows = await env.DB.prepare(
       "SELECT code, currency, monthly_fee_minor, public, status FROM plans WHERE id LIKE 'pln_01kyc0catalog0%'",
@@ -558,9 +558,116 @@ describe('catalogue (migration 0012)', () => {
     const by = Object.fromEntries(rows.results.map((r) => [r.code, r]));
     expect(by.baslangic).toMatchObject({ currency: 'EUR', monthly_fee_minor: 4900, public: 1 });
     expect(by.isletme).toMatchObject({ currency: 'EUR', monthly_fee_minor: 19900, public: 1 });
-    expect(by['business-eur']).toMatchObject({ public: 0, status: 'retired' });
+    // Retired and never used: removed by migration 0013's clean-up.
+    expect(by['business-eur']).toBeUndefined();
     expect(by.kurumsal).toMatchObject({ currency: 'TRY', public: 0 });
     for (const r of rows.results.filter((x) => x.public === 1 && x.monthly_fee_minor > 0))
       expect(['EUR', 'USD', 'GBP']).toContain(r.currency);
+  });
+});
+
+describe('bringing an organization one owns on login (CCR-15)', () => {
+  const OWNER_P = [
+    'kyc:sessions.read',
+    'kyc:reviews.decide',
+    'kyc:config.write',
+    'kyc:usage.read',
+    'kyc:data.delete',
+  ];
+  async function owned(user: string, name: string) {
+    const id = `org_${rnd()}${rnd()}`;
+    await authz().testOrg(id, name);
+    await authz().testGive(user, id, OWNER_P, ['kyc:owner']);
+    return id;
+  }
+
+  it('sign-up offers the owned organization and connects it instead of making another', async () => {
+    const free = await plan(0);
+    const p = await person();
+    const id = await owned(p.user, 'Mevcut Kurum A.Ş.');
+    const list = await j<{ data: { org_id: string; name: string }[] }>(
+      await call('/console/v1/organizations', { headers: p.read }),
+    );
+    expect(list.data).toEqual([{ org_id: id, name: 'Mevcut Kurum A.Ş.' }]);
+    // Someone who does not own it cannot bring it.
+    const stranger = await person();
+    expect(
+      await code(
+        await call(
+          '/console/v1/signup',
+          json('POST', { org_id: id, plan_id: free, ...agree }, stranger.write),
+        ),
+      ),
+    ).toBe('not_org_owner');
+    const r = await j<{ tenant_id: string; status: string }>(
+      await call(
+        '/console/v1/signup',
+        json('POST', { org_id: id, plan_id: free, ...agree }, p.write),
+      ),
+    );
+    expect(r).toMatchObject({ tenant_id: id, status: 'active' });
+    const t = await env.DB.prepare(
+      'SELECT display_name, source, dpa_accepted_by FROM tenants WHERE id = ?',
+    )
+      .bind(id)
+      .first();
+    expect(t).toEqual({
+      display_name: 'Mevcut Kurum A.Ş.',
+      source: 'signup',
+      dpa_accepted_by: p.user,
+    });
+    // No second organization was made on login, and it is no longer offered.
+    expect((await authz().testCreated()).some((c) => c.ownerId === p.user)).toBe(false);
+    expect(
+      (await j<{ data: unknown[] }>(await call('/console/v1/organizations', { headers: p.read })))
+        .data,
+    ).toEqual([]);
+    expect(
+      await code(
+        await call(
+          '/console/v1/signup',
+          json('POST', { org_id: id, plan_id: free, ...agree }, p.write),
+        ),
+      ),
+    ).toBe('already_exists');
+  });
+
+  it('an invitation can be taken with an owned organization, by the invited address only', async () => {
+    const admin = await seedStaff(`inv${rnd()}`, ['platform_admin']);
+    const free = await plan(0);
+    const invitee = await person();
+    const id = await owned(invitee.user, 'Login’deki Banka');
+    await call(
+      '/admin/v1/invitations',
+      json('POST', { email: invitee.email, company_name: 'Davetteki Banka' }, admin),
+    );
+    const link = /\/join\/([A-Za-z0-9_-]{43})/.exec(sent.at(-1)?.text ?? '')?.[1] ?? '';
+    const other = await person();
+    expect(
+      await code(
+        await call(
+          `/console/v1/join/${link}`,
+          json('POST', { org_id: id, plan_id: free, ...agree }, other.write),
+        ),
+      ),
+    ).toBe('wrong_address');
+    const r = await j<{ tenant_id: string }>(
+      await call(
+        `/console/v1/join/${link}`,
+        json('POST', { org_id: id, plan_id: free, ...agree }, invitee.write),
+      ),
+    );
+    expect(r.tenant_id).toBe(id);
+    const t = await env.DB.prepare('SELECT display_name, source FROM tenants WHERE id = ?')
+      .bind(id)
+      .first();
+    // The organization keeps the name its members know on login.
+    expect(t).toEqual({ display_name: 'Login’deki Banka', source: 'invitation' });
+    const inv = await env.DB.prepare(
+      'SELECT status, tenant_id FROM invitations WHERE email = ? ORDER BY created_at DESC LIMIT 1',
+    )
+      .bind(invitee.email)
+      .first();
+    expect(inv).toEqual({ status: 'accepted', tenant_id: id });
   });
 });

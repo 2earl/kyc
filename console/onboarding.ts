@@ -99,6 +99,56 @@ function agreement(t: T, version: string): { el: HTMLElement; box: HTMLInputElem
   return { el, box };
 }
 
+interface OwnedOrg {
+  org_id: string;
+  name: string;
+}
+/** Organizations the person owns on login and could bring (CCR-15); none when login is down. */
+const ownedOrgs = (api: Api) =>
+  api.get<{ data: OwnedOrg[] }>('/console/v1/organizations').then(
+    (r) => r.data,
+    () => [] as OwnedOrg[],
+  );
+
+/**
+ * "Use an organization you already have" or "a new one", as one radio group. With no owned
+ * organization there is nothing to choose and the new one is the answer.
+ */
+function orgChoice(
+  t: T,
+  owned: OwnedOrg[],
+  newLabel: string,
+  onChange: (orgId: string | null) => void,
+): HTMLElement | null {
+  if (owned.length === 0) return null;
+  const option = (value: string, title: string, sub: string, checked: boolean) =>
+    h(
+      'label',
+      { class: 'plan-card' },
+      h('input', {
+        type: 'radio',
+        name: 'org',
+        value,
+        ...(checked ? { checked: true } : {}),
+        onchange: () => onChange(value === '' ? null : value),
+      }),
+      h('strong', { class: 'plan-name' }, title),
+      h('span', { class: 'plan-meta' }, sub),
+    );
+  return h(
+    'div',
+    {},
+    h('h2', { class: 'section-title' }, t('o_org_title')),
+    h('p', { class: 'muted' }, t('o_org_lead')),
+    h(
+      'div',
+      { class: 'plan-grid', role: 'radiogroup', 'aria-label': t('o_org_title') },
+      ...owned.map((o, i) => option(o.org_id, o.name, t('o_org_existing'), i === 0)),
+      option('', newLabel, t('o_org_new'), false),
+    ),
+  );
+}
+
 const problemText = (t: T, e: unknown) => {
   const code = e instanceof ApiProblem ? e.code : 'error';
   const k = `pe_${code}`;
@@ -110,9 +160,19 @@ function after(r: { tenant_id: string; checkout_url: string | null }) {
   location.assign(r.checkout_url ?? `/console#/${r.tenant_id}/overview`);
 }
 
-export async function renderSignup(root: HTMLElement, api: Api, t: T): Promise<void> {
-  const info = await api.get<PublicInfo>('/console/v1/plans');
+export async function renderSignup(
+  root: HTMLElement,
+  api: Api,
+  t: T,
+  customers: { id: string; name: string }[] = [],
+): Promise<void> {
+  const [info, owned] = await Promise.all([
+    api.get<PublicInfo>('/console/v1/plans'),
+    ownedOrgs(api),
+  ]);
   let plan: string | null = info.data[0]?.id ?? null;
+  // The first organization the person owns is the suggestion; a new one is one click away.
+  let orgId: string | null = owned[0]?.org_id ?? null;
   const name = h('input', {
     type: 'text',
     name: 'company_name',
@@ -120,6 +180,9 @@ export async function renderSignup(root: HTMLElement, api: Api, t: T): Promise<v
     required: true,
     maxlength: '120',
   });
+  const company = field(t('o_company'), name, t('o_company_hint'));
+  company.hidden = orgId !== null;
+  name.required = orgId === null;
   const terms = agreement(t, info.agreement_version);
   const out = h('p', { class: 'form-error', role: 'alert', hidden: true });
   const submit = button(t('o_signup_submit'), { kind: 'primary', type: 'submit' });
@@ -130,15 +193,19 @@ export async function renderSignup(root: HTMLElement, api: Api, t: T): Promise<v
       onsubmit: (e) => {
         e.preventDefault();
         out.hidden = true;
-        if (name.value.trim().length < 2 || plan === null || !terms.box.checked) {
-          out.textContent = t('o_fill_all');
+        if (
+          (orgId === null && name.value.trim().length < 2) ||
+          plan === null ||
+          !terms.box.checked
+        ) {
+          out.textContent = t(orgId === null ? 'o_fill_all' : 'o_fill_plan');
           out.hidden = false;
           return;
         }
         submit.disabled = true;
         api
           .post<{ tenant_id: string; checkout_url: string | null }>('/console/v1/signup', {
-            company_name: name.value.trim(),
+            ...(orgId === null ? { company_name: name.value.trim() } : { org_id: orgId }),
             plan_id: plan,
             accept_agreement: true,
             agreement_version: info.agreement_version,
@@ -150,7 +217,13 @@ export async function renderSignup(root: HTMLElement, api: Api, t: T): Promise<v
           });
       },
     },
-    field(t('o_company'), name, t('o_company_hint')),
+    orgChoice(t, owned, t('o_org_new_title'), (id) => {
+      orgId = id;
+      company.hidden = id !== null;
+      // A hidden required field would stop the browser from submitting the form.
+      name.required = id === null;
+    }) ?? '',
+    company,
     h('h2', { class: 'section-title' }, t('o_choose_plan')),
     info.data.length
       ? planPicker(t, info.data, plan, (id) => (plan = id))
@@ -161,6 +234,7 @@ export async function renderSignup(root: HTMLElement, api: Api, t: T): Promise<v
   root.replaceChildren(
     h('h1', {}, t('o_signup_title')),
     h('p', { class: 'gate-lead' }, t('o_signup_lead')),
+    customers.length ? already(t, customers) : '',
     devBanner(t, info.payments) ?? '',
     form,
     supportLine(t, info),
@@ -184,7 +258,10 @@ export async function renderJoin(
   token: string,
   signOut: () => Node,
 ): Promise<void> {
-  const info = await api.get<PublicInfo>('/console/v1/plans');
+  const [info, owned] = await Promise.all([
+    api.get<PublicInfo>('/console/v1/plans'),
+    ownedOrgs(api),
+  ]);
   let view: JoinView;
   try {
     view = await api.get<JoinView>(`/console/v1/join/${encodeURIComponent(token)}`);
@@ -215,6 +292,8 @@ export async function renderJoin(
     ? [offered, ...info.data.filter((p) => p.id !== offered.id)]
     : [...info.data];
   let plan: string | null = plans[0]?.id ?? null;
+  // An invitation makes a new organization unless the person brings one they own (CCR-15).
+  let orgId: string | null = null;
   const terms = agreement(t, info.agreement_version);
   const out = h('p', { class: 'form-error', role: 'alert', hidden: true });
   const submit = button(t('o_join_submit'), { kind: 'primary', type: 'submit' });
@@ -236,6 +315,7 @@ export async function renderJoin(
             `/console/v1/join/${encodeURIComponent(token)}`,
             {
               plan_id: plan,
+              ...(orgId === null ? {} : { org_id: orgId }),
               accept_agreement: true,
               agreement_version: info.agreement_version,
             },
@@ -247,6 +327,7 @@ export async function renderJoin(
           });
       },
     },
+    joinChoice(t, owned, view.company_name, (id) => (orgId = id)) ?? '',
     h('h2', { class: 'section-title' }, t('o_choose_plan')),
     offered ? h('p', { class: 'muted' }, t('o_offered')) : '',
     plans.length
@@ -272,5 +353,37 @@ export function supportLine(t: T, info: Pick<PublicInfo, 'support'>): HTMLElemen
     ' ',
     h('a', { href: `mailto:${info.support.email}` }, info.support.email),
     ` · ${info.support.hours}`,
+  );
+}
+
+/**
+ * On an invitation the new organization comes first (staff named the company); an owned one is
+ * offered after it.
+ */
+function joinChoice(
+  t: T,
+  owned: OwnedOrg[],
+  company: string,
+  onChange: (orgId: string | null) => void,
+): HTMLElement | null {
+  const el = orgChoice(t, owned, t('o_org_new_named').replace('{company}', company), onChange);
+  if (!el) return null;
+  const group = el.querySelector('[role="radiogroup"]');
+  const last = group?.lastElementChild;
+  if (group && last) {
+    group.prepend(last);
+    group.querySelectorAll('input').forEach((i, n) => (i.checked = n === 0));
+  }
+  return el;
+}
+
+/** For someone who is already in a customer: their dashboard is one click away. */
+function already(t: T, customers: { id: string; name: string }[]): HTMLElement {
+  return h(
+    'div',
+    { class: 'alert info', role: 'note' },
+    t('o_already').replace('{names}', customers.map((c) => c.name).join(', ')),
+    ' ',
+    h('a', { href: '/console' }, t('o_go_dashboard')),
   );
 }

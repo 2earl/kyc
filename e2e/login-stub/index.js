@@ -39,10 +39,12 @@ const grants = new Map([
   ['u_rev|', { permissions: staff('backoffice_reviewer', 'backoffice_lead'), roles: [] }],
   ['u_all|', { permissions: staff(...Object.keys(STAFF)), roles: [] }],
   ['u_owner|acme', { permissions: OWNER, roles: ['kyc:owner'] }],
+  ['u_bank|org_bankE2E00001', { permissions: OWNER, roles: ['kyc:owner'] }],
 ]);
 const orgs = new Map([
   ['acme', { name: 'Acme', members: new Map([['u_owner', 'owner']]) }],
   ['org_emanetE2E0001', { name: 'Emanet', members: new Map([['u_em', 'owner']]) }],
+  ['org_bankE2E00001', { name: 'Örnek Bank', members: new Map([['u_bank', 'owner']]) }],
 ]);
 
 export class Authorization extends WorkerEntrypoint {
@@ -61,6 +63,9 @@ export class OrganizationDirectory extends WorkerEntrypoint {
     return [...orgs]
       .filter(([, o]) => o.members.has(userId))
       .map(([orgId, o]) => ({ orgId, name: o.name, role: o.members.get(userId) }));
+  }
+  async roleOf(orgId, userId) {
+    return orgs.get(orgId)?.members.get(userId) ?? null;
   }
   async members(orgId) {
     const o = orgs.get(orgId);
@@ -92,6 +97,18 @@ export class KycDirectory extends WorkerEntrypoint {
   }
   async findByEmail() {
     return null;
+  }
+  async searchOrganizations(q) {
+    const n = q.trim().toLowerCase();
+    return [...orgs]
+      .filter(([id, o]) => id === q.trim() || o.name.toLowerCase().includes(n))
+      .map(([orgId, o]) => ({
+        orgId,
+        name: o.name,
+        createdAt: 0,
+        members: o.members.size,
+        owners: [...o.members].filter(([, r]) => r === 'owner').map(([u]) => `${u}@example.test`),
+      }));
   }
   async profiles(ids) {
     return ids.map((id) => ({ userId: id, email: `${id}@example.test`, name: null, active: true }));

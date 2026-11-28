@@ -515,30 +515,44 @@ export const initialsOf = (p: { email?: string | null; name?: string | null; use
 };
 
 /**
- * Pick a person by searching login's accounts (admin `/admin/v1/people`, CCR-9). Typing three
- * characters searches; choosing one shows it with a "change" button.
+ * A search box with results to choose one from, then the choice with a "change" button.
+ * Typing `minLength` characters searches (after a short pause, or at once on Enter).
  */
-export function personPicker(
-  search: (q: string) => Promise<PersonView[] | 'unavailable'>,
-  t: (k: string) => string,
-): { el: HTMLElement; value: () => PersonView | null } {
-  let chosen: PersonView | null = null;
+export function searchPicker<T>(o: {
+  search: (q: string) => Promise<T[] | 'unavailable'>;
+  minLength: number;
+  /** The option's face: in the list and once chosen. */
+  render: (item: T) => Node[];
+  /** Why an item cannot be chosen, or null when it can. */
+  blocked?: (item: T) => string | null;
+  onChoose?: (item: T | null) => void;
+  text: {
+    search: string;
+    results: string;
+    hint: string;
+    searching: string;
+    unavailable: string;
+    none: string;
+    change: string;
+  };
+}): { el: HTMLElement; value: () => T | null; focus: () => void } {
+  let chosen: T | null = null;
   let timer = 0;
   let seq = 0;
   const input = h('input', {
     type: 'search',
     class: 'search-input',
-    placeholder: t('p_search'),
-    'aria-label': t('p_search'),
+    placeholder: o.text.search,
+    'aria-label': o.text.search,
     autocomplete: 'off',
     spellcheck: 'false',
   });
   const results = h('div', {
     class: 'picker-results',
     role: 'listbox',
-    'aria-label': t('p_results'),
+    'aria-label': o.text.results,
   });
-  const hint = h('p', { class: 'field-hint' }, t('p_hint'));
+  const hint = h('p', { class: 'field-hint', 'aria-live': 'polite' }, o.text.hint);
   const searchBox = h(
     'div',
     { class: 'picker-search' },
@@ -548,15 +562,14 @@ export function personPicker(
   );
   const picked = h('div', { class: 'picker-picked', hidden: true });
   const el = h('div', { class: 'picker' }, searchBox, picked);
-  const choose = (p: PersonView | null) => {
-    chosen = p;
-    searchBox.hidden = p !== null;
-    picked.hidden = p === null;
-    if (p)
+  const choose = (item: T | null) => {
+    chosen = item;
+    searchBox.hidden = item !== null;
+    picked.hidden = item === null;
+    if (item)
       picked.replaceChildren(
-        h('span', { class: 'avatar', 'aria-hidden': 'true' }, initialsOf(p)),
-        personCell(p, t('p_unknown')),
-        button(t('p_change'), {
+        ...o.render(item),
+        button(o.text.change, {
           kind: 'ghost',
           onClick: () => {
             choose(null);
@@ -564,33 +577,41 @@ export function personPicker(
           },
         }),
       );
+    o.onChoose?.(item);
   };
   const run = async () => {
     const q = input.value.trim();
     const mine = ++seq;
-    if (q.length < 3) {
+    if (q.length < o.minLength) {
       results.replaceChildren();
-      hint.textContent = t('p_hint');
+      hint.textContent = o.text.hint;
       return;
     }
-    hint.textContent = t('p_searching');
-    const found = await search(q);
+    hint.textContent = o.text.searching;
+    const found = await o.search(q);
     if (mine !== seq) return;
     if (found === 'unavailable') {
-      hint.textContent = t('p_unavailable');
+      hint.textContent = o.text.unavailable;
       results.replaceChildren();
       return;
     }
-    hint.textContent = found.length === 0 ? t('p_none') : '';
+    hint.textContent = found.length === 0 ? o.text.none : '';
     results.replaceChildren(
-      ...found.map((p) =>
-        h(
+      ...found.map((item) => {
+        const why = o.blocked?.(item) ?? null;
+        return h(
           'button',
-          { type: 'button', class: 'picker-option', role: 'option', onclick: () => choose(p) },
-          h('span', { class: 'avatar', 'aria-hidden': 'true' }, initialsOf(p)),
-          personCell(p, t('p_unknown')),
-        ),
-      ),
+          {
+            type: 'button',
+            class: 'picker-option',
+            role: 'option',
+            ...(why ? { disabled: true, title: why } : {}),
+            onclick: () => choose(item),
+          },
+          ...o.render(item),
+          why ? h('span', { class: 'tag' }, why) : null,
+        );
+      }),
     );
   };
   input.addEventListener('input', () => {
@@ -605,5 +626,32 @@ export function personPicker(
       void run();
     }
   });
-  return { el, value: () => chosen };
+  return { el, value: () => chosen, focus: () => input.focus() };
+}
+
+/**
+ * Pick a person by searching login's accounts (admin `/admin/v1/people`, CCR-9). Typing three
+ * characters searches; choosing one shows it with a "change" button.
+ */
+export function personPicker(
+  search: (q: string) => Promise<PersonView[] | 'unavailable'>,
+  t: (k: string) => string,
+): { el: HTMLElement; value: () => PersonView | null } {
+  return searchPicker<PersonView>({
+    search,
+    minLength: 3,
+    render: (p) => [
+      h('span', { class: 'avatar', 'aria-hidden': 'true' }, initialsOf(p)),
+      personCell(p, t('p_unknown')),
+    ],
+    text: {
+      search: t('p_search'),
+      results: t('p_results'),
+      hint: t('p_hint'),
+      searching: t('p_searching'),
+      unavailable: t('p_unavailable'),
+      none: t('p_none'),
+      change: t('p_change'),
+    },
+  });
 }

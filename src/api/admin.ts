@@ -3,7 +3,7 @@ import { systemClock, systemRandom } from '../adapters/system';
 import { appendAudit, safeId, safeKey, safeLabel } from '../audit';
 import { csvResponse, loadStatementDoc, pdfResponse } from '../statement-export';
 import { statementCsv, statementPdf } from '../domain/statement-doc';
-import { personFields, profilesOf, searchPeople } from '../people';
+import { personFields, profilesOf, searchOrganizations, searchPeople } from '../people';
 import { hit, LIMITS } from '../limits';
 import { b64u, sha256Hex } from '../crypto';
 import { containerVerifier } from '../adapters/verifier';
@@ -27,6 +27,7 @@ import {
 } from '../domain/billing';
 import { newId } from '../domain/ids';
 import { activePlan, usageOf } from '../entitlements';
+import { createTenant } from '../tenants';
 import { ApiError, type AppEnv, isObject, problem, readJson } from '../http';
 
 /** The operator's administration API (docs/ADMIN.md). Staff only; no evidence or identity here. */
@@ -617,8 +618,50 @@ admin.get('/tenants', requireStaff('kyc:tenants.read', 'kyc:tenants.manage'), as
 });
 
 /**
- * Connects an existing login organization as a customer (CCR-12). New organizations come from an
- * invitation (`POST invitations`) or from self-service sign-up, which connect them themselves.
+ * Login's customer organizations by name, `org_…` ID or an owner's address (CCR-15), for
+ * "connect an existing organization": each says whether it is already a KYC customer. The
+ * query is never recorded; the audit keeps the count.
+ */
+admin.get('/organizations', requireStaff('kyc:tenants.manage'), async (c) => {
+  const q = (c.req.query('q') ?? '').trim();
+  if (q.length < 2 || q.length > 254) throw new ApiError(422, 'invalid_field', 'q');
+  const l = LIMITS.orgSearchPerUser;
+  const key = `orgs:${await sha256Hex(c.get('userId'))}`;
+  if ((await hit(c.env.DB, key.slice(0, 40), l.windowS, systemClock.now())) > l.max)
+    return problem(c, 429, 'rate_limited');
+  const found = await searchOrganizations(c.env, q);
+  if (found === null) return problem(c, 503, 'people_unavailable');
+  const known = found.length
+    ? await c.env.DB.prepare(
+        `SELECT id, status FROM tenants WHERE id IN (${found.map(() => '?').join(',')})`,
+      )
+        .bind(...found.map((o) => o.orgId))
+        .all<{ id: string; status: string }>()
+    : { results: [] };
+  await appendAudit(c.env.DB, {
+    tenant_id: PLATFORM,
+    at: systemClock.now(),
+    actor: actor(c.get('userId')),
+    action: 'organizations.searched',
+    target: safeLabel('platform'),
+    detail: { found: found.length },
+  });
+  return c.json({
+    data: found.map((o) => ({
+      org_id: o.orgId,
+      name: o.name,
+      created_at: o.createdAt,
+      members: o.members,
+      owners: o.owners,
+      tenant_status: known.results.find((k) => k.id === o.orgId)?.status ?? null,
+    })),
+  });
+});
+
+/**
+ * Connects an existing login organization as a customer (CCR-12, CCR-15). The display name
+ * defaults to the organization's name on login. New organizations come from an invitation
+ * (`POST invitations`) or from self-service sign-up, which connect them themselves.
  */
 admin.post('/tenants', requireStaff('kyc:tenants.manage'), async (c) => {
   const b = await body(c);
@@ -631,7 +674,13 @@ admin.post('/tenants', requireStaff('kyc:tenants.manage'), async (c) => {
     return problem(c, 503, 'auth_unavailable');
   }
   if (found === null) return problem(c, 404, 'org_not_found');
-  const name = text(b.display_name, 'display_name', 120, true);
+  let name = text(b.display_name, 'display_name', 120, false)?.trim() ?? '';
+  if (!name) {
+    // The exact ID finds the one organization; its name on login is the customer's name.
+    const same = (await searchOrganizations(c.env, id))?.find((o) => o.orgId === id);
+    if (!same) throw new ApiError(422, 'invalid_field', 'display_name');
+    name = same.name.slice(0, 120);
+  }
   const kind = b.kind ?? 'external';
   if (kind !== 'external' && kind !== 'internal') throw new ApiError(422, 'invalid_field', 'kind');
   const origins = b.allowed_origins ?? [];
@@ -641,20 +690,14 @@ admin.post('/tenants', requireStaff('kyc:tenants.manage'), async (c) => {
     !origins.every((o) => typeof o === 'string' && /^https:\/\/[a-z0-9.-]+(:\d+)?$/.test(o))
   )
     throw new ApiError(422, 'invalid_field', 'allowed_origins');
-  const now = systemClock.now();
-  const r = await c.env.DB.prepare(
-    `INSERT INTO tenants (id, display_name, status, allowed_origins, kind, created_at, updated_at)
-     VALUES (?, ?, 'pending', ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING`,
-  )
-    .bind(id, name, JSON.stringify(origins), kind, now, now)
-    .run();
-  if (r.meta.changes === 0) return problem(c, 409, 'already_exists');
-  // Every tenant starts with a default workflow: human review by its own staff, no documents.
-  await c.env.DB.prepare(
-    "INSERT INTO workflows (id, tenant_id, name, is_default, created_at, updated_at) VALUES (?, ?, 'default', 1, ?, ?)",
-  )
-    .bind(newId('wfl', systemClock, systemRandom), id, now, now)
-    .run();
+  const made = await createTenant(c.env.DB, {
+    id,
+    name,
+    kind,
+    source: 'staff',
+    origins: origins as string[],
+  });
+  if (!made) return problem(c, 409, 'already_exists');
   await tenantAudit(c, id, 'tenant.created');
   return c.json({ id, display_name: name, kind, status: 'pending' }, 201);
 });

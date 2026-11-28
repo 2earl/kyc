@@ -14,7 +14,8 @@ import {
   subscribe,
 } from '../payments';
 import { AGREEMENT_KEY, AGREEMENT_VERSION, createTenant, provisioning } from '../tenants';
-import { supportContact } from './admin';
+import { orgs } from '../authz';
+import { ORG_ID, supportContact } from './admin';
 
 /**
  * Becoming a customer without staff typing anything (CCR-13): accepting an invitation, or
@@ -56,6 +57,62 @@ async function customerSession(c: Ctx): Promise<ConsoleSession | Response> {
   if (isUnsafe(c.req.method) && !csrfOk(c, s)) return problem(c, 403, 'csrf');
   return s;
 }
+
+/**
+ * Login organizations this person owns that are not KYC customers yet (CCR-15): someone who
+ * already has an organization on login brings it instead of making a second one. Null when
+ * login cannot be reached.
+ */
+async function ownedOrganizations(
+  env: Env,
+  userId: string,
+): Promise<{ orgId: string; name: string }[] | null> {
+  let mine: { orgId: string; name: string; role: string }[];
+  try {
+    mine = (await orgs(env).membershipsOf(userId)).filter((m) => m.role === 'owner');
+  } catch {
+    return null;
+  }
+  if (mine.length === 0) return [];
+  const known = await env.DB.prepare(
+    `SELECT id FROM tenants WHERE id IN (${mine.map(() => '?').join(',')})`,
+  )
+    .bind(...mine.map((m) => m.orgId))
+    .all<{ id: string }>();
+  const taken = new Set(known.results.map((k) => k.id));
+  return mine
+    .filter((m) => !taken.has(m.orgId))
+    .map((m) => ({ orgId: m.orgId, name: m.name }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The organization named in `org_id`, when this person owns it and it is not a customer yet. */
+async function chosenOrganization(
+  c: Ctx,
+  userId: string,
+  b: Record<string, unknown>,
+): Promise<{ orgId: string; name: string } | Response> {
+  const id = typeof b.org_id === 'string' ? b.org_id : '';
+  if (!ORG_ID.test(id)) throw new ApiError(422, 'invalid_field', 'org_id');
+  const owned = await ownedOrganizations(c.env, userId);
+  if (owned === null) return problem(c, 503, 'auth_unavailable');
+  const org = owned.find((o) => o.orgId === id);
+  if (org) return org;
+  // Not among them: either a customer already, or not this person's to bring.
+  const exists = await c.env.DB.prepare('SELECT 1 AS ok FROM tenants WHERE id = ?')
+    .bind(id)
+    .first<{ ok: number }>();
+  return exists ? problem(c, 409, 'already_exists') : problem(c, 403, 'not_org_owner');
+}
+
+/** Organizations the signed-in person could bring instead of making a new one. */
+onboarding.get('/organizations', async (c) => {
+  const s = await customerSession(c);
+  if (s instanceof Response) return s;
+  const owned = await ownedOrganizations(c.env, s.userId);
+  if (owned === null) return problem(c, 503, 'auth_unavailable');
+  return c.json({ data: owned.map((o) => ({ org_id: o.orgId, name: o.name })) });
+});
 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 interface Invitation {
@@ -159,7 +216,19 @@ onboarding.post('/join/:token', async (c) => {
   if (inv.status === 'accepted') return problem(c, 409, 'invitation_used');
   if (inv.status !== 'pending' || inv.expires_at < systemClock.now())
     return problem(c, 410, 'invitation_expired');
-  const { plan } = await choice(c, await bodyOf(c), inv.plan_id);
+  const b = await bodyOf(c);
+  const { plan } = await choice(c, b, inv.plan_id);
+  // An organization the person already owns on login, instead of a new one (CCR-15).
+  let existing: { orgId: string; name: string } | null = null;
+  if (b.org_id !== undefined) {
+    const p0 = provisioning(c.env);
+    if (!p0) return problem(c, 503, 'auth_unavailable');
+    // The invitation is for one address: a forwarded link cannot bring anyone's organization.
+    if (!(await p0.hasAddress(s.userId, inv.email))) return problem(c, 403, 'wrong_address');
+    const chosen = await chosenOrganization(c, s.userId, b);
+    if (chosen instanceof Response) return chosen;
+    existing = chosen;
+  }
   const p = provisioning(c.env);
   if (!p) return problem(c, 503, 'auth_unavailable');
   // One claim: two tabs cannot make two organizations.
@@ -171,17 +240,19 @@ onboarding.post('/join/:token', async (c) => {
     .run();
   if (claimed.meta.changes === 0) return problem(c, 409, 'invitation_used');
   let made: Awaited<ReturnType<typeof p.create>>;
-  try {
-    made = await p.create({
-      ownerId: s.userId,
-      email: inv.email,
-      name: inv.company_name,
-      invitedBy: inv.invited_by,
-      service: 'kyc',
-    });
-  } catch {
-    made = { ok: false, reason: 'unavailable' };
-  }
+  if (existing) made = { ok: true, orgId: existing.orgId };
+  else
+    try {
+      made = await p.create({
+        ownerId: s.userId,
+        email: inv.email,
+        name: inv.company_name,
+        invitedBy: inv.invited_by,
+        service: 'kyc',
+      });
+    } catch {
+      made = { ok: false, reason: 'unavailable' };
+    }
   if (!made.ok) {
     await c.env.DB.prepare(
       "UPDATE invitations SET status = 'pending', accepted_at = NULL WHERE id = ?",
@@ -192,13 +263,22 @@ onboarding.post('/join/:token', async (c) => {
     if (made.reason === 'unavailable') return problem(c, 503, 'auth_unavailable');
     return problem(c, 409, 'org_not_created', made.reason);
   }
-  await createTenant(c.env.DB, {
+  const added = await createTenant(c.env.DB, {
     id: made.orgId,
-    name: inv.company_name,
+    // An organization brought along keeps the name its members know it by on login.
+    name: existing ? existing.name.slice(0, 120) : inv.company_name,
     kind: inv.kind,
     source: 'invitation',
     acceptedBy: s.userId,
   });
+  if (!added) {
+    await c.env.DB.prepare(
+      "UPDATE invitations SET status = 'pending', accepted_at = NULL WHERE id = ?",
+    )
+      .bind(inv.id)
+      .run();
+    return problem(c, 409, 'already_exists');
+  }
   await c.env.DB.prepare('UPDATE invitations SET tenant_id = ? WHERE id = ?')
     .bind(made.orgId, inv.id)
     .run();
@@ -208,7 +288,7 @@ onboarding.post('/join/:token', async (c) => {
     actor: `user:${s.userId}`,
     action: 'invitation.accepted',
     target: safeId(inv.id),
-    detail: { agreement: safeKey(AGREEMENT_KEY) },
+    detail: { agreement: safeKey(AGREEMENT_KEY), existing_org: existing !== null },
   });
   try {
     const sub = await subscribe(c.env, {
@@ -230,6 +310,7 @@ onboarding.post('/signup', async (c) => {
   if (s instanceof Response) return s;
   if (await limited(c, s.userId)) return problem(c, 429, 'rate_limited');
   const b = await bodyOf(c);
+  if (b.org_id !== undefined) return signupWithOrganization(c, s.userId, b);
   const name = typeof b.company_name === 'string' ? b.company_name.trim().slice(0, 120) : '';
   if (name.length < 2) throw new ApiError(422, 'invalid_field', 'company_name');
   const { plan } = await choice(c, b, null);
@@ -274,6 +355,41 @@ onboarding.post('/signup', async (c) => {
     return refused(c, e);
   }
 });
+
+/** Sign-up that brings an organization the person owns on login (CCR-15). */
+async function signupWithOrganization(c: Ctx, userId: string, b: Record<string, unknown>) {
+  const { plan } = await choice(c, b, null);
+  const org = await chosenOrganization(c, userId, b);
+  if (org instanceof Response) return org;
+  const added = await createTenant(c.env.DB, {
+    id: org.orgId,
+    name: org.name.slice(0, 120),
+    kind: 'external',
+    source: 'signup',
+    acceptedBy: userId,
+  });
+  if (!added) return problem(c, 409, 'already_exists');
+  await appendAudit(c.env.DB, {
+    tenant_id: org.orgId,
+    at: systemClock.now(),
+    actor: `user:${userId}`,
+    action: 'tenant.connected',
+    target: safeKey('signup'),
+    detail: { agreement: safeKey(AGREEMENT_KEY) },
+  });
+  try {
+    const sub = await subscribe(c.env, {
+      tenantId: org.orgId,
+      tenantKind: 'external',
+      plan,
+      actor: `user:${userId}`,
+      origin: c.env.ORIGIN,
+    });
+    return c.json({ tenant_id: org.orgId, ...sub }, 201);
+  } catch (e) {
+    return refused(c, e);
+  }
+}
 
 /**
  * PayPal sends the browser back here. Nothing in the address is trusted: the checkout's own

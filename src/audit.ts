@@ -74,6 +74,8 @@ export type AuditAction =
   | 'document.link_issued'
   | 'backoffice.sample_checked'
   | 'people.searched'
+  | 'organizations.searched'
+  | 'tenant.connected'
   | 'invitation.created'
   | 'invitation.resent'
   | 'invitation.revoked'
