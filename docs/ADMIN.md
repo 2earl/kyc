@@ -240,7 +240,9 @@ tenant lifecycle, subscriptions, entitlement checks, statements, the document ca
 upload, back-office queue, claim, blind second approval, decisions, managed identity review,
 metering, the customer's plan, statement and document endpoints.
 
-Not built: every screen (admin, back office, dashboard); console sign-in through login (OIDC);
+Console sign-in through login is built (STATUS.md, WP-52).
+
+Not built: every screen (admin, back office, dashboard);
 the capture client's document step and the separate consent screen; the follow-up link for
 documents (WP-56); quality sampling (WP-57); a cap on open tasks; four-eyes for managed identity
 review; statement export for the accounting tool; reading the barcode out of the PDF to save the

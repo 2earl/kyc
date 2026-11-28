@@ -1,3 +1,4 @@
+import { purgeSessions } from './auth/session';
 import { purgeCounters } from './limits';
 import { systemClock } from './adapters/system';
 import { purgeSession } from './purge';
@@ -33,5 +34,6 @@ export async function scheduled(
     .all<{ id: string }>();
   for (const d of stuck.results) await deliver(env, d.id);
   await purgeCounters(env.DB, now);
+  await purgeSessions(env.DB, now);
   return { expired: stale.results.length, purged, resent: stuck.results.length };
 }

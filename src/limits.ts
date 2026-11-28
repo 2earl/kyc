@@ -6,6 +6,8 @@ export const LIMITS = {
   openPerIp: { max: 20, windowS: 600 },
   /** Failed Turnstile checks per address before the address is locked out for the window. */
   turnstileFailPerIp: { max: 5, windowS: 600 },
+  /** Console sign-in attempts per address and window. */
+  consoleLoginPerIp: { max: 30, windowS: 600 },
   /** Sessions one tenant may create per hour. */
   sessionsPerTenantHour: { max: 300, windowS: 3600 },
   /**

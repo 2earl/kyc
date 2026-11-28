@@ -2,50 +2,50 @@
 
 Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `blocked`.
 
-| WP    | Title                                 | State       | PR  | Notes                                                                                                              |
-| ----- | ------------------------------------- | ----------- | --- | ------------------------------------------------------------------------------------------------------------------ |
-| WP-01 | Repository skeleton                   | done        |     | skeleton, CI                                                                                                       |
-| WP-02 | Infrastructure as code                | in progress |     | Terraform written, never validated or applied                                                                      |
-| WP-03 | Contracts as code                     | done        |     | contracts-check script                                                                                             |
-| WP-04 | CPU budget harness                    | done        |     | harness + ops logger; crypto ≈1 ms observed (lower bound), see Measurements                                        |
-| WP-05 | Crypto                                | done        |     |                                                                                                                    |
-| WP-06 | Audit log                             | done        |     | hash-chained audit                                                                                                 |
-| WP-07 | Authentication against login          | done        |     | token validation via AUTH_SERVER binding; CCR-1, CCR-2                                                             |
-| WP-08 | Sessions API                          | done        |     |                                                                                                                    |
-| WP-09 | Session Durable Object                | done        |     |                                                                                                                    |
-| WP-10 | Challenge engine                      | done        |     | server side                                                                                                        |
-| WP-11 | Evidence store and document checks    | done        |     | server side; image checks are limited to what the Worker can do in 10 ms                                           |
-| WP-12 | Decision and attestation              | done        |     |                                                                                                                    |
-| WP-13 | Webhooks                              | done        |     |                                                                                                                    |
-| WP-14 | Client shell, API client, mock server | done        |     | client/api.ts, flow.ts tested against the real Worker with a fake camera                                           |
-| WP-15 | Consent and device check              | in progress |     | consent UI written, not run in a browser                                                                           |
-| WP-16 | Face tracking module                  | in progress |     | MediaPipe adapter written, never run on a device                                                                   |
-| WP-17 | Liveness step                         | in progress |     | protocol tested; real trace extraction unverified                                                                  |
-| WP-18 | Hand gestures                         | in progress |     | gesture mapping written, never run                                                                                 |
-| WP-19 | Card capture and MRZ                  | blocked     |     | MRZ reader not built; needs OCR model decision                                                                     |
-| WP-20 | Card front and tilt                   | blocked     |     | needs card reader                                                                                                  |
-| WP-21 | Face match in the browser             | blocked     |     | needs face-embedding model and licence decision (not InsightFace)                                                  |
-| WP-22 | Review console                        | replaced    |     | by WP-54 (API done in WP-51)                                                                                       |
-| WP-23 | Tenant console                        | replaced    |     | by WP-55                                                                                                           |
-| WP-24 | Staff console                         | replaced    |     | by WP-53 (API done in WP-50)                                                                                       |
-| WP-25 | Sandbox mode                          | done        |     | magic subjects, /c/v1/sandbox/complete, docs/INTEGRATION.md, examples/verify.ts; banner in client not done         |
-| WP-26 | Retention and erasure                 | done        |     | erasure + retention cron                                                                                           |
-| WP-27 | Abuse limits                          | done        |     | per-IP open, Turnstile lockout, tenant/hour, daily budget guard; Cloudflare rate-limit rules in infra/ not written |
-| WP-28 | Observability                         | in progress |     | src/ops.ts logger only; no metrics or alerts                                                                       |
-| WP-29 | End-to-end tests                      | todo        |     | no Playwright                                                                                                      |
-| WP-30 | Security review                       | todo        |     |                                                                                                                    |
-| WP-31 | Legal texts and data-protection docs  | todo        |     |                                                                                                                    |
-| WP-32 | Calibration                           | todo        |     | thresholds are placeholders                                                                                        |
-| WP-33 | Emanet integration                    | todo        |     |                                                                                                                    |
-| WP-50 | Admin core API                        | done        |     | settings, staff, plans, tenants, subscriptions, entitlements, statements                                           |
-| WP-51 | Documents and back-office API         | done        |     | catalogue, upload, queue, claim, blind second approval, managed review                                             |
-| WP-52 | Console sign-in                       | todo        |     | OIDC with login; nothing built                                                                                     |
-| WP-53 | Admin screens                         | todo        |     |                                                                                                                    |
-| WP-54 | Back-office screens                   | todo        |     |                                                                                                                    |
-| WP-55 | Customer dashboard                    | todo        |     |                                                                                                                    |
-| WP-56 | Capture: document step                | todo        |     | server route exists; no client screen, no follow-up link                                                           |
-| WP-57 | Back-office quality and capacity      | todo        |     |                                                                                                                    |
-| WP-58 | Statement export                      | todo        |     |                                                                                                                    |
+| WP    | Title                                 | State       | PR  | Notes                                                                                                                                     |
+| ----- | ------------------------------------- | ----------- | --- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| WP-01 | Repository skeleton                   | done        |     | skeleton, CI                                                                                                                              |
+| WP-02 | Infrastructure as code                | in progress |     | Terraform written, never validated or applied                                                                                             |
+| WP-03 | Contracts as code                     | done        |     | contracts-check script                                                                                                                    |
+| WP-04 | CPU budget harness                    | done        |     | harness + ops logger; crypto ≈1 ms observed (lower bound), see Measurements                                                               |
+| WP-05 | Crypto                                | done        |     |                                                                                                                                           |
+| WP-06 | Audit log                             | done        |     | hash-chained audit                                                                                                                        |
+| WP-07 | Authentication against login          | done        |     | token validation via AUTH_SERVER binding; CCR-1, CCR-2                                                                                    |
+| WP-08 | Sessions API                          | done        |     |                                                                                                                                           |
+| WP-09 | Session Durable Object                | done        |     |                                                                                                                                           |
+| WP-10 | Challenge engine                      | done        |     | server side                                                                                                                               |
+| WP-11 | Evidence store and document checks    | done        |     | server side; image checks are limited to what the Worker can do in 10 ms                                                                  |
+| WP-12 | Decision and attestation              | done        |     |                                                                                                                                           |
+| WP-13 | Webhooks                              | done        |     |                                                                                                                                           |
+| WP-14 | Client shell, API client, mock server | done        |     | client/api.ts, flow.ts tested against the real Worker with a fake camera                                                                  |
+| WP-15 | Consent and device check              | in progress |     | consent UI written, not run in a browser                                                                                                  |
+| WP-16 | Face tracking module                  | in progress |     | MediaPipe adapter written, never run on a device                                                                                          |
+| WP-17 | Liveness step                         | in progress |     | protocol tested; real trace extraction unverified                                                                                         |
+| WP-18 | Hand gestures                         | in progress |     | gesture mapping written, never run                                                                                                        |
+| WP-19 | Card capture and MRZ                  | blocked     |     | MRZ reader not built; needs OCR model decision                                                                                            |
+| WP-20 | Card front and tilt                   | blocked     |     | needs card reader                                                                                                                         |
+| WP-21 | Face match in the browser             | blocked     |     | needs face-embedding model and licence decision (not InsightFace)                                                                         |
+| WP-22 | Review console                        | replaced    |     | by WP-54 (API done in WP-51)                                                                                                              |
+| WP-23 | Tenant console                        | replaced    |     | by WP-55                                                                                                                                  |
+| WP-24 | Staff console                         | replaced    |     | by WP-53 (API done in WP-50)                                                                                                              |
+| WP-25 | Sandbox mode                          | done        |     | magic subjects, /c/v1/sandbox/complete, docs/INTEGRATION.md, examples/verify.ts; banner in client not done                                |
+| WP-26 | Retention and erasure                 | done        |     | erasure + retention cron                                                                                                                  |
+| WP-27 | Abuse limits                          | done        |     | per-IP open, Turnstile lockout, tenant/hour, daily budget guard; Cloudflare rate-limit rules in infra/ not written                        |
+| WP-28 | Observability                         | in progress |     | src/ops.ts logger only; no metrics or alerts                                                                                              |
+| WP-29 | End-to-end tests                      | todo        |     | no Playwright                                                                                                                             |
+| WP-30 | Security review                       | todo        |     |                                                                                                                                           |
+| WP-31 | Legal texts and data-protection docs  | todo        |     |                                                                                                                                           |
+| WP-32 | Calibration                           | todo        |     | thresholds are placeholders                                                                                                               |
+| WP-33 | Emanet integration                    | todo        |     |                                                                                                                                           |
+| WP-50 | Admin core API                        | done        |     | settings, staff, plans, tenants, subscriptions, entitlements, statements                                                                  |
+| WP-51 | Documents and back-office API         | done        |     | catalogue, upload, queue, claim, blind second approval, managed review                                                                    |
+| WP-52 | Console sign-in                       | done (API)  |     | Code flow + PKCE S256 with login, session cookie, CSRF; staff need a fresh second factor. Not run against the real login (see Unverified) |
+| WP-53 | Admin screens                         | todo        |     |                                                                                                                                           |
+| WP-54 | Back-office screens                   | todo        |     |                                                                                                                                           |
+| WP-55 | Customer dashboard                    | todo        |     |                                                                                                                                           |
+| WP-56 | Capture: document step                | todo        |     | server route exists; no client screen, no follow-up link                                                                                  |
+| WP-57 | Back-office quality and capacity      | todo        |     |                                                                                                                                           |
+| WP-58 | Statement export                      | todo        |     |                                                                                                                                           |
 
 ## Measurements
 
@@ -97,9 +97,33 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 ## Open items
 
 - Unique index on `sessions.link_token_hash`.
-- All screens (WP-52 to WP-56), e2e, security review, legal texts, calibration, Emanet.
+- All screens (WP-53 to WP-56), e2e, security review, legal texts, calibration, Emanet.
 - `github.com/2earl/kyc` exists and is empty. `git push` was denied by the permission classifier ("sensitive information leakage"); a scan found no secrets in 93 files or in history. Push still needs to happen.
 
 ## Notes for the next session
 
-164+ tests pass at HEAD. Next: console sign-in (WP-52), then back-office screens (WP-54) because that is where paid work happens; then WP-56.
+175 tests pass at HEAD. Console sign-in (WP-52) is in. Next: back-office screens (WP-54) because that is where paid work happens; then WP-56.
+
+## Console sign-in (WP-52), added 2026-11-28
+
+- Flow: `GET /console/login?area=staff|tenant&next=/path` → login `/authorize` (PKCE S256,
+  `resource`, `acr_values=urn:2earl:aal2` for staff) → `GET /console/callback` (state and `iss`
+  checked, code exchanged at login's `/oauth/token` through the service binding, token validated
+  with `validateToken`, only the user id kept) → cookie `__Host-kyc_session` (HttpOnly, Secure,
+  SameSite=Lax; SHA-256 of the token stored; 30 min idle, 8 h absolute).
+- The console is a public client named by a Client ID Metadata Document at
+  `/console/client.json`. No secret exists.
+- Cookie requests that change state need `Origin` = this service and `X-CSRF-Token` (from
+  `GET /console/me`). Bearer tokens still work on `/admin/v1` and `/backoffice/v1`.
+- Staff are checked in `staff_members` on every request, so suspending someone ends their access
+  at the next click, not at session end.
+
+Owner to-do (needs a change in `2earl/login`, `src/services.ts`): register resource
+`https://kyc.2earl.com` with scope `kyc.console` and allow the client
+`https://kyc.2earl.com/console/client.json`. Scope name and resource entry are my choice, not
+login's; adjust to its conventions.
+
+Unverified [Tahmin]: that login's default export answers `fetch` for `/oauth/token` through the
+service binding; that `props.aal2At` is in seconds (milliseconds are tolerated); that login
+accepts a non-`mcp:` scope for a second resource. All three are tested only against a stand-in.
+Also open: KYC does not yet implement login's `AccountEvents` (delete/export on account deletion).

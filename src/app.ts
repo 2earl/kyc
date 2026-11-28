@@ -11,6 +11,7 @@ import { sessions } from './api/sessions';
 import { log } from './ops';
 import { safeToken } from './audit';
 import { pages } from './pages';
+import { consoleAuth } from './auth/console';
 import { requireToken } from './auth/login-token';
 import { ApiError, type AppEnv, problem, requestId, securityHeaders } from './http';
 
@@ -32,6 +33,7 @@ app.get('/operator', async (c) => {
     { 'cache-control': 'public, max-age=300' },
   );
 });
+app.route('/console', consoleAuth);
 app.route('/admin/v1', admin);
 app.route('/backoffice/v1', backoffice);
 app.route('/c/v1', capture);

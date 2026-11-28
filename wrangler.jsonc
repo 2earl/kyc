@@ -62,6 +62,8 @@
     // Login user id of the first platform admin; only used while staff_members is empty.
     "BOOTSTRAP_STAFF": "",
     "RESOURCE": "https://kyc.2earl.com",
+    // Where console sign-in sends the browser (login is the authorization server).
+    "LOGIN_ORIGIN": "https://login.2earl.com",
     "TURNSTILE_SITE_KEY": "",
   },
 

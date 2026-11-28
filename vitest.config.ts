@@ -17,10 +17,25 @@ const loginStandIn = {
         const m = /^t:([^:]+):(.*)$/.exec(token);
         if (!m || resource !== 'https://kyc.2earl.com') return null;
         return {
-          props: { uid: 'user_' + m[1], authTime: 0 },
+          props: { uid: 'user_' + m[1], authTime: 0, aal2At: m[2].split(',').includes('aal2') ? Math.floor(Date.now() / 1000) : null },
           audience: resource, expiresAt: Math.floor(Date.now() / 1000) + 900,
           scope: m[2].split(',').filter(Boolean), userId: 'user_' + m[1], clientId: m[1],
         };
+      }
+      // Token endpoint for the console. Code form: c:<user>:<scopes>; 'aal2' in the scopes
+      // means the user just verified a second factor.
+      async fetch(req) {
+        const u = new URL(req.url);
+        const bad = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
+        if (u.pathname !== '/oauth/token' || req.method !== 'POST') return new Response('', { status: 404 });
+        const p = new URLSearchParams(await req.text());
+        const m = /^c:([^:]+):(.*)$/.exec(p.get('code') ?? '');
+        if (!m || p.get('grant_type') !== 'authorization_code') return bad();
+        if ((p.get('code_verifier') ?? '').length < 43) return bad();
+        if (p.get('resource') !== 'https://kyc.2earl.com') return bad();
+        if (p.get('client_id') !== 'https://kyc.2earl.com/console/client.json') return bad();
+        if (p.get('redirect_uri') !== 'https://kyc.2earl.com/console/callback') return bad();
+        return Response.json({ access_token: 't:' + m[1] + ':' + m[2], token_type: 'Bearer' });
       }
     }
   `,
