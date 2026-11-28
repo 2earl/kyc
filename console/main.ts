@@ -32,7 +32,7 @@ import { icon, initialsOf, mark } from './ui';
 type Area = 'home' | 'dashboard' | 'admin' | 'backoffice' | 'join' | 'signup';
 type Place = Exclude<Area, 'home' | 'join' | 'signup'>;
 const AREA: Area =
-  location.pathname === '/'
+  location.pathname === '/start'
     ? 'home'
     : location.pathname.startsWith('/join/')
       ? 'join'
@@ -152,7 +152,7 @@ const signOutButton = () =>
 const brand = () =>
   h(
     'a',
-    { class: 'brand', href: '/' },
+    { class: 'brand', href: '/start' },
     mark(32),
     h('span', { class: 'brand-name' }, '2earl ', h('span', {}, 'KYC')),
   );

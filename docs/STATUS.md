@@ -172,6 +172,10 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Notes for the next session
 
+2026-11-28, front page: `/` is a corporate page (`src/landing.ts`, `public/site/`); every claim on
+it is true today and planned things say so (no logos, testimonials or certifications we lack).
+The console start page is `/start`. CONTRACTS §23.
+
 2026-11-28, brand: KYC has its own mark, "Mühür" (owner's choice): `src/brand.ts` is the
 source for the console header and `/favicon.svg`; exports and rules in `docs/brand/`. This is
 an owner-approved exception to the 2earl theme rule that products carry the 2earl mark.

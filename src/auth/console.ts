@@ -22,7 +22,7 @@ export const CONSOLE_SCOPE = 'kyc:console';
 /** A staff sign-in must show a second factor verified this recently. */
 export const AAL2_FRESH_S = 300;
 const LOGIN_COOKIE = 'kyc_login'; // __Host-kyc_login: state + PKCE verifier, ten minutes
-const SAFE_NEXT = /^\/(console|admin|backoffice|join|signup)(\/[A-Za-z0-9._~/-]*)?$/;
+const SAFE_NEXT = /^\/(console|admin|backoffice|join|signup|start)(\/[A-Za-z0-9._~/-]*)?$/;
 const DEFAULT_NEXT = '/console/me';
 
 export const consoleAuth = new Hono<AppEnv>();

@@ -673,3 +673,12 @@ starter". Migration `0012_paypal_first.sql`.
   'wrong_url'|'missing_events'|'unchecked', missing_events }`. Reads only. `GET /admin/v1/payments`
   adds `paypal.webhook_events` (the events the webhook must send).
 
+## 23. The front page (2026-11-28)
+
+Owner: "a corporate page … unique". `GET /` is the front page (`src/landing.ts`): server-rendered,
+no script, CSP `default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'`; Turkish
+unless `?lang=en` or the browser asks for no Turkish (`Content-Language`, `Vary:
+Accept-Language`); prices are the `public` active plans. Its files are `public/site/*`
+(`GET /site/*`, cached an hour). The console's start page (which area to open) moved from `/` to
+`/start` (also a sign-in `next`).
+

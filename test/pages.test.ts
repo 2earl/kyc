@@ -48,8 +48,8 @@ describe('capture pages', () => {
     expect(CONSOLE_CSP).toContain("trusted-types 'none'");
   });
 
-  it('serves a home page at / that points to the three areas', async () => {
-    const res = await get('/');
+  it('serves the console start page (which area to open) at /start', async () => {
+    const res = await get('/start');
     if (res.status === 503) return;
     expect(res.status).toBe(200);
     expect(res.headers.get('content-security-policy')).toContain("script-src 'self'");
@@ -105,5 +105,62 @@ describe('the KYC mark (src/brand.ts)', () => {
     const res = await get('/legal/agreement');
     expect(await res.text()).toContain('<link rel="icon" href="/favicon.svg"');
     expect(res.headers.get('content-security-policy')).toContain("img-src 'self'");
+  });
+});
+
+describe('the front page (src/landing.ts)', () => {
+  const page = (path: string, headers: Record<string, string> = {}) =>
+    exports.default.fetch(new Request(`https://kyc.test${path}`, { headers }));
+
+  it('is server-rendered without any script, under a CSP that allows none', async () => {
+    const res = await page('/');
+    expect(res.status).toBe(200);
+    const csp = res.headers.get('content-security-policy') ?? '';
+    expect(csp).toContain("default-src 'none'");
+    expect(csp).not.toContain('script-src');
+    expect(csp).not.toContain('https:');
+    const html = await res.text();
+    expect(html).not.toContain('<script');
+    expect(html).toContain('href="/signup"');
+    expect(html).toContain('href="/console"');
+    expect(html).toContain('href="/start"');
+  });
+
+  it('speaks Turkish by default and English when asked', async () => {
+    const tr = await page('/');
+    expect(tr.headers.get('content-language')).toBe('tr');
+    expect(await tr.text()).toContain('Kararı mühürleyin.');
+    const en = await page('/?lang=en');
+    expect(await en.text()).toContain('Seal the decision.');
+    const browser = await page('/', { 'accept-language': 'de-DE,de;q=0.9,en;q=0.8' });
+    expect(browser.headers.get('content-language')).toBe('en');
+    const turkish = await page('/', { 'accept-language': 'de-DE,tr;q=0.5' });
+    expect(turkish.headers.get('content-language')).toBe('tr');
+  });
+
+  it('prices only the plans customers can choose, from the catalogue itself', async () => {
+    await env.DB.prepare(
+      `INSERT INTO plans (id, code, version, name, currency, monthly_fee_minor, included_sessions, prices, features, status, created_at, public)
+       VALUES ('pln_landinghidden00000000000', 'hidden', 1, 'Gizli <plan>', 'EUR', 777700, 1, '{}', '{}', 'active', 0, 0)`,
+    ).run();
+    const html = await (await page('/?lang=en')).text();
+    expect(html).toContain('Başlangıç');
+    expect(html).toContain('€49');
+    expect(html).toContain('€199');
+    expect(html).not.toContain('Gizli');
+    expect(html).not.toContain('Business (EUR)');
+  });
+
+  it('makes no claim the product cannot back: the chip is shown as not read', async () => {
+    const html = await (await page('/?lang=en')).text();
+    expect(html).toContain('Not done');
+    expect(html).toContain('BDDK');
+    expect(html).not.toMatch(/ISO 27001|SOC ?2|certified/i);
+  });
+
+  it('serves its stylesheet, font and pattern from /site', async () => {
+    const css = await page('/site/site.css');
+    if (css.status === 404) return; // assets are bound only when public/ exists in the pool
+    expect(css.headers.get('content-type')).toContain('text/css');
   });
 });

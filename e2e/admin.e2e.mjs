@@ -196,8 +196,8 @@ await r.waitForSelector('.page-header');
 await shot(r, '06-reviewer-backoffice-tr');
 step(`reviewer at /backoffice: ${(await r.locator('main').textContent())?.slice(0, 120)}`);
 
-// 5. Home page while signed in as staff.
-await a.goto(`${BASE}/`);
+// 5. The console start page (which area to open) while signed in as staff.
+await a.goto(`${BASE}/start`);
 await a.waitForSelector('.area-list');
 await shot(a, '07-home');
 

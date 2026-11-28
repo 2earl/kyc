@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { setting, supportContact } from './api/admin';
 import { ApiError, type AppEnv, type Ctx } from './http';
 import { FAVICON_SVG } from './brand';
+import { type LandingPlan, landingHtml, pickLang } from './landing';
 import { AGREEMENT_VERSIONS, LEGAL_CSS, agreementHtml } from './legal';
 
 /**
@@ -118,7 +119,8 @@ async function consoleIndex(c: { env: Env; req: { url: string } }) {
 }
 pages.get('/backoffice', consoleIndex);
 pages.get('/backoffice/', consoleIndex);
-pages.get('/', consoleIndex);
+// The console's own start page (which area to open) moved from / when / became the front page.
+pages.get('/start', consoleIndex);
 pages.get('/console', consoleIndex);
 pages.get('/console/', consoleIndex);
 pages.get('/admin', consoleIndex);
@@ -126,6 +128,47 @@ pages.get('/admin', consoleIndex);
 pages.get('/join/:token', consoleIndex);
 pages.get('/signup', consoleIndex);
 pages.get('/admin/', consoleIndex);
+
+// The front page (src/landing.ts): server-rendered, no script, plans read live from D1.
+const LANDING_CSP =
+  "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+pages.get('/', async (c) => {
+  const lang = pickLang(c.req.query('lang'), c.req.header('accept-language') ?? null);
+  const [plans, support, op] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT name, currency, monthly_fee_minor, included_sessions, prices, features FROM plans
+       WHERE status = 'active' AND public = 1 ORDER BY monthly_fee_minor, name`,
+    ).all<LandingPlan>(),
+    supportContact(c.env.DB),
+    setting(c.env.DB, 'legal_entity'),
+  ]);
+  const name = op?.value.name;
+  return new Response(
+    landingHtml({
+      lang,
+      plans: plans.results,
+      support,
+      operator: typeof name === 'string' && name.trim() !== '' ? name : null,
+    }),
+    {
+      headers: {
+        'content-type': 'text/html; charset=utf-8',
+        'content-language': lang,
+        'content-security-policy': LANDING_CSP,
+        'cache-control': 'public, max-age=300',
+        vary: 'Accept-Language',
+      },
+    },
+  );
+});
+// Its stylesheet, font and pattern (public/site): not hashed, so cached for an hour only.
+pages.get('/site/*', async (c) => {
+  const res = await c.env.ASSETS.fetch(c.req.raw);
+  const out = new Response(res.body, res);
+  out.headers.set('cache-control', 'public, max-age=3600');
+  out.headers.set('content-security-policy', "default-src 'none'; style-src 'unsafe-inline'");
+  return out;
+});
 
 // The agreement customers accept (CCR-13): the latest at /legal/agreement, each version kept.
 const LEGAL_CSP =
