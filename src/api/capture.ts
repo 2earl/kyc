@@ -13,6 +13,7 @@ import { finalize, putCheck } from '../finalize';
 import { ApiError, type AppEnv, isObject, problem } from '../http';
 import { sessionStub } from '../session-do';
 import { emitEvent } from '../webhooks';
+import { sandboxChecks, parseSandboxSubject } from '../sandbox';
 import { systemRandom } from '../adapters/system';
 
 export const capture = new Hono<AppEnv>();
@@ -246,6 +247,11 @@ capture.put('/evidence', async (c) => {
   const sum = await sessionStub(c.env, sessionId).summary();
   const live = kind === 'liveness_frame' || kind === 'reference_face';
   if (sum?.state !== (live ? 'liveness' : 'document')) return problem(c, 409, 'invalid_state');
+  // Sandbox sessions never store evidence (WP-25 AC1): accept and discard.
+  const mode = await c.env.DB.prepare('SELECT mode FROM sessions WHERE tenant_id = ? AND id = ?')
+    .bind(tenantId, sessionId)
+    .first<{ mode: string }>();
+  if (mode?.mode === 'sandbox') return c.json({ ok: true, stored: false });
   const count = await c.env.DB.prepare(
     'SELECT COUNT(*) AS n FROM evidence WHERE tenant_id = ? AND session_id = ?',
   )
@@ -691,4 +697,30 @@ capture.post('/cannot', async (c) => {
     return c.json({ state: result.decision, return_url: ctx.return_url });
   }
   return c.json({ state: r.state });
+});
+
+/** Test and integration path: no camera. Only sessions made with a sandbox client, only magic subjects. */
+capture.post('/sandbox/complete', async (c) => {
+  const { tenantId, sessionId } = { tenantId: c.get('tenantId'), sessionId: c.get('sessionId') };
+  const row = await c.env.DB.prepare(
+    'SELECT mode, subject_ref FROM sessions WHERE tenant_id = ? AND id = ?',
+  )
+    .bind(tenantId, sessionId)
+    .first<{ mode: string; subject_ref: string }>();
+  if (row?.mode !== 'sandbox') return problem(c, 403, 'not_sandbox');
+  const outcome = parseSandboxSubject(row.subject_ref);
+  if (!outcome) return problem(c, 422, 'sandbox_subject_not_magic');
+  const now = systemClock.now();
+  const moved = await sessionStub(c.env, sessionId).finishEarly(now);
+  if (!moved.ok) return problem(c, moved.status, moved.code);
+  for (const check of sandboxChecks(outcome)) {
+    await putCheck(c.env.DB, tenantId, sessionId, check, now);
+  }
+  const to = await sessionStub(c.env, sessionId).summary();
+  if (to?.state !== 'processing') return problem(c, 409, 'invalid_state');
+  const result = await finalize(c.env, tenantId, sessionId, 'system', now, {
+    reviewPolicy: outcome.kind === 'approve' ? 'auto' : 'always',
+  });
+  const ctx = await context(c.env, tenantId, sessionId);
+  return c.json({ state: result.decision, return_url: ctx.return_url });
 });

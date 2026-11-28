@@ -74,6 +74,7 @@ export async function finalize(
   sessionId: string,
   actor: string,
   now: number,
+  opts: { reviewPolicy?: 'always' | 'auto' } = {},
 ) {
   const s = await env.DB.prepare(
     `SELECT s.subject_ref, s.mode, s.identity_sealed, w.review_policy, w.required_level, w.retention
@@ -96,7 +97,7 @@ export async function finalize(
   const checks = await draftsOf(env.DB, tenantId, sessionId);
   const result = decide({
     checks,
-    review_policy: s.review_policy,
+    review_policy: opts.reviewPolicy ?? s.review_policy,
     required_level: s.required_level,
   });
 

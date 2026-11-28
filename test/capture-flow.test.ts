@@ -7,6 +7,8 @@ import { b64u, decryptEvidence, Keyring, sha256Hex } from '../src/crypto';
 import { person, mrzOf } from './fixtures/people';
 import { passingTrace } from './fixtures/trace';
 import { bearer, seedTenant } from './helpers';
+import { deliver } from '../src/queue';
+import { verifyAttestation, verifyWebhook } from '../examples/verify';
 
 const HOST = 'https://kyc.2earl.com';
 const now = () => Math.floor(Date.now() / 1000);
@@ -558,5 +560,126 @@ describe('capture flow (WP-09…18, server side)', () => {
     };
     expect((await make('alice')).state).toBe('approved');
     expect((await make('mallory')).state).toBe('review');
+  });
+});
+
+describe('sandbox mode (WP-25)', () => {
+  async function sandbox(subject: string, sandboxClient = true) {
+    const s = await newSession({ sandbox: sandboxClient }, { subject_ref: subject });
+    const b = await Browser.make();
+    await b.open(s.link);
+    await b.call('POST', '/c/v1/consent', {
+      accepted: true,
+      notice_version: 'n1',
+      consent_version: 'c1',
+    });
+    return { ...s, b };
+  }
+  const finish = async (b: Browser) => b.call('POST', '/c/v1/sandbox/complete', {});
+
+  it('sandbox_approve yields a signed approval with no human and no evidence', async () => {
+    const { id, b } = await sandbox('sandbox_approve');
+    const r = await j<{ state: string }>(await finish(b));
+    expect(r.state).toBe('approved');
+    const row = await env.DB.prepare('SELECT mode, attestation FROM sessions WHERE id = ?')
+      .bind(id)
+      .first<{ mode: string; attestation: string | null }>();
+    expect(row?.mode).toBe('sandbox');
+    expect(row?.attestation).toBeTruthy();
+    expect((await env.EVIDENCE.list()).objects.filter((o) => o.key.includes(id))).toHaveLength(0);
+  });
+
+  it('sandbox_review goes to review; sandbox_decline_<HARD> declines with that reason', async () => {
+    expect(
+      (await j<{ state: string }>(await finish((await sandbox('sandbox_review')).b))).state,
+    ).toBe('review');
+    const d = await sandbox('sandbox_decline_DOC_EXPIRED');
+    expect((await j<{ state: string }>(await finish(d.b))).state).toBe('declined');
+    const reasons = await env.DB.prepare('SELECT reasons FROM checks WHERE session_id = ?')
+      .bind(d.id)
+      .all<{ reasons: string }>();
+    expect(reasons.results.some((r) => r.reasons.includes('DOC_EXPIRED'))).toBe(true);
+  });
+
+  it('refuses non-magic subjects, soft reasons and live sessions', async () => {
+    expect((await finish((await sandbox('someone-real')).b)).status).toBe(422);
+    expect((await finish((await sandbox('sandbox_decline_FACE_MISMATCH')).b)).status).toBe(422);
+    expect((await finish((await sandbox('sandbox_approve', false)).b)).status).toBe(403);
+  });
+
+  it('discards uploaded evidence in sandbox sessions', async () => {
+    const { id, b } = await sandbox('sandbox_approve');
+    const { challenge } = await j<{ challenge: IssuedChallenge }>(
+      await b.call('POST', '/c/v1/challenges/next', {}),
+    );
+    const r = await b.call('PUT', '/c/v1/evidence', JPEG, {
+      'content-type': 'image/jpeg',
+      'x-evidence-kind': 'liveness_frame',
+      'x-challenge-id': challenge.id,
+    });
+    expect(r.status).toBe(200);
+    expect(await j(r)).toEqual({ ok: true, stored: false });
+    const n = await env.DB.prepare('SELECT COUNT(*) AS n FROM evidence WHERE session_id = ?')
+      .bind(id)
+      .first<{ n: number }>();
+    expect(n?.n).toBe(0);
+  });
+
+  it('quick start: a sandbox session ends in a webhook and an attestation that the example code verifies', async () => {
+    const s = await newSession({ sandbox: true }, { subject_ref: 'sandbox_approve' });
+    const ep = await j<{ secret: string }>(
+      await exports.default.fetch(`${HOST}/v1/webhook-endpoints`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', ...bearer(s.t.client) },
+        body: JSON.stringify({
+          url: 'https://hooks.example.com/kyc',
+          events: ['session.completed'],
+        }),
+      }),
+    );
+    const b = await Browser.make();
+    await b.open(s.link);
+    await b.call('POST', '/c/v1/consent', {
+      accepted: true,
+      notice_version: 'n1',
+      consent_version: 'c1',
+    });
+    const done = await j<{ state: string }>(await b.call('POST', '/c/v1/sandbox/complete', {}));
+    expect(done.state).toBe('approved');
+
+    const row = await env.DB.prepare('SELECT id FROM webhook_deliveries WHERE session_id = ?')
+      .bind(s.id)
+      .first<{ id: string }>();
+    let seen: { header: string; body: string } | null = null;
+    vi.mocked(globalThis.fetch).mockImplementation((_u, init) => {
+      seen = {
+        header: new Headers(init?.headers).get('x-2earl-signature') ?? '',
+        body: init?.body as string,
+      };
+      return Promise.resolve(new Response(null, { status: 200 }));
+    });
+    expect(await deliver(env, row!.id)).toBe('done');
+    expect(
+      await verifyWebhook({ secret: ep.secret, header: seen!.header, rawBody: seen!.body }),
+    ).toBe(true);
+    expect(
+      await verifyWebhook({ secret: ep.secret, header: seen!.header, rawBody: seen!.body + ' ' }),
+    ).toBe(false);
+    expect(
+      await verifyWebhook({ secret: 'wrong', header: seen!.header, rawBody: seen!.body }),
+    ).toBe(false);
+
+    const att = await env.DB.prepare('SELECT attestation FROM sessions WHERE id = ?')
+      .bind(s.id)
+      .first<{ attestation: string }>();
+    const jwks = await j<{ keys: object[] }>(
+      await exports.default.fetch(`${HOST}/.well-known/jwks.json`),
+    );
+    const out = await verifyAttestation(att!.attestation, {
+      issuer: env.ORIGIN,
+      tenantId: s.t.tenant,
+      jwks: createLocalJWKSet(jwks as never) as never,
+    });
+    expect(out.payload).toMatchObject({ decision: 'approved', jti: s.id });
   });
 });
