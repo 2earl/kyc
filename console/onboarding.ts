@@ -110,16 +110,54 @@ function after(r: { tenant_id: string; checkout_url: string | null }) {
   location.assign(r.checkout_url ?? `/console#/${r.tenant_id}/overview`);
 }
 
-export async function renderSignup(root: HTMLElement, api: Api, t: T): Promise<void> {
+/**
+ * Sign-up. A person who owns or administers organizations in login (`candidates`, CCR-15) starts
+ * KYC with one of them, the first chosen (or the one in `?org=`); "a new company" makes another.
+ */
+export async function renderSignup(
+  root: HTMLElement,
+  api: Api,
+  t: T,
+  candidates: { id: string; name: string }[] = [],
+): Promise<void> {
   const info = await api.get<PublicInfo>('/console/v1/plans');
   let plan: string | null = info.data[0]?.id ?? null;
+  const wanted = new URLSearchParams(location.search).get('org');
+  let org: string | null = candidates.find((c) => c.id === wanted)?.id ?? candidates[0]?.id ?? null;
   const name = h('input', {
     type: 'text',
     name: 'company_name',
     autocomplete: 'organization',
-    required: true,
     maxlength: '120',
   });
+  const nameField = field(t('o_company'), name, t('o_company_hint'));
+  nameField.hidden = org !== null;
+  const which = candidates.length
+    ? h(
+        'fieldset',
+        { class: 'org-choice' },
+        h('legend', {}, t('o_which_org')),
+        ...[...candidates, { id: '', name: t('o_new_company') }].map((c) =>
+          h(
+            'label',
+            { class: 'org-option' },
+            h('input', {
+              type: 'radio',
+              name: 'org',
+              value: c.id,
+              ...((org ?? '') === c.id ? { checked: true } : {}),
+              onchange: () => {
+                org = c.id === '' ? null : c.id;
+                nameField.hidden = org !== null;
+                if (org === null) name.focus();
+              },
+            }),
+            h('span', {}, c.name),
+          ),
+        ),
+        h('p', { class: 'field-hint' }, t('o_which_org_hint')),
+      )
+    : null;
   const terms = agreement(t, info.agreement_version);
   const out = h('p', { class: 'form-error', role: 'alert', hidden: true });
   const submit = button(t('o_signup_submit'), { kind: 'primary', type: 'submit' });
@@ -130,7 +168,8 @@ export async function renderSignup(root: HTMLElement, api: Api, t: T): Promise<v
       onsubmit: (e) => {
         e.preventDefault();
         out.hidden = true;
-        if (name.value.trim().length < 2 || plan === null || !terms.box.checked) {
+        const named = org !== null || name.value.trim().length >= 2;
+        if (!named || plan === null || !terms.box.checked) {
           out.textContent = t('o_fill_all');
           out.hidden = false;
           return;
@@ -138,7 +177,7 @@ export async function renderSignup(root: HTMLElement, api: Api, t: T): Promise<v
         submit.disabled = true;
         api
           .post<{ tenant_id: string; checkout_url: string | null }>('/console/v1/signup', {
-            company_name: name.value.trim(),
+            ...(org !== null ? { org_id: org } : { company_name: name.value.trim() }),
             plan_id: plan,
             accept_agreement: true,
             agreement_version: info.agreement_version,
@@ -150,7 +189,8 @@ export async function renderSignup(root: HTMLElement, api: Api, t: T): Promise<v
           });
       },
     },
-    field(t('o_company'), name, t('o_company_hint')),
+    which,
+    nameField,
     h('h2', { class: 'section-title' }, t('o_choose_plan')),
     info.data.length
       ? planPicker(t, info.data, plan, (id) => (plan = id))

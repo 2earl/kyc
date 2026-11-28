@@ -472,7 +472,7 @@ async function onboard(): Promise<void> {
     if (AREA === 'join') {
       const token = here.slice('/join/'.length);
       await renderJoin(page, api, t, token, signOutButton);
-    } else await renderSignup(page, api, t);
+    } else await renderSignup(page, api, t, me.candidates ?? []);
   } catch (e) {
     page.replaceChildren(
       h(

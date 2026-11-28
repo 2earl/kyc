@@ -69,6 +69,8 @@ interface Tenant {
   sensitive_documents_approved_at: number | null;
   plan_code: string | null;
   plan_version: number | null;
+  /** login's enrolment of the organization in KYC (CCR-15); null when login could not say. */
+  login_enrolment?: 'active' | 'suspended' | 'off' | null;
 }
 interface Plan {
   id: string;
@@ -382,9 +384,29 @@ async function tenantsTab(ctx: AdminCtx): Promise<Node[]> {
     });
   };
 
+  /** Its people can't open KYC until login has it on for the organization (CCR-15). */
+  const enrol = (x: Tenant) =>
+    openDrawer(
+      ctx,
+      `${t('a_login_enrol')}: ${x.display_name}`,
+      t('a_login_off_hint'),
+      [],
+      t('a_login_enrol'),
+      () =>
+        run(
+          ctx,
+          { ok: true, body: {} },
+          () => api.post(`/admin/v1/tenants/${x.id}/enrol`),
+          t('a_login_enrolled'),
+        ),
+    );
+
   const actions = (x: Tenant) =>
     menu(t('a_actions'), [
       { label: t('a_members'), icon: Users, onSelect: () => void members(x) },
+      ...(has(me, 'platform_admin') && x.login_enrolment === 'off'
+        ? [{ label: t('a_login_enrol'), icon: Power, onSelect: () => enrol(x) }]
+        : []),
       ...(has(me, 'platform_admin') && x.status !== 'active'
         ? [{ label: t('a_activate'), icon: Power, onSelect: () => activate(x) }]
         : []),
@@ -504,7 +526,17 @@ async function tenantsTab(ctx: AdminCtx): Promise<Node[]> {
     tenants.data.map((x) => [
       twoLine(x.display_name, x.id),
       x.kind === 'internal' ? t('a_kind_internal') : t('a_kind_external'),
-      pill(x.status, t(`st_t_${x.status}`)),
+      x.login_enrolment === 'off' || x.login_enrolment === 'suspended'
+        ? h(
+            'span',
+            { class: 'pill-stack', title: t('a_login_off_hint') },
+            pill(x.status, t(`st_t_${x.status}`)),
+            pill(
+              x.login_enrolment === 'off' ? 'pending' : 'suspended',
+              t(x.login_enrolment === 'off' ? 'a_login_off' : 'a_login_suspended'),
+            ),
+          )
+        : pill(x.status, t(`st_t_${x.status}`)),
       x.plan_code === null
         ? h('span', { class: 'muted' }, t('a_no_plan'))
         : h('span', { class: 'mono' }, `${x.plan_code} v${x.plan_version ?? ''}`),

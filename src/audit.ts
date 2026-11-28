@@ -79,6 +79,7 @@ export type AuditAction =
   | 'invitation.revoked'
   | 'invitation.accepted'
   | 'tenant.signed_up'
+  | 'tenant.login_enrolment'
   | 'payment.checkout_started'
   | 'payment.succeeded'
   | 'payment.failed'

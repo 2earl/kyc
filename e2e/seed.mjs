@@ -65,8 +65,9 @@ for (const [user, roles] of Object.entries(users)) {
     sql += `INSERT INTO sessions (id, tenant_id, workflow_id, mode, subject_ref, state, locale, link_token_hash, created_at, expires_at, completed_at, decision) VALUES ('${id}', 'acme', 'wfl_e2e', 'live', 'ref-${i}', '${state}', 'tr', '${id}', ${created}, ${created + 86400}, ${took === null ? 'NULL' : created + took}, ${decision === null ? 'NULL' : `'${decision}'`});\n`;
   });
 }
-// People with no customer yet, signed in to the customer area: one signs up, one is invited.
-for (const user of ['u_new', 'u_inv']) {
+// People with no customer yet, signed in to the customer area: one signs up, one is invited,
+// one already has an organization on login that doesn't use KYC yet (CCR-15).
+for (const user of ['u_new', 'u_inv', 'u_cand']) {
   const token = randomBytes(32).toString('base64url');
   tokens[user] = token;
   const hash = createHash('sha256').update(token).digest('hex');

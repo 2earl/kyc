@@ -1921,3 +1921,71 @@ ul.people-list li + li {
   font-size: 14px;
   margin: 8px 0 0;
 }
+
+/* ── No customer to open yet; which organization to sign up with (CCR-15) ─────────────────── */
+.setup-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 24px;
+  padding: 14px 0;
+  border-top: 1px solid var(--border);
+}
+.setup-row:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+.setup-text {
+  flex: 1 1 22rem;
+}
+.setup-text p {
+  margin: 4px 0 0;
+  color: var(--text-2);
+}
+.org-choice {
+  border: 0;
+  margin: 0 0 20px;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.org-choice legend {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.org-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: var(--target);
+  padding: 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r);
+  background: var(--surface);
+  cursor: pointer;
+}
+.org-option:has(input:checked) {
+  border-color: var(--link);
+  box-shadow: 0 0 0 1px var(--link);
+}
+.pill-stack {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+/* A long link wraps inside a drawer instead of running off it. */
+.drawer .copy-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.drawer .copy-line .mono {
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+/* A field hidden by a choice takes no room (its own display would otherwise win). */
+.onboard-form [hidden] {
+  display: none;
+}

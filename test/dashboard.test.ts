@@ -102,15 +102,19 @@ describe('customer dashboard API (WP-55)', () => {
     expect(await codeOf(sus)).toBe('tenant_not_active');
   });
 
-  it('maps roles to scopes; a browser never gets identity, evidence or session creation', async () => {
+  it('maps roles to scopes; a browser never gets identity or evidence, and starts verifications only where login allows', async () => {
     for (const permissions of Object.values(MEMBER_PERMISSIONS)) {
       const scopes = browserScopes(
-        new Set([...permissions, 'kyc:identity.read', 'kyc:evidence.read', 'kyc:sessions.create']),
+        new Set([...permissions, 'kyc:identity.read', 'kyc:evidence.read']),
       );
       expect(scopes).not.toContain('kyc:identity.read');
       expect(scopes).not.toContain('kyc:evidence.read');
-      expect(scopes).not.toContain('kyc:sessions.write');
+      // CCR-15: owners and admins (login gives them sessions.create) may start one; others not.
+      expect(scopes.includes('kyc:sessions.write')).toBe(
+        permissions.includes('kyc:sessions.create'),
+      );
     }
+    expect(browserScopes(new Set(MEMBER_PERMISSIONS.reviewer))).not.toContain('kyc:sessions.write');
     const { tenant, workflow } = await seedTenant();
     const id = await seedSession(tenant, workflow, 'approved', 'approved', 300);
     const reviewer = await member(tenant, 'reviewer');
@@ -134,7 +138,8 @@ describe('customer dashboard API (WP-55)', () => {
       },
       body: JSON.stringify({ subject_ref: 'x' }),
     });
-    expect(await codeOf(post)).toBe('insufficient_scope');
+    // CCR-15: an owner starts a verification from the console (a link; nothing to read).
+    expect(post.status).toBe(201);
   });
 
   it('needs Origin and the CSRF token for changes', async () => {

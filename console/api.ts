@@ -8,6 +8,10 @@ export interface Me {
   staff_roles: string[];
   permissions: string[];
   tenants: { id: string; name: string; role: string; status: string }[];
+  /** Customers the person can't open yet, and why (CCR-15). */
+  setup?: { id: string; name: string; state: 'turning_on' | 'no_kyc_role' | 'kyc_suspended' }[];
+  /** Organizations the person owns or administers that could start KYC (CCR-15). */
+  candidates?: { id: string; name: string }[];
   /** login.2earl.com: where people, roles and organizations are managed. */
   login_origin: string;
   csrf: string;

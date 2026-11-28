@@ -66,6 +66,15 @@ export interface Provisioning {
     name: string;
     service: string;
   }): Promise<{ ok: true; orgId: string } | { ok: false; reason: string }>;
+  /** login ≥ 2earl/login#110: an owner or admin turns KYC on for their organization. */
+  enrolSelfService?(r: {
+    userId: string;
+    orgId: string;
+    service: string;
+  }): Promise<
+    | { ok: true; status: 'active' | 'suspended'; enrolled: boolean }
+    | { ok: false; reason: 'not_self_service' | 'no_account' | 'not_admin' | 'not_customer' }
+  >;
 }
 export function provisioning(env: Env): Provisioning | null {
   return (env as unknown as { PROVISION?: Provisioning }).PROVISION ?? null;

@@ -47,7 +47,10 @@ interface AuthzBinding {
   }): Promise<Answer>;
 }
 interface OrgsBinding {
-  membershipsOf(userId: string): Promise<{ orgId: string; name: string; role: string }[]>;
+  /** `kind` from login ≥ 2earl/login#110; app teams are never offered as customers. */
+  membershipsOf(
+    userId: string,
+  ): Promise<{ orgId: string; name: string; role: string; kind?: string }[]>;
   members(orgId: string): Promise<{ userId: string; role: string }[] | null>;
 }
 
@@ -105,11 +108,14 @@ export function memberRole(roles: readonly string[]): string | null {
 
 /**
  * What a browser session of a customer member may do through the `/v1` handlers: never
- * `sessions.create`, `identity.read` or `evidence.read` (those are for the organization's
- * servers, `kyc:integration`). Scope names are KYC's (CONTRACTS §8).
+ * `identity.read` or `evidence.read` (those are for the organization's servers,
+ * `kyc:integration`). Starting a verification is allowed to whoever login gives
+ * `sessions.create` (owners and admins since CCR-15: a link to send, nothing to read). Scope
+ * names are KYC's (CONTRACTS §8).
  */
 export function browserScopes(p: ReadonlySet<string>): string[] {
   const out: string[] = [];
+  if (p.has('kyc:sessions.create')) out.push('kyc:sessions.write');
   for (const s of [
     'kyc:sessions.read',
     'kyc:config.write',

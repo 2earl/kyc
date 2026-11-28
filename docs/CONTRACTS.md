@@ -682,3 +682,30 @@ Accept-Language`); prices are the `public` active plans. Its files are `public/s
 (`GET /site/*`, cached an hour). The console's start page (which area to open) moved from `/` to
 `/start` (also a sign-in `next`).
 
+## 24. KYC on in login; starting a verification from the console (CCR-15, 2026-11-28)
+
+Owner report: "I have created an organization … it says that I am not a member of any
+organization". Since login #102 KYC is a customers app: an organization's people hold nothing in
+KYC until login enrols it (`org_services`). Nothing in KYC enrolled; every sign-up was locked out.
+
+- `src/enrolment.ts`: `enrolmentOf`, `enrolments` (`Authorization.customer(s)`), `enrolByStaff`
+  (`Authorization.enrol({ orgId, by })`, login #108), `enrolAsOwner`
+  (`OrganizationProvisioning.enrolSelfService`, login #110). Best effort; audit
+  `tenant.login_enrolment` (`staff_*` / `owner_*`).
+- Sign-up: login #110 enrols the organization it makes; KYC also asks. `POST /console/v1/signup`
+  takes `org_id` instead of `company_name`: an organization the person owns or administers
+  (`403 not_org_admin`, `409 org_not_customer` for an app team, `409 already_customer`,
+  `409 kyc_suspended`); the tenant's id is the organization's.
+- Invitation: after the organization is made, its new owner enrols it.
+- Staff: `POST /admin/v1/tenants` and `POST tenants/:id/activate` enrol (`login_enrolment` in
+  the answer); `POST /admin/v1/tenants/:id/enrol` (`tenants.manage`, `503 enrolment_failed`,
+  `409 not_an_organization`); `GET /admin/v1/tenants` rows carry `login_enrolment:
+  'active'|'suspended'|'off'|null`.
+- `GET /console/me` adds `setup: [{ id, name, state: 'turning_on'|'no_kyc_role'|'kyc_suspended' }]`
+  and `candidates: [{ id, name }]` (owner/admin, customer organizations, not yet KYC customers).
+  An owner or admin of a customer that login has KYC off for turns it on by loading `/me`; a 2earl
+  suspension is never lifted.
+- Browser scopes: `kyc:sessions.write` when login gives `kyc:sessions.create` (owners and admins
+  since login #110), so `POST /console/v1/t/:tenant/sessions` starts a verification from the
+  console. `identity.read` and `evidence.read` stay server-only.
+

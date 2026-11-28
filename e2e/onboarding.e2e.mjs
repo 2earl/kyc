@@ -99,6 +99,32 @@ await i.waitForSelector('.page-header');
 await shot(i, '25-joined');
 step(`joined: ${new URL(i.url()).hash.endsWith('/overview')}`);
 
+// 4. The new owner tries it at once: a verification link from the console (CCR-15).
+await i.getByRole('button', { name: 'Yeni doğrulama' }).first().click();
+await i.locator('dialog.drawer[open] input[name=subject_ref]').fill('deneme');
+await i.locator('dialog.drawer[open] button[type=submit]').click();
+await i.waitForSelector('dialog.drawer[open] .copy-line');
+await shot(i, '26-link-ready');
+step(
+  `link: ${/\/s\//.test((await i.locator('dialog.drawer[open] .copy-line .mono').textContent()) ?? '')}`,
+);
+
+// 5. Someone with an organization on login starts KYC with it, not with a second one (CCR-15).
+const k = await as('u_cand');
+await k.goto(`${BASE}/console`);
+await k.waitForSelector('.setup-row');
+await shot(k, '27-candidates');
+await k.getByRole('link', { name: 'Bu kurumla başla' }).click();
+await k.waitForSelector('.org-choice');
+step(`preselected: ${await k.locator('.org-option input[value=org_e2eCandidate01]').isChecked()}`);
+await k.locator('label.plan-card', { hasText: 'E2E Ücretsiz' }).click();
+await k.locator('input[name=agree]').check();
+await shot(k, '28-signup-existing-org');
+await k.locator('form.onboard-form button[type=submit]').click();
+await k.waitForURL(/\/console#\/org_e2eCandidate01/);
+await k.waitForSelector('.page-header');
+step(`existing org: ${new URL(k.url()).hash.startsWith('#/org_e2eCandidate01/')}`);
+
 console.log('\nPROBLEMS:\n' + (problems.length ? problems.join('\n') : 'none'));
 await browser.close();
 const expected = [
@@ -107,6 +133,9 @@ const expected = [
   'paid: Ödeme alındı; planınız etkin.',
   'live: true',
   'joined: true',
+  'link: true',
+  'preselected: true',
+  'existing org: true',
 ];
 const missing = expected.filter((e) => !log.some((l) => l.startsWith(e)));
 // The browser logs a 404 it also reports elsewhere (the same rule as admin.e2e.mjs).

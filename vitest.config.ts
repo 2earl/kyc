@@ -24,9 +24,15 @@ const loginStandIn = {
     // set grants with testGive and organizations with testOrg; a client bound with testBind
     // signs in as a service account of that organization.
     const grants = new Map();   // subject|org -> { permissions, roles }
-    const orgs = new Map();     // orgId -> { name, members: Map(userId -> role) }
+    const orgs = new Map();     // orgId -> { name, members: Map(userId -> role), kind }
     const saOrg = new Map();    // client -> orgId
     const created = [];         // provisioning calls, for assertions
+    // login DESIGN §4.35: KYC is a customers app. An organization's people hold nothing in KYC
+    // until it is enrolled (orgId -> 'active' | 'suspended'). Seeding a grant or a service account
+    // enrols the organization, as for any existing customer; testEnrolment changes it.
+    const enrolled = new Map();
+    const flags = { legacySignup: false, noEnrolSelf: false };
+    const enrolState = (orgId) => enrolled.get(orgId) ?? null;
     const SCOPE_GRANTS = {
       'kyc:sessions.write': ['kyc:sessions.create'], 'kyc:sessions.read': ['kyc:sessions.read'],
       'kyc:identity.read': ['kyc:identity.read'], 'kyc:evidence.read': ['kyc:evidence.read'],
@@ -36,6 +42,8 @@ const loginStandIn = {
     export class Authorization extends WorkerEntrypoint {
       async permissionsOf({ subject, orgId, context }) {
         if (globalThis.__authzDown) throw new Error('down');
+        if (orgId && enrolState(orgId) !== 'active')
+          return { permissions: [], scoped: {}, roles: [], baseRole: null };
         const g = grants.get(subject.id + '|' + (orgId ?? ''));
         let permissions = g ? [...g.permissions] : [];
         if (subject.type === 'service_account' && !g && orgId && saOrg.get(subject.id.slice(3)) === orgId)
@@ -49,19 +57,38 @@ const loginStandIn = {
       async testGive(subjectId, orgId, permissions, roles = []) {
         grants.set(subjectId + '|' + (orgId ?? ''), { permissions, roles });
         if (orgId) {
-          if (!orgs.has(orgId)) orgs.set(orgId, { name: 'Org ' + orgId, members: new Map() });
+          if (!orgs.has(orgId)) orgs.set(orgId, { name: 'Org ' + orgId, members: new Map(), kind: 'customer' });
           orgs.get(orgId).members.set(subjectId, roles.includes('kyc:owner') ? 'owner' : 'member');
+          if (!enrolled.has(orgId)) enrolled.set(orgId, 'active');
         }
       }
-      async testOrg(orgId, name) { if (!orgs.has(orgId)) orgs.set(orgId, { name, members: new Map() }); }
-      async testBind(client, orgId) { saOrg.set(client, orgId); }
+      async testEnrolment(orgId, state) { if (state) enrolled.set(orgId, state); else enrolled.delete(orgId); }
+      async testFlags(f) { Object.assign(flags, f); }
+      async testMember(orgId, userId, role, kind = 'customer') {
+        if (!orgs.has(orgId)) orgs.set(orgId, { name: 'Org ' + orgId, members: new Map(), kind });
+        orgs.get(orgId).members.set(userId, role);
+        if (role === 'owner' || role === 'admin')
+          grants.set(userId + '|' + orgId, { permissions: ['kyc:sessions.read', 'kyc:sessions.create', 'kyc:reviews.decide', 'kyc:config.write', 'kyc:usage.read', 'kyc:data.delete'], roles: ['kyc:' + role] });
+      }
+      // login's customer API (DESIGN §4.35).
+      async customer({ orgId }) { const st = enrolState(orgId); return st ? { status: st, name: orgs.get(orgId)?.name ?? orgId, since: 0 } : null; }
+      async customers() { return [...enrolled.entries()].map(([orgId, status]) => ({ orgId, name: orgs.get(orgId)?.name ?? orgId, status })); }
+      async enrol({ orgId, by }) {
+        if (!(grants.get(by + '|')?.permissions ?? []).includes('kyc:tenants.manage')) throw new Error('by doesn’t hold kyc:tenants.manage');
+        if (orgs.get(orgId)?.kind === 'internal') throw new Error('not a customer organization');
+        if (enrolState(orgId)) return { status: enrolState(orgId), enrolled: false };
+        enrolled.set(orgId, 'active');
+        return { status: 'active', enrolled: true };
+      }
+      async testOrg(orgId, name) { if (!orgs.has(orgId)) orgs.set(orgId, { name, members: new Map(), kind: 'customer' }); }
+      async testBind(client, orgId) { saOrg.set(client, orgId); if (!enrolled.has(orgId)) enrolled.set(orgId, 'active'); }
       async testDown(down) { globalThis.__authzDown = down; }
       async testCreated() { return created; }
     }
     export class OrganizationDirectory extends WorkerEntrypoint {
       async membershipsOf(userId) {
         return [...orgs.entries()].filter(([, o]) => o.members.has(userId))
-          .map(([orgId, o]) => ({ orgId, name: o.name, role: o.members.get(userId) }));
+          .map(([orgId, o]) => ({ orgId, name: o.name, role: o.members.get(userId), kind: o.kind ?? 'customer' }));
       }
       async roleOf(orgId, userId) { return orgs.get(orgId)?.members.get(userId) ?? null; }
       async members(orgId) {
@@ -78,15 +105,27 @@ const loginStandIn = {
           if (!grants.has(r.invitedBy + '|')) return { ok: false, reason: 'not_staff' };
         }
         const orgId = 'org_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
-        orgs.set(orgId, { name: r.name, members: new Map([[r.ownerId, 'owner']]) });
+        orgs.set(orgId, { name: r.name, members: new Map([[r.ownerId, 'owner']]), kind: 'customer' });
+        // login #110: self-service sign-up enrols the organization it makes; an invitation doesn't.
+        if (r.self && !flags.legacySignup) enrolled.set(orgId, 'active');
         // login's defaults: the owner of an organization holds kyc:owner.
         grants.set(r.ownerId + '|' + orgId, {
-          permissions: ['kyc:sessions.read', 'kyc:reviews.decide', 'kyc:config.write', 'kyc:usage.read', 'kyc:data.delete'],
+          permissions: ['kyc:sessions.read', 'kyc:sessions.create', 'kyc:reviews.decide', 'kyc:config.write', 'kyc:usage.read', 'kyc:data.delete'],
           roles: ['kyc:owner'],
         });
         return { ok: true, orgId };
       }
       async createSelfService(r) { return this.create({ ...r, self: true }); }
+      async enrolSelfService({ userId, orgId, service }) {
+        if (flags.noEnrolSelf) throw new Error('no such method');
+        if (service !== 'kyc') return { ok: false, reason: 'not_self_service' };
+        const role = orgs.get(orgId)?.members.get(userId);
+        if (role !== 'owner' && role !== 'admin') return { ok: false, reason: 'not_admin' };
+        if (orgs.get(orgId)?.kind === 'internal') return { ok: false, reason: 'not_customer' };
+        if (enrolState(orgId)) return { ok: true, status: enrolState(orgId), enrolled: false };
+        enrolled.set(orgId, 'active');
+        return { ok: true, status: 'active', enrolled: true };
+      }
     }
     export default class extends WorkerEntrypoint {
       async validateToken(resource, token) {

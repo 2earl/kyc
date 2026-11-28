@@ -143,7 +143,11 @@ async function overview(ctx: DashCtx, base: string): Promise<Node[]> {
   const dur = duration(o.median_completion_s);
   const tenant = ctx.route[0] ?? '';
   return [
-    pageHeader({ title: t('d_overview'), subtitle: t('d_lead_overview') }),
+    pageHeader({
+      title: t('d_overview'),
+      subtitle: t('d_lead_overview'),
+      actions: [startButton(ctx, base, 'primary')],
+    }),
     h(
       'div',
       { class: 'kpis' },
@@ -167,6 +171,89 @@ async function overview(ctx: DashCtx, base: string): Promise<Node[]> {
       card(t('d_byDecision'), [breakdown(t, o.by_decision, 'dec_')]),
     ),
   ];
+}
+
+// ── New verification (CCR-15): a link to open on a phone, without the API ─────────────────────
+/** Owners and admins may start one (login gives them kyc:sessions.create); the API checks. */
+const mayStart = (ctx: DashCtx) =>
+  ['owner', 'admin'].includes(ctx.me.tenants.find((x) => x.id === ctx.route[0])?.role ?? '');
+
+function startButton(
+  ctx: DashCtx,
+  base: string,
+  kind: 'primary' | 'secondary',
+): HTMLElement | null {
+  if (!mayStart(ctx)) return null;
+  const { t, api } = ctx;
+  const open = () => {
+    const ref = h('input', {
+      type: 'text',
+      name: 'subject_ref',
+      maxlength: '128',
+      autocomplete: 'off',
+      spellcheck: 'false',
+      placeholder: t('d_subject_ref_example'),
+    });
+    const locale = h(
+      'select',
+      { name: 'locale' },
+      h('option', { value: 'tr' }, t('d_locale_tr')),
+      h('option', { value: 'en' }, t('d_locale_en')),
+    );
+    drawer({
+      title: t('d_new_session'),
+      description: t('d_new_session_hint'),
+      body: [
+        field(t('d_subject_ref'), ref, t('d_subject_ref_hint')),
+        field(t('d_locale'), locale),
+        h('p', { class: 'field-hint' }, t('d_try_yourself')),
+      ],
+      submitLabel: t('d_create_link'),
+      cancelLabel: t('cancel'),
+      onSubmit: async () => {
+        const v = ref.value.trim();
+        if (v.length === 0 || v.length > 128) return t('fe_subject_ref');
+        try {
+          const r = await api.post<{ id: string; url?: string; expires_at: string }>(
+            `${base}/sessions`,
+            { subject_ref: v, locale: locale.value },
+          );
+          linkReady(ctx, r);
+          return null;
+        } catch (e) {
+          const code = e instanceof ApiProblem ? e.code : 'error';
+          const k = `pe_${code}`;
+          return t(k) === k ? fail(t, e) : t(k);
+        }
+      },
+    });
+  };
+  return button(t('d_new_session'), { kind, icon: Plus, onClick: open });
+}
+
+/** The link just made: copy it, open it, or send it; it is shown once here. */
+function linkReady(ctx: DashCtx, r: { id: string; url?: string; expires_at: string }): void {
+  const { t } = ctx;
+  const url = r.url ?? '';
+  const copy = button(t('copy'), { kind: 'secondary', icon: Copy });
+  copy.addEventListener('click', () => {
+    void navigator.clipboard.writeText(url).then(() => toast(t('copied')));
+  });
+  drawer({
+    title: t('d_link_ready'),
+    description: t('d_link_ready_hint').replace('{date}', date(r.expires_at)),
+    body: [
+      h('p', { class: 'copy-line' }, h('span', { class: 'mono' }, url), copy),
+      h(
+        'a',
+        { class: 'btn secondary', href: url, target: '_blank', rel: 'noopener noreferrer' },
+        t('d_open_link'),
+      ),
+      h('p', { class: 'muted' }, h('span', { class: 'mono' }, r.id)),
+    ],
+    cancelLabel: t('close'),
+  });
+  ctx.go(`#/${ctx.route[0] ?? ''}/sessions`);
 }
 
 // ── Sessions ─────────────────────────────────────────────────────────────────────────────────
@@ -210,7 +297,11 @@ async function sessionsTab(ctx: DashCtx, base: string): Promise<Node[]> {
     return r.data.length;
   };
   const n = await load(null);
-  const head = pageHeader({ title: t('d_sessions'), subtitle: t('d_lead_sessions') });
+  const head = pageHeader({
+    title: t('d_sessions'),
+    subtitle: t('d_lead_sessions'),
+    actions: [startButton(ctx, base, 'primary')],
+  });
   if (n === 0)
     return [
       head,
@@ -1078,14 +1169,86 @@ async function checkoutPage(ctx: DashCtx, base: string, id: string): Promise<Nod
   ];
 }
 
+// ── No customer to open yet (CCR-15) ──────────────────────────────────────────────────────────
+/**
+ * Never just "you are not a member": the customers the person belongs to but can't open, with
+ * the reason and what to do, the organizations they could start KYC with, and a new company.
+ */
+function noCustomerYet(ctx: DashCtx): Node[] {
+  const { t, me } = ctx;
+  const setup = me.setup ?? [];
+  const candidates = me.candidates ?? [];
+  const row = (title: string, text: string, action: Node | null) =>
+    h(
+      'div',
+      { class: 'setup-row' },
+      h('div', { class: 'setup-text' }, h('strong', {}, title), h('p', {}, text)),
+      action,
+    );
+  const retry = button(t('d_setup_retry'), { kind: 'secondary', onClick: () => location.reload() });
+  const blocks: Node[] = [];
+  if (setup.length)
+    blocks.push(
+      card(
+        t('d_setup_waiting'),
+        setup.map((x) =>
+          row(
+            x.name,
+            t(`d_setup_${x.state}`),
+            x.state === 'no_kyc_role'
+              ? linkButton(
+                  t('d_setup_open_org'),
+                  `${me.login_origin}/orgs/${encodeURIComponent(x.id)}`,
+                  { kind: 'secondary' },
+                )
+              : x.state === 'turning_on'
+                ? retry
+                : null,
+          ),
+        ),
+      ),
+    );
+  if (candidates.length)
+    blocks.push(
+      card(
+        t('d_setup_candidates'),
+        candidates.map((x, i) =>
+          row(
+            x.name,
+            t('d_setup_candidate_hint'),
+            // One filled button per screen (theme principle 1): the first organization's.
+            linkButton(t('d_setup_start_with'), `/signup?org=${encodeURIComponent(x.id)}`, {
+              kind: i === 0 ? 'primary' : 'secondary',
+            }),
+          ),
+        ),
+      ),
+    );
+  const newCompany = linkButton(t('d_setup_new_company'), '/signup', {
+    kind: candidates.length ? 'secondary' : 'primary',
+    icon: Plus,
+  });
+  if (blocks.length === 0)
+    return [
+      emptyState({
+        icon: Gauge,
+        title: t('d_noTenant'),
+        text: t('d_noTenant_hint'),
+        action: newCompany,
+      }),
+    ];
+  return [
+    pageHeader({ title: t('d_setup_title'), subtitle: t('d_setup_lead'), actions: [newCompany] }),
+    ...blocks,
+  ];
+}
+
 // ── Router ───────────────────────────────────────────────────────────────────────────────────
 export async function renderDashboard(ctx: DashCtx): Promise<void> {
   const { t, me } = ctx;
   const active = me.tenants.filter((x) => x.status === 'active');
   if (me.tenants.length === 0) {
-    ctx.root.replaceChildren(
-      emptyState({ icon: Gauge, title: t('d_noTenant'), text: t('d_noTenant_hint') }),
-    );
+    ctx.root.replaceChildren(...noCustomerYet(ctx));
     return;
   }
   const [tenantId, tabWanted, id] = ctx.route;

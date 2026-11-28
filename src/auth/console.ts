@@ -7,6 +7,7 @@ import { type AppEnv, problem } from '../http';
 import { LIMITS, hit, ipKey } from '../limits';
 import { memberRole, orgs, permissionsOf, staffLabels } from '../authz';
 import { staffPermissionsOf } from './staff';
+import { enrolAsOwner, enrolmentOf } from '../enrolment';
 import { type Area, createSession, csrfOk, destroySession, isUnsafe, readSession } from './session';
 
 /**
@@ -211,10 +212,10 @@ consoleAuth.get('/me', async (c) => {
   const s = await readSession(c, systemClock.now());
   if (!s) return problem(c, 401, 'missing_token');
   let staff: Set<string> | null = null;
-  let tenants: { id: string; name: string; role: string; status: string }[] = [];
+  let view: CustomerView = { tenants: [], setup: [], candidates: [] };
   try {
     if (s.area === 'staff') staff = await staffPermissionsOf(c.env, s.userId, s.aal2At);
-    else tenants = await memberTenants(c.env, s.userId, s.aal2At);
+    else view = await customerView(c.env, s.userId, s.aal2At);
   } catch {
     return problem(c, 503, 'auth_unavailable');
   }
@@ -225,7 +226,9 @@ consoleAuth.get('/me', async (c) => {
     area: s.area,
     staff_roles: staff ? staffLabels(staff) : [],
     permissions: staff ? [...staff].sort() : [],
-    tenants,
+    tenants: view.tenants,
+    setup: view.setup,
+    candidates: view.candidates,
     login_origin: c.env.LOGIN_ORIGIN,
     csrf: s.csrf,
   });
@@ -238,33 +241,77 @@ consoleAuth.post('/logout', async (c) => {
   return c.json({ ok: true });
 });
 
+interface CustomerView {
+  /** KYC customers the person can open. */
+  tenants: { id: string; name: string; role: string; status: string }[];
+  /**
+   * KYC customers the person belongs to but cannot open yet, and why (CCR-15): `turning_on`
+   * (login has KYC off for it; its owner or admin signing in turns it on), `no_kyc_role` (KYC is
+   * on, the person has no KYC role there: ask the owner), `kyc_suspended` (2earl suspended KYC for
+   * the organization in login).
+   */
+  setup: { id: string; name: string; state: 'turning_on' | 'no_kyc_role' | 'kyc_suspended' }[];
+  /** Organizations the person owns or administers that could start using KYC. */
+  candidates: { id: string; name: string }[];
+}
+
+const ADMIN_ROLES = new Set(['owner', 'admin']);
+
 /**
- * The KYC customers a person belongs to, from login's memberships (CCR-12): organizations that
- * are KYC tenants and where the person holds a KYC role. Role is for display only.
+ * The person's KYC customers from login's memberships (CCR-12), repaired where it can (CCR-15):
+ * an owner or admin of a KYC customer that login has KYC off for turns it on by signing in, so
+ * a company that signed up before login enrolled sign-ups is not locked out.
  */
-async function memberTenants(
+async function customerView(
   env: Env,
   userId: string,
   aal2At: number | null,
-): Promise<{ id: string; name: string; role: string; status: string }[]> {
+): Promise<CustomerView> {
+  const out: CustomerView = { tenants: [], setup: [], candidates: [] };
   const mine = await orgs(env).membershipsOf(userId);
-  if (mine.length === 0) return [];
+  if (mine.length === 0) return out;
   const known = await env.DB.prepare(
     `SELECT id, status FROM tenants WHERE id IN (${mine.map(() => '?').join(',')})`,
   )
     .bind(...mine.map((m) => m.orgId))
     .all<{ id: string; status: string }>();
-  const out: { id: string; name: string; role: string; status: string }[] = [];
+  const ids = new Set(known.results.map((t) => t.id));
+  const kyc = (p: { permissions: Set<string> }) =>
+    [...p.permissions].some((x) => x.startsWith('kyc:'));
   for (const t of known.results) {
-    const p = await permissionsOf(env, { type: 'user', id: userId }, t.id, { aal2At });
-    if (![...p.permissions].some((x) => x.startsWith('kyc:'))) continue;
-    const role = memberRole(p.roles) ?? 'member';
-    out.push({
-      id: t.id,
-      name: mine.find((m) => m.orgId === t.id)?.name ?? t.id,
-      role,
-      status: t.status,
-    });
+    const m = mine.find((x) => x.orgId === t.id);
+    const name = m?.name ?? t.id;
+    let p = await permissionsOf(env, { type: 'user', id: userId }, t.id, { aal2At });
+    if (!kyc(p)) {
+      let state = await enrolmentOf(env, t.id);
+      if (state !== 'active' && state !== 'suspended' && m && ADMIN_ROLES.has(m.role)) {
+        const r = await enrolAsOwner(env, t.id, userId);
+        if (r === 'active' || r === 'suspended') state = r;
+        if (r === 'active')
+          p = await permissionsOf(env, { type: 'user', id: userId }, t.id, { aal2At });
+      }
+      if (!kyc(p)) {
+        out.setup.push({
+          id: t.id,
+          name,
+          state:
+            state === 'suspended'
+              ? 'kyc_suspended'
+              : state === 'active'
+                ? 'no_kyc_role'
+                : 'turning_on',
+        });
+        continue;
+      }
+    }
+    out.tenants.push({ id: t.id, name, role: memberRole(p.roles) ?? 'member', status: t.status });
   }
-  return out.sort((a, b) => a.name.localeCompare(b.name));
+  out.candidates = mine
+    .filter((m) => !ids.has(m.orgId) && ADMIN_ROLES.has(m.role) && m.kind !== 'internal')
+    .map((m) => ({ id: m.orgId, name: m.name }));
+  const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
+  out.tenants.sort(byName);
+  out.setup.sort(byName);
+  out.candidates.sort(byName);
+  return out;
 }

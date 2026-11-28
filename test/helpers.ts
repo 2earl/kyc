@@ -70,8 +70,10 @@ export const STAFF_PERMISSIONS: Record<string, string[]> = {
 };
 /** login's KYC organization roles (CCR-12). */
 export const MEMBER_PERMISSIONS: Record<string, string[]> = {
+  // login #110: owners and admins may start a verification from the console (CCR-15).
   owner: [
     'kyc:sessions.read',
+    'kyc:sessions.create',
     'kyc:reviews.decide',
     'kyc:config.write',
     'kyc:usage.read',
@@ -79,6 +81,7 @@ export const MEMBER_PERMISSIONS: Record<string, string[]> = {
   ],
   admin: [
     'kyc:sessions.read',
+    'kyc:sessions.create',
     'kyc:reviews.decide',
     'kyc:config.write',
     'kyc:usage.read',
@@ -100,6 +103,11 @@ interface AuthzStandIn {
   testOrg(org: string, name: string): Promise<void>;
   testDown(down: boolean): Promise<void>;
   testCreated(): Promise<Record<string, unknown>[]>;
+  /** login's enrolment of an organization in KYC (CCR-15); null: never enrolled. */
+  testEnrolment(org: string, state: 'active' | 'suspended' | null): Promise<void>;
+  /** legacySignup: login before #110 (sign-up doesn't enrol); noEnrolSelf: no enrolSelfService. */
+  testFlags(f: { legacySignup?: boolean; noEnrolSelf?: boolean }): Promise<void>;
+  testMember(org: string, user: string, role: string, kind?: string): Promise<void>;
 }
 export const authz = () => (env as unknown as { AUTHZ: AuthzStandIn }).AUTHZ;
 

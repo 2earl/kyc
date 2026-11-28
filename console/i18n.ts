@@ -141,7 +141,56 @@ const tr = {
   d_team: 'Ekip',
   d_plan: 'Plan ve kullanım',
   d_pickTenant: 'Kurum seçin',
-  d_noTenant: 'Hiçbir kuruma üye değilsiniz. Kurumunuzun yöneticisine başvurun.',
+  d_noTenant: 'Henüz KYC kullanan bir kurumunuz yok',
+  d_new_session: 'Yeni doğrulama',
+  d_new_session_hint:
+    'Kişinin telefonunda açacağı bir doğrulama bağlantısı oluşturur. Planınızdaki doğrulama hakkından düşer.',
+  d_subject_ref: 'Kişinin sizdeki referansı',
+  d_subject_ref_example: 'musteri-1042',
+  d_subject_ref_hint:
+    'Kişiyi kendi sisteminizde tanıyan kısa bir kod. Ad, T.C. kimlik no. ya da telefon yazmayın.',
+  d_locale: 'Kişinin dili',
+  d_locale_tr: 'Türkçe',
+  d_locale_en: 'İngilizce',
+  d_try_yourself:
+    'Önce kendiniz deneyin: referansa “deneme” yazın ve bağlantıyı kendi telefonunuzda açın.',
+  d_create_link: 'Bağlantı oluştur',
+  d_link_ready: 'Bağlantı hazır',
+  d_link_ready_hint:
+    'Telefonda açın ya da kişiye SMS veya e-postayla gönderin. {date} tarihine kadar geçerli, bir kez kullanılır.',
+  d_open_link: 'Bağlantıyı aç',
+  fe_subject_ref: 'Bir referans yazın (en fazla 128 karakter).',
+  d_setup_title: 'Kurumlarınız',
+  d_setup_lead:
+    'KYC’yi bir kurum adına kullanırsınız. Kurumlarınızın durumu ve yapabilecekleriniz aşağıda.',
+  d_setup_waiting: 'KYC müşterisi olan kurumlarınız',
+  d_setup_turning_on:
+    'KYC bu kurum için açılıyor. Kurumun sahibi ya da bir yöneticisi giriş yaptığında kendiliğinden açılır. Birkaç dakikada açılmazsa destek ekibine yazın.',
+  d_setup_no_kyc_role:
+    'Bu kurumun üyesisiniz ama KYC’de bir rolünüz yok. Kurumun sahibinden size bir rol (örneğin inceleyici) vermesini isteyin.',
+  d_setup_kyc_suspended: '2earl bu kurum için KYC’yi durdurdu. Ayrıntı için destek ekibine yazın.',
+  d_setup_retry: 'Yeniden dene',
+  d_setup_open_org: 'Kurumu login’de aç',
+  d_setup_candidates: 'KYC ile başlayabileceğiniz kurumlar',
+  d_setup_candidate_hint:
+    'Sahibi ya da yöneticisi olduğunuz kurum. Yeni bir şirket açmadan, bir plan seçip bu kurumla başlayabilirsiniz.',
+  d_setup_start_with: 'Bu kurumla başla',
+  d_setup_new_company: 'Yeni şirketle kaydol',
+  o_which_org: 'Hangi kurum adına?',
+  o_which_org_hint:
+    'login’de sahibi ya da yöneticisi olduğunuz kurumlar. Yeni bir şirketse adını yazın.',
+  o_new_company: 'Yeni bir şirket',
+  pe_not_org_admin: 'Bu kurumla başlamak için kurumun sahibi ya da yöneticisi olmalısınız.',
+  pe_org_not_customer: 'Bu kurum bir uygulamanın ekibi; müşteri olarak kullanılamaz.',
+  pe_already_customer: 'Bu kurum zaten KYC kullanıyor.',
+  pe_kyc_suspended: '2earl bu kurum için KYC’yi durdurdu. Destek ekibine yazın.',
+  pe_enrolment_failed: 'login’de KYC açılamadı. Biraz sonra yeniden deneyin.',
+  pe_not_an_organization: 'Bu müşteri bir login kurumu değil.',
+  a_login_off: 'login’de kapalı',
+  a_login_suspended: 'login’de durduruldu',
+  a_login_enrol: 'KYC’yi login’de aç',
+  a_login_enrolled: 'KYC login’de açıldı.',
+  a_login_off_hint: 'Bu müşterinin kişileri KYC’yi açamıyor: login’de KYC bu kurum için kapalı.',
   d_tenantInactive: 'Bu kurum etkin değil.',
   d_last30: 'Son 30 gün',
   d_started: 'Başlatılan',
@@ -632,7 +681,8 @@ const tr = {
   d_no_endpoints: 'Henüz uç nokta yok',
   d_no_endpoints_hint: 'Oturum sonuçlarını sisteminize anında almak için bir webhook ekleyin.',
   d_no_sessions: 'Henüz oturum yok',
-  d_no_sessions_hint: 'API ile ilk oturumu oluşturduğunuzda burada görünür.',
+  d_no_sessions_hint:
+    '“Yeni doğrulama” ile ya da API ile ilk oturumu başlattığınızda burada görünür.',
   d_no_statements: 'Henüz hesap dökümü yok',
   d_no_statements_hint: 'Dökümler her dönemin sonunda kesinleşir.',
   d_note_hint: 'İsteğe bağlı; denetim kaydında saklanır.',
@@ -694,7 +744,8 @@ const tr = {
   d_role_developer: 'Geliştirici',
   d_role_auditor: 'Denetçi',
   d_pickTenant_hint: 'Birden fazla kurumun üyesisiniz.',
-  d_noTenant_hint: 'Kurumunuzun yöneticisinden sizi eklemesini isteyin.',
+  d_noTenant_hint:
+    'Şirketinizi kaydedip ücretsiz planla hemen başlayabilirsiniz. Şirketiniz zaten KYC kullanıyorsa, yöneticisinden sizi login’de kuruma eklemesini isteyin.',
   fe_id: 'Kimlik geçersiz: küçük harf, rakam, tire ya da alt çizgi; 3–64 karakter.',
   fe_display_name: 'Bir ad yazın.',
   fe_allowed_origins: 'Adreslerden biri geçersiz; https:// ile başlayan tam adres yazın.',
@@ -865,7 +916,58 @@ const en: Record<Key, string> = {
   d_team: 'Team',
   d_plan: 'Plan and usage',
   d_pickTenant: 'Choose an organisation',
-  d_noTenant: 'You are not a member of any organisation. Ask your organisation’s administrator.',
+  d_noTenant: 'None of your organizations uses KYC yet',
+  d_new_session: 'New verification',
+  d_new_session_hint:
+    'Creates a verification link for the person to open on their phone. It counts against your plan’s verifications.',
+  d_subject_ref: 'Your reference for the person',
+  d_subject_ref_example: 'customer-1042',
+  d_subject_ref_hint:
+    'A short code that identifies the person in your own system. Don’t write a name, ID number or phone.',
+  d_locale: 'The person’s language',
+  d_locale_tr: 'Turkish',
+  d_locale_en: 'English',
+  d_try_yourself:
+    'Try it yourself first: type “test” as the reference and open the link on your own phone.',
+  d_create_link: 'Create the link',
+  d_link_ready: 'The link is ready',
+  d_link_ready_hint:
+    'Open it on a phone, or send it to the person by text or email. Valid until {date}, and once only.',
+  d_open_link: 'Open the link',
+  fe_subject_ref: 'Write a reference (up to 128 characters).',
+  d_setup_title: 'Your organizations',
+  d_setup_lead:
+    'You use KYC on behalf of an organization. Where your organizations stand, and what you can do, is below.',
+  d_setup_waiting: 'Your organizations that use KYC',
+  d_setup_turning_on:
+    'KYC is being switched on for this organization. It switches on by itself when its owner or an admin signs in. If it isn’t on within a few minutes, write to support.',
+  d_setup_no_kyc_role:
+    'You’re a member of this organization but have no role in KYC. Ask its owner to give you one (a reviewer, say).',
+  d_setup_kyc_suspended:
+    '2earl has suspended KYC for this organization. Write to support for details.',
+  d_setup_retry: 'Try again',
+  d_setup_open_org: 'Open the organization on login',
+  d_setup_candidates: 'Organizations you can start KYC with',
+  d_setup_candidate_hint:
+    'You own or administer it. Choose a plan and start with it, without making a new company.',
+  d_setup_start_with: 'Start with this organization',
+  d_setup_new_company: 'Sign up a new company',
+  o_which_org: 'For which organization?',
+  o_which_org_hint:
+    'Organizations you own or administer on login. For a new company, type its name.',
+  o_new_company: 'A new company',
+  pe_not_org_admin: 'You need to be the organization’s owner or an admin to start KYC with it.',
+  pe_org_not_customer: 'That organization is an app’s team and can’t be a customer.',
+  pe_already_customer: 'That organization already uses KYC.',
+  pe_kyc_suspended: '2earl has suspended KYC for this organization. Write to support.',
+  pe_enrolment_failed: 'KYC couldn’t be switched on in login. Try again shortly.',
+  pe_not_an_organization: 'This customer isn’t a login organization.',
+  a_login_off: 'Off in login',
+  a_login_suspended: 'Suspended in login',
+  a_login_enrol: 'Turn KYC on in login',
+  a_login_enrolled: 'KYC is on in login.',
+  a_login_off_hint:
+    'This customer’s people can’t open KYC: KYC is off for the organization in login.',
   d_tenantInactive: 'This organisation is not active.',
   d_last30: 'Last 30 days',
   d_started: 'Started',
@@ -1362,7 +1464,8 @@ const en: Record<Key, string> = {
   d_no_endpoints: 'No endpoints yet',
   d_no_endpoints_hint: 'Add a webhook to receive session results in your system as they happen.',
   d_no_sessions: 'No sessions yet',
-  d_no_sessions_hint: 'Sessions appear here once you create the first one with the API.',
+  d_no_sessions_hint:
+    'Sessions appear here once you start the first one, with “New verification” or the API.',
   d_no_statements: 'No statements yet',
   d_no_statements_hint: 'Statements are finalised at the end of each period.',
   d_note_hint: 'Optional; kept in the audit log.',
@@ -1423,7 +1526,8 @@ const en: Record<Key, string> = {
   d_role_developer: 'Developer',
   d_role_auditor: 'Auditor',
   d_pickTenant_hint: 'You are a member of more than one organization.',
-  d_noTenant_hint: 'Ask your organization’s admin to add you.',
+  d_noTenant_hint:
+    'Sign your company up and start on the free plan now. If your company already uses KYC, ask its admin to add you to the organization on login.',
   fe_id: 'Invalid id: lower-case letters, digits, hyphens or underscores; 3–64 characters.',
   fe_display_name: 'Enter a name.',
   fe_allowed_origins:

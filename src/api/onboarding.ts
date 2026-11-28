@@ -14,7 +14,9 @@ import {
   subscribe,
 } from '../payments';
 import { AGREEMENT_KEY, AGREEMENT_VERSION, createTenant, provisioning } from '../tenants';
-import { supportContact } from './admin';
+import { TENANT_ID, supportContact } from './admin';
+import { orgs } from '../authz';
+import { enrolAsOwner } from '../enrolment';
 
 /**
  * Becoming a customer without staff typing anything (CCR-13): accepting an invitation, or
@@ -202,6 +204,9 @@ onboarding.post('/join/:token', async (c) => {
   await c.env.DB.prepare('UPDATE invitations SET tenant_id = ? WHERE id = ?')
     .bind(made.orgId, inv.id)
     .run();
+  // login makes invited organizations without KYC on; the new owner turns it on (CCR-15). If
+  // login can't now, their next sign-in does.
+  await enrolAsOwner(c.env, made.orgId, s.userId);
   await appendAudit(c.env.DB, {
     tenant_id: made.orgId,
     at: now,
@@ -224,37 +229,73 @@ onboarding.post('/join/:token', async (c) => {
   }
 });
 
-/** A company registers by itself: a new organization, owned by the signed-in person. */
+/**
+ * A company registers by itself: a new organization owned by the signed-in person, or (CCR-15,
+ * `org_id`) an organization they already own or administer in login, so they don't make a
+ * second one.
+ */
 onboarding.post('/signup', async (c) => {
   const s = await customerSession(c);
   if (s instanceof Response) return s;
   if (await limited(c, s.userId)) return problem(c, 429, 'rate_limited');
   const b = await bodyOf(c);
-  const name = typeof b.company_name === 'string' ? b.company_name.trim().slice(0, 120) : '';
-  if (name.length < 2) throw new ApiError(422, 'invalid_field', 'company_name');
+  const existing = b.org_id;
+  let name = typeof b.company_name === 'string' ? b.company_name.trim().slice(0, 120) : '';
+  if (existing === undefined && name.length < 2)
+    throw new ApiError(422, 'invalid_field', 'company_name');
+  if (existing !== undefined && (typeof existing !== 'string' || !TENANT_ID.test(existing)))
+    throw new ApiError(422, 'invalid_field', 'org_id');
   const { plan } = await choice(c, b, null);
-  const p = provisioning(c.env);
-  if (!p) return problem(c, 503, 'auth_unavailable');
-  let made: Awaited<ReturnType<typeof p.createSelfService>>;
-  try {
-    made = await p.createSelfService({ ownerId: s.userId, name, service: 'kyc' });
-  } catch {
-    // login without createSelfService yet (2earl/login#101), or login down.
-    return problem(c, 503, 'auth_unavailable');
-  }
-  if (!made.ok) {
-    if (made.reason === 'too_many') return problem(c, 429, 'rate_limited');
-    return problem(c, 409, 'org_not_created', made.reason);
+  let orgId: string;
+  if (typeof existing === 'string') {
+    let mine: { orgId: string; name: string; role: string; kind?: string }[];
+    try {
+      mine = await orgs(c.env).membershipsOf(s.userId);
+    } catch {
+      return problem(c, 503, 'auth_unavailable');
+    }
+    const m = mine.find((x) => x.orgId === existing);
+    if (!m || (m.role !== 'owner' && m.role !== 'admin')) return problem(c, 403, 'not_org_admin');
+    if (m.kind === 'internal') return problem(c, 409, 'org_not_customer');
+    const there = await c.env.DB.prepare('SELECT 1 AS x FROM tenants WHERE id = ?')
+      .bind(existing)
+      .first();
+    if (there) return problem(c, 409, 'already_customer');
+    const on = await enrolAsOwner(c.env, existing, s.userId);
+    if (on === 'not_admin') return problem(c, 403, 'not_org_admin');
+    if (on === 'not_customer') return problem(c, 409, 'org_not_customer');
+    if (on === 'suspended') return problem(c, 409, 'kyc_suspended');
+    if (on !== 'active') return problem(c, 503, 'auth_unavailable');
+    orgId = existing;
+    name = m.name.slice(0, 120);
+  } else {
+    const p = provisioning(c.env);
+    if (!p) return problem(c, 503, 'auth_unavailable');
+    let made: Awaited<ReturnType<typeof p.createSelfService>>;
+    try {
+      made = await p.createSelfService({ ownerId: s.userId, name, service: 'kyc' });
+    } catch {
+      // login without createSelfService yet (2earl/login#101), or login down.
+      return problem(c, 503, 'auth_unavailable');
+    }
+    if (!made.ok) {
+      if (made.reason === 'too_many') return problem(c, 429, 'rate_limited');
+      return problem(c, 409, 'org_not_created', made.reason);
+    }
+    orgId = made.orgId;
+    // login ≥ #110 turns KYC on for the organization it makes; an older one doesn't, and this
+    // asks (CCR-15). Either way the owner's next sign-in repairs it.
+    await enrolAsOwner(c.env, orgId, s.userId);
   }
   await createTenant(c.env.DB, {
-    id: made.orgId,
+    id: orgId,
     name,
     kind: 'external',
     source: 'signup',
     acceptedBy: s.userId,
   });
   await appendAudit(c.env.DB, {
-    tenant_id: made.orgId,
+    tenant_id: orgId,
     at: systemClock.now(),
     actor: `user:${s.userId}`,
     action: 'tenant.signed_up',
@@ -263,13 +304,13 @@ onboarding.post('/signup', async (c) => {
   });
   try {
     const sub = await subscribe(c.env, {
-      tenantId: made.orgId,
+      tenantId: orgId,
       tenantKind: 'external',
       plan,
       actor: `user:${s.userId}`,
       origin: c.env.ORIGIN,
     });
-    return c.json({ tenant_id: made.orgId, ...sub }, 201);
+    return c.json({ tenant_id: orgId, ...sub }, 201);
   } catch (e) {
     return refused(c, e);
   }

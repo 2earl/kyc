@@ -27,6 +27,7 @@ const STAFF = {
 };
 const OWNER = [
   'kyc:sessions.read',
+  'kyc:sessions.create',
   'kyc:reviews.decide',
   'kyc:config.write',
   'kyc:usage.read',
@@ -43,10 +44,20 @@ const grants = new Map([
 const orgs = new Map([
   ['acme', { name: 'Acme', members: new Map([['u_owner', 'owner']]) }],
   ['org_emanetE2E0001', { name: 'Emanet', members: new Map([['u_em', 'owner']]) }],
+  // On login, not (yet) a KYC customer: its owner starts KYC with it (CCR-15).
+  ['org_e2eCandidate01', { name: 'Aday Holding', members: new Map([['u_cand', 'owner']]) }],
+]);
+
+// login DESIGN §4.35: people hold nothing in KYC in an organization KYC isn't on for.
+const enrolled = new Map([
+  ['acme', 'active'],
+  ['org_emanetE2E0001', 'active'],
 ]);
 
 export class Authorization extends WorkerEntrypoint {
   async permissionsOf({ subject, orgId }) {
+    if (orgId && enrolled.get(orgId) !== 'active')
+      return { permissions: [], scoped: {}, roles: [], baseRole: null };
     const g = grants.get(`${subject.id}|${orgId ?? ''}`);
     return {
       permissions: g ? [...g.permissions] : [],
@@ -55,12 +66,35 @@ export class Authorization extends WorkerEntrypoint {
       baseRole: null,
     };
   }
+  async customer({ orgId }) {
+    const status = enrolled.get(orgId);
+    return status ? { status, name: orgs.get(orgId)?.name ?? orgId, since: 0 } : null;
+  }
+  async customers() {
+    return [...enrolled].map(([orgId, status]) => ({
+      orgId,
+      name: orgs.get(orgId)?.name ?? orgId,
+      status,
+    }));
+  }
+  async enrol({ orgId, by }) {
+    if (!(grants.get(`${by}|`)?.permissions ?? []).includes('kyc:tenants.manage'))
+      throw new Error('by doesn’t hold kyc:tenants.manage');
+    if (enrolled.has(orgId)) return { status: enrolled.get(orgId), enrolled: false };
+    enrolled.set(orgId, 'active');
+    return { status: 'active', enrolled: true };
+  }
 }
 export class OrganizationDirectory extends WorkerEntrypoint {
   async membershipsOf(userId) {
     return [...orgs]
       .filter(([, o]) => o.members.has(userId))
-      .map(([orgId, o]) => ({ orgId, name: o.name, role: o.members.get(userId) }));
+      .map(([orgId, o]) => ({
+        orgId,
+        name: o.name,
+        role: o.members.get(userId),
+        kind: 'customer',
+      }));
   }
   async members(orgId) {
     const o = orgs.get(orgId);
@@ -83,7 +117,19 @@ export class OrganizationProvisioning extends WorkerEntrypoint {
       : { ok: false, reason: 'wrong_address' };
   }
   async createSelfService(r) {
-    return made(r.ownerId, r.name);
+    const out = made(r.ownerId, r.name);
+    enrolled.set(out.orgId, 'active');
+    return out;
+  }
+  async enrolSelfService({ userId, orgId }) {
+    const role = orgs.get(orgId)?.members.get(userId);
+    if (role !== 'owner' && role !== 'admin') return { ok: false, reason: 'not_admin' };
+    if (enrolled.has(orgId)) return { ok: true, status: enrolled.get(orgId), enrolled: false };
+    enrolled.set(orgId, 'active');
+    // login's base roles: an organization's owner holds kyc:owner once KYC is on.
+    for (const [u, r] of orgs.get(orgId).members)
+      if (r === 'owner') grants.set(`${u}|${orgId}`, { permissions: OWNER, roles: ['kyc:owner'] });
+    return { ok: true, status: 'active', enrolled: true };
   }
 }
 export class KycDirectory extends WorkerEntrypoint {

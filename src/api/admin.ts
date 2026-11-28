@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { enrolByStaff, enrolments } from '../enrolment';
 import { systemClock, systemRandom } from '../adapters/system';
 import { appendAudit, safeId, safeKey, safeLabel } from '../audit';
 import { csvResponse, loadStatementDoc, pdfResponse } from '../statement-export';
@@ -607,13 +608,34 @@ const tenantAudit = (
   });
 
 admin.get('/tenants', requireStaff('kyc:tenants.read', 'kyc:tenants.manage'), async (c) => {
-  const rows = await c.env.DB.prepare(
-    `SELECT t.id, t.display_name, t.kind, t.status, t.dpa_signed_at, t.sensitive_documents_approved_at,
-            p.code AS plan_code, p.version AS plan_version, s.billing, s.quota_mode
-     FROM tenants t LEFT JOIN subscriptions s ON s.tenant_id = t.id AND s.status = 'active'
-     LEFT JOIN plans p ON p.id = s.plan_id ORDER BY t.created_at`,
-  ).all();
-  return c.json({ data: rows.results });
+  const [rows, on] = await Promise.all([
+    c.env.DB.prepare(
+      `SELECT t.id, t.display_name, t.kind, t.status, t.dpa_signed_at, t.sensitive_documents_approved_at,
+              p.code AS plan_code, p.version AS plan_version, s.billing, s.quota_mode
+       FROM tenants t LEFT JOIN subscriptions s ON s.tenant_id = t.id AND s.status = 'active'
+       LEFT JOIN plans p ON p.id = s.plan_id ORDER BY t.created_at`,
+    ).all<{ id: string }>(),
+    enrolments(c.env),
+  ]);
+  // Whether login has KYC on for each (CCR-15): `off` means its people can't open KYC. Null when
+  // login could not say; organizations that aren't login organizations (legacy ids) show null.
+  return c.json({
+    data: rows.results.map((r) => ({
+      ...r,
+      login_enrolment: on === null || !r.id.startsWith('org_') ? null : (on.get(r.id) ?? 'off'),
+    })),
+  });
+});
+
+/** Turn KYC on in login for a customer whose people can't open it (CCR-15). */
+admin.post('/tenants/:id/enrol', requireStaff('kyc:tenants.manage'), async (c) => {
+  const id = c.req.param('id');
+  const t = await c.env.DB.prepare('SELECT 1 AS x FROM tenants WHERE id = ?').bind(id).first();
+  if (!t) return problem(c, 404, 'not_found');
+  if (!id.startsWith('org_')) return problem(c, 409, 'not_an_organization');
+  const r = await enrolByStaff(c.env, id, c.get('userId'));
+  if (r === 'failed') return problem(c, 503, 'enrolment_failed');
+  return c.json({ id, login_enrolment: r });
 });
 
 /**
@@ -656,7 +678,12 @@ admin.post('/tenants', requireStaff('kyc:tenants.manage'), async (c) => {
     .bind(newId('wfl', systemClock, systemRandom), id, now, now)
     .run();
   await tenantAudit(c, id, 'tenant.created');
-  return c.json({ id, display_name: name, kind, status: 'pending' }, 201);
+  // Its people hold KYC roles only once login has KYC on for it (CCR-15).
+  const loginEnrolment = await enrolByStaff(c.env, id, c.get('userId'));
+  return c.json(
+    { id, display_name: name, kind, status: 'pending', login_enrolment: loginEnrolment },
+    201,
+  );
 });
 
 /** A new active subscription, ending the current one: the statements that check plan and quota. */
@@ -733,7 +760,15 @@ admin.post('/tenants/:id/activate', requireStaff('kyc:tenants.manage'), async (c
   ]);
   if (sub) await tenantAudit(c, id, 'tenant.subscription_set');
   await tenantAudit(c, id, 'tenant.activated');
-  return c.json({ id, status: 'active', subscription: sub?.view ?? null });
+  const loginEnrolment = id.startsWith('org_')
+    ? await enrolByStaff(c.env, id, c.get('userId'))
+    : null;
+  return c.json({
+    id,
+    status: 'active',
+    subscription: sub?.view ?? null,
+    login_enrolment: loginEnrolment,
+  });
 });
 
 admin.post('/tenants/:id/suspend', requireStaff('kyc:tenants.manage'), async (c) => {

@@ -136,6 +136,10 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - CCR-13 (owner request 2026-11-28, implemented): invitations by email, self-service sign-up with
   plan choice (needs 2earl/login#101), public plans with currency and description, payments with
   development mode (test checkout or PayPal sandbox) and PayPal live. CONTRACTS.md §20.
+- CCR-15 (owner report 2026-11-28, implemented): KYC on in login on every way of becoming a
+  customer, repair on the owner's sign-in, the console explains what blocks a customer, sign-up
+  with an organization one has, New verification in the dashboard. Needs 2earl/login#110.
+  CONTRACTS.md §24.
 - CCR-14 (owner 2026-11-28, implemented): PayPal first; public paid plans in EUR; a plan paid with
   test money runs no live sessions (`plan_paid_in_test_mode`); PayPal connection check.
   CONTRACTS.md §22.
@@ -171,6 +175,10 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - Pushed to `github.com/2earl/kyc` (2026-11-28). The earlier denial was a missing repo authorization for the session.
 
 ## Notes for the next session
+
+2026-11-28, CCR-15: login only lets people into KYC for organizations it enrolled there; the
+test stand-ins (vitest.config.ts, e2e/login-stub) now refuse permissions otherwise, which is why
+the sign-up lockout went unnoticed before. `src/enrolment.ts` is the one place that asks.
 
 2026-11-28, front page: `/` is a corporate page (`src/landing.ts`, `public/site/`); every claim on
 it is true today and planned things say so (no logos, testimonials or certifications we lack).
