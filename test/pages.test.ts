@@ -82,3 +82,28 @@ describe('the agreement customers accept (CCR-13)', () => {
     expect((await get('/legal/legal.css')).headers.get('content-type')).toContain('text/css');
   });
 });
+
+describe('the KYC mark (src/brand.ts)', () => {
+  it('is the browser icon: the seal and its two facets, recoloured for dark mode', async () => {
+    const res = await get('/favicon.svg');
+    expect(res.status).toBe(200);
+    expect(res.headers.get('content-type')).toBe('image/svg+xml');
+    const svg = await res.text();
+    expect(svg).toContain('class="seal"');
+    expect(svg.match(/class="facet"/g)).toHaveLength(2);
+    expect(svg).toContain('prefers-color-scheme: dark');
+    // Nothing of the 2earl mark's four facets is drawn here.
+    expect(svg).not.toContain('#F15A24');
+    const ico = await exports.default.fetch(
+      new Request('https://kyc.test/favicon.ico', { redirect: 'manual' }),
+    );
+    expect(ico.status).toBe(301);
+    expect(ico.headers.get('location')).toBe('/favicon.svg');
+  });
+
+  it('the agreement page points to it and its CSP lets it load', async () => {
+    const res = await get('/legal/agreement');
+    expect(await res.text()).toContain('<link rel="icon" href="/favicon.svg"');
+    expect(res.headers.get('content-security-policy')).toContain("img-src 'self'");
+  });
+});

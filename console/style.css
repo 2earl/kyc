@@ -477,6 +477,15 @@ fieldset.group > legend {
   width: 32px;
   height: 32px;
 }
+/* The KYC seal (src/brand.ts) in dark surroundings: a lighter blue disc, a navy rim. */
+@media (prefers-color-scheme: dark) {
+  .brand-mark .seal {
+    fill: #2a6fb8;
+  }
+  .brand-mark .rim {
+    stroke: #13294b;
+  }
+}
 .brand-name span {
   color: var(--text-3);
   font-weight: 500;

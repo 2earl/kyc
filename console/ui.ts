@@ -3,6 +3,7 @@
  * states. Everything is built with the DOM (no innerHTML), so the page runs under a CSP that
  * allows nothing inline.
  */
+import { seal } from '../src/brand';
 import { Ellipsis, type IconNode, Search, X, createElement } from 'lucide';
 import { h } from './dom';
 
@@ -462,7 +463,7 @@ export function chips(
   return wrap;
 }
 
-// ── The 2earl mark: four facets, in the mark's order (theme: "The band and the mark") ────────
+// ── The KYC mark, "Mühür" (src/brand.ts): a seal with a check of two warm facets ──────────────
 const SVG = 'http://www.w3.org/2000/svg';
 export function mark(size = 32): SVGSVGElement {
   const svg = document.createElementNS(SVG, 'svg');
@@ -471,16 +472,11 @@ export function mark(size = 32): SVGSVGElement {
   svg.setAttribute('height', String(size));
   svg.setAttribute('aria-hidden', 'true');
   svg.setAttribute('class', 'brand-mark');
-  for (const [fill, d] of [
-    ['#F15A24', 'M0 0 50 50V100L0 50Z'],
-    ['#F7931E', 'M100 0 50 50V100L100 50Z'],
-    ['#ED1C24', 'M0 50 50 100H15A15 15 0 0 1 0 85Z'],
-    ['#FBB03B', 'M100 50V85A15 15 0 0 1 85 100H50Z'],
-  ] as const) {
-    const path = document.createElementNS(SVG, 'path');
-    path.setAttribute('fill', fill);
-    path.setAttribute('d', d);
-    svg.append(path);
+  // The dotted rim only where it stays crisp; smaller marks drop it (src/brand.ts).
+  for (const shape of seal(size >= 28)) {
+    const el = document.createElementNS(SVG, shape.tag);
+    for (const [k, v] of Object.entries(shape.attrs)) el.setAttribute(k, v);
+    svg.append(el);
   }
   return svg;
 }

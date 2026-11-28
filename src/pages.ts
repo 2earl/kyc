@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { setting, supportContact } from './api/admin';
 import { ApiError, type AppEnv, type Ctx } from './http';
+import { FAVICON_SVG } from './brand';
 import { AGREEMENT_VERSIONS, LEGAL_CSS, agreementHtml } from './legal';
 
 /**
@@ -75,6 +76,20 @@ pages.get('/capture/*', async (c) => {
   return out;
 });
 
+// The KYC mark as the browser's icon (src/brand.ts); /favicon.ico for browsers that ask anyway.
+pages.get(
+  '/favicon.svg',
+  () =>
+    new Response(FAVICON_SVG, {
+      headers: {
+        'content-type': 'image/svg+xml',
+        'cache-control': 'public, max-age=86400',
+        'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'",
+      },
+    }),
+);
+pages.get('/favicon.ico', (c) => c.redirect('/favicon.svg', 301));
+
 pages.get('/models/:name', async (c) => {
   const name = c.req.param('name');
   if (!MODEL_NAME.test(name)) throw new ApiError(404, 'not_found');
@@ -114,7 +129,7 @@ pages.get('/admin/', consoleIndex);
 
 // The agreement customers accept (CCR-13): the latest at /legal/agreement, each version kept.
 const LEGAL_CSP =
-  "default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+  "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 async function agreement(c: Ctx, version: string) {
   if (!(AGREEMENT_VERSIONS as readonly string[]).includes(version))
     throw new ApiError(404, 'not_found');

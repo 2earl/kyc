@@ -219,7 +219,7 @@ export function agreementHtml(
     ['E-posta / Email', op.email],
   ];
   return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>2earl KYC · Hizmet ve Veri İşleme Sözleşmesi</title><link rel="stylesheet" href="/legal/legal.css"></head>
+<title>2earl KYC · Hizmet ve Veri İşleme Sözleşmesi</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/legal/legal.css"></head>
 <body><div class="band"></div><main>
 <h1>2earl KYC · Hizmet ve Veri İşleme Sözleşmesi</h1>
 <p class="meta">Sürüm / Version ${esc(version)} · Türkçe metin esastır; İngilizcesi bilgi içindir. The Turkish text prevails.</p>

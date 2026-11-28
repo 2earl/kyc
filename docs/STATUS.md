@@ -172,6 +172,10 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Notes for the next session
 
+2026-11-28, brand: KYC has its own mark, "Mühür" (owner's choice): `src/brand.ts` is the
+source for the console header and `/favicon.svg`; exports and rules in `docs/brand/`. This is
+an owner-approved exception to the 2earl theme rule that products carry the 2earl mark.
+
 2026-11-28, CCR-14: PayPal is the payment method (sandbox first). PayPal takes no TRY and does
 not serve buyers in Turkey [Muhtemel], so before development mode goes off a Turkish card provider
 (iyzico, PayTR) is needed for Turkish customers; `providerFor` is the one place to add it. Test
