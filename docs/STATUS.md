@@ -126,15 +126,12 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Open items
 
-- `deploy` runs on push in parallel with `ci`, so a red build can still be approved. Making it
-  wait for `ci` (workflow_run, or a deploy job inside ci.yml) is open; until then check that `ci`
-  is green before approving.
 - e2e for the capture app, security review, legal texts, calibration, Emanet.
 - Pushed to `github.com/2earl/kyc` (2026-11-28). The earlier denial was a missing repo authorization for the session.
 
 ## Notes for the next session
 
-239 tests pass at HEAD; `pnpm e2e` (admin, dashboard, back office, dark mode) passes locally and in CI. login#95 and this repo are deployed (2026-11-28); people show by email once signed in (not yet seen live: the owner's passkey is needed to sign in). WP-12 decision: staff roles stay in KYC's `staff_members` for now, because the owner just asked for staff management by email inside KYC; moving them to login's Authorization API would move that screen to login's /admin/team. Revisit when login's staff app-roles page is in use. Next: deploy gating on `ci`, WP-30 (security review), WP-28 (metrics and alerts), WP-31 (legal texts), device work (WP-19 to WP-21).
+239 tests pass at HEAD; `pnpm e2e` (admin, dashboard, back office, dark mode) passes locally and in CI. login#95 and this repo are deployed (2026-11-28); people show by email once signed in (not yet seen live: the owner's passkey is needed to sign in). WP-12 decision: staff roles stay in KYC's `staff_members` for now, because the owner just asked for staff management by email inside KYC; moving them to login's Authorization API would move that screen to login's /admin/team. Revisit when login's staff app-roles page is in use. Next: WP-30 (security review), WP-28 (metrics and alerts), WP-31 (legal texts), device work (WP-19 to WP-21).
 
 ## Console sign-in (WP-52), added 2026-11-28
 
@@ -213,7 +210,7 @@ Object; the Worker test covers it), images on the review page, a real login sign
 
 ## CI/CD (2026-11-28)
 
-- `ci` (typecheck, lint, test, builds) runs on every push. `infra` (Terraform plan, then apply of
+- `ci` (typecheck, lint, test, builds, e2e) runs on every push except docs/infra-only ones; `deploy` starts only after `ci` passed on a push to main (workflow_run) and deploys the commit ci tested. `infra` (Terraform plan, then apply of
   the same plan) and `deploy` (D1 migrations, wrangler deploy, `/healthz` smoke test) run in the
   GitHub environment `production`.
 - 2026-11-28: the owner added the four secrets; `infra` planned and applied (D1 `kyc` in the EU,

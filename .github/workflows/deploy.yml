@@ -3,14 +3,13 @@ name: deploy
 # Needs infra applied first (the D1 database, queues, buckets and Turnstile widget come from there).
 # D1 id, Turnstile keys and the bootstrap staff user are filled in on the runner, never committed.
 
+# Runs only after `ci` passed for a push to main (ci skips docs-only and infra-only pushes), so a
+# red build never reaches the approval prompt. workflow_run always runs this file from main.
 on:
-  push:
+  workflow_run:
+    workflows: [ci]
+    types: [completed]
     branches: [main]
-    paths-ignore:
-      - 'docs/**'
-      - 'infra/**'
-      - '.github/workflows/infra.yml'
-      - '**.md'
   workflow_dispatch:
 
 permissions:
@@ -27,10 +26,15 @@ jobs:
     timeout-minutes: 20
     # Secrets live only in this environment: deploys from main only, each run approved by the owner.
     environment: production
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The commit ci tested, not whatever main is by now.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

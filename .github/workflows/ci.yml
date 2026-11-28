@@ -3,6 +3,12 @@ on:
   pull_request:
   push:
     branches: [main]
+    # Docs and infra changes neither need ci nor trigger a deploy (deploy follows ci).
+    paths-ignore:
+      - 'docs/**'
+      - 'infra/**'
+      - '.github/workflows/infra.yml'
+      - '**.md'
 permissions:
   contents: read
 concurrency:
