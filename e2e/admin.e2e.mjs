@@ -74,6 +74,10 @@ await legal.locator('input[name=address]').fill('Örnek Mah. 1, İstanbul');
 await legal.locator('button[type=submit]').click();
 step(`legal entity: ${await outcome(a)}`);
 await shot(a, '01b-admin-settings');
+// Capture quality (CCR-21): anonymous counts, empty on a fresh database.
+await a.goto(`${BASE}/admin#/capture`);
+await a.waitForSelector('h1');
+step(`capture quality: ${await a.locator('h1').textContent()}`);
 // Configuration (CCR-19): defaults shown, an app target without its link refused, then saved.
 await a.goto(`${BASE}/admin#/config`);
 await a.waitForSelector('select[name=handoff]');
@@ -239,6 +243,7 @@ const unexpected = problems.filter(
 );
 const expected = [
   'legal entity: toast: Saved.',
+  'capture quality: Capture quality',
   'config defaults: offer',
   'app without link: The app link must start with https',
   'capture config: toast: Saved.',

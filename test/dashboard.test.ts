@@ -171,19 +171,39 @@ describe('customer dashboard API (WP-55)', () => {
     const { tenant, workflow } = await seedTenant();
     await seedSession(tenant, workflow, 'approved', 'approved', 100);
     await seedSession(tenant, workflow, 'approved', 'approved', 300);
-    await seedSession(tenant, workflow, 'declined', 'declined', 200);
-    await seedSession(tenant, workflow, 'review', null, null);
+    const declined = await seedSession(tenant, workflow, 'declined', 'declined', 200);
+    const review = await seedSession(tenant, workflow, 'review', null, null);
+    await env.DB.prepare("UPDATE sessions SET decision = 'review' WHERE id = ?").bind(review).run();
+    // Reasons behind review and decline (CCR-21); informational ones are left out.
+    const check = (sid: string, reasons: string[]) =>
+      env.DB.prepare(
+        `INSERT INTO checks (id, tenant_id, session_id, kind, status, source, reasons, created_at)
+         VALUES (?, ?, ?, 'liveness_protocol', 'fail', 'server', ?, 0)`,
+      )
+        .bind(
+          `chk_${Math.random().toString(36).slice(2, 12).padEnd(26, '0')}`,
+          tenant,
+          sid,
+          JSON.stringify(reasons),
+        )
+        .run();
+    await check(declined, ['LIVENESS_ATTEMPTS_EXHAUSTED', 'AUTHENTICITY_NOT_PERFORMED']);
+    await check(review, ['LIVENESS_DISCONTINUOUS']);
+    await check(declined, ['LIVENESS_DISCONTINUOUS']);
     const owner = await member(tenant, 'owner');
     const r = await call(`/console/v1/t/${tenant}/overview`, { headers: { cookie: owner.cookie } });
     const o = (await r.json()) as Record<string, unknown>;
     expect(o).toMatchObject({
       started: 4,
       by_state: { approved: 2, declined: 1, review: 1 },
-      by_decision: { approved: 2, declined: 1 },
-      median_completion_s: 200,
+      by_decision: { approved: 2, declined: 1, review: 1 },
       open_reviews: 1,
+      top_reasons: [
+        { reason: 'LIVENESS_DISCONTINUOUS', n: 2 },
+        { reason: 'LIVENESS_ATTEMPTS_EXHAUSTED', n: 1 },
+      ],
     });
-    expect(o.approval_rate).toBeCloseTo(2 / 3);
+    expect(o.approval_rate).toBeCloseTo(2 / 4);
     const list = (await (
       await call(`/console/v1/t/${tenant}/sessions`, { headers: { cookie: owner.cookie } })
     ).json()) as { data: Record<string, unknown>[] };

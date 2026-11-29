@@ -111,6 +111,7 @@ interface Overview {
   started: number;
   by_state: Record<string, number>;
   by_decision: Record<string, number>;
+  top_reasons?: { reason: string; n: number }[];
   approval_rate: number | null;
   median_completion_s: number | null;
   open_reviews: number;
@@ -176,6 +177,11 @@ async function overview(ctx: DashCtx, base: string): Promise<Node[]> {
         [linkButton(t('d_sessions'), `#/${tenant}/sessions`, { kind: 'ghost' })],
       ),
       card(t('d_byDecision'), [breakdown(t, o.by_decision, 'dec_')]),
+      // Why people stop (CCR-21): what to fix first, e.g. a funnel step or the lighting advice.
+      card(t('d_reasons'), [
+        h('p', { class: 'muted small-hint' }, t('d_reasons_hint')),
+        breakdown(t, Object.fromEntries((o.top_reasons ?? []).map((r) => [r.reason, r.n])), 'rs_'),
+      ]),
     ),
   ];
 }

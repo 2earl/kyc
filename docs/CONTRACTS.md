@@ -851,3 +851,19 @@ not counted). Unsigned like `/open`, it opens nothing and returns no personal da
   landing page and onboarding list only the newest active public version of each code.
 - **New verification in the console** may pick the workflow (`workflow_id`, so the layer) when
   the customer has more than one, and shows the link as a QR code.
+
+## 29. Capture quality counts and reasons in the overview (CCR-21, 2026-11-29)
+
+- **Table** `capture_stats` (migration 0014): `day` (UTC `YYYY-MM-DD`), `challenge` (type),
+  `outcome` (`accepted` or the reason code), `device` (browser family and system, e.g.
+  `chrome_android`, from the User-Agent), `median_band` and `gap_band` (middle and longest
+  interval between trace readings, in the bands `<100`, `100-200`, `200-300`, `300-500`,
+  `500-1000`, `1000+` ms), `step_band` (largest head-angle change between two readings with one
+  face: `<5`, `5-10`, `10-25`, `25+` degrees), `n`. No session, tenant or person; one upsert per challenge answer,
+  made after the answer is sent.
+- **`GET /admin/v1/capture-stats?days=1..90`** (staff, `kyc:operator.read`) →
+  `{ window_days, since, by_day, by_device, by_gap, by_median, by_challenge, by_outcome, by_step }`, each
+  a list of `{ k, total, accepted, discontinuous }`. Admin → Capture quality shows it.
+- **Overview** (`GET /console/v1/t/:tenant/overview`) adds `top_reasons: { reason, n }[]`: up to
+  six reason codes (not informational ones) in live sessions of the last 30 days that ended in
+  `review` or `declined`, counted once per session.

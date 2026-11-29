@@ -1,4 +1,5 @@
 import { config } from '../config';
+import { deviceClass, gapBand, stepBand, traceTiming } from '../domain/capture-stats';
 import { isActive } from '../domain/session';
 import { Hono } from 'hono';
 import { systemClock, todayUtc } from '../adapters/system';
@@ -414,6 +415,41 @@ capture.post('/challenges/:id', async (c) => {
     now,
   });
   if (!r.ok) return problem(c, r.status, r.code);
+  // Anonymous capture quality counts (CCR-21): after the answer, off the person's wait.
+  if (r.type) {
+    const timing = traceTiming(sub.trace);
+    const row = {
+      day: new Date(now * 1000).toISOString().slice(0, 10),
+      challenge: r.type,
+      outcome: r.outcome.status === 'accepted' ? 'accepted' : r.outcome.reason,
+      device: deviceClass(c.req.header('user-agent') ?? ''),
+      median_band: gapBand(timing.median_ms),
+      gap_band: gapBand(timing.max_gap_ms),
+      step_band: stepBand(timing.max_step_deg),
+    };
+    const write = c.env.DB.prepare(
+      `INSERT INTO capture_stats (day, challenge, outcome, device, median_band, gap_band, step_band, n)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+       ON CONFLICT (day, challenge, outcome, device, median_band, gap_band, step_band)
+       DO UPDATE SET n = n + 1`,
+    )
+      .bind(
+        row.day,
+        row.challenge,
+        row.outcome,
+        row.device,
+        row.median_band,
+        row.gap_band,
+        row.step_band,
+      )
+      .run()
+      .catch(() => undefined);
+    try {
+      c.executionCtx.waitUntil(write);
+    } catch {
+      await write; // no execution context (tests)
+    }
+  }
 
   if (r.outcome.status === 'accepted' && r.outcome.next === 'document') {
     await putCheck(

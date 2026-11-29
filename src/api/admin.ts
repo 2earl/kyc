@@ -232,6 +232,48 @@ admin.get('/plans', requireStaff('kyc:plans.read', 'kyc:plans.manage'), async (c
   return c.json({ data: rows.results.map(planView) });
 });
 
+/**
+ * Capture quality (CCR-21, CONTRACTS §29): anonymous counts of challenge answers by device class
+ * and by how far apart the camera readings were. For calibrating liveness rules (WP-32).
+ */
+admin.get('/capture-stats', requireStaff('kyc:operator.read'), async (c) => {
+  const days = Number(c.req.query('days') ?? '30');
+  if (!Number.isInteger(days) || days < 1 || days > 90)
+    throw new ApiError(422, 'invalid_field', 'days');
+  const since = new Date((systemClock.now() - (days - 1) * 86400) * 1000)
+    .toISOString()
+    .slice(0, 10);
+  const q = (by: string) =>
+    c.env.DB.prepare(
+      `SELECT ${by} AS k, SUM(n) AS total,
+              SUM(CASE WHEN outcome = 'accepted' THEN n ELSE 0 END) AS accepted,
+              SUM(CASE WHEN outcome = 'LIVENESS_DISCONTINUOUS' THEN n ELSE 0 END) AS discontinuous
+       FROM capture_stats WHERE day >= ? GROUP BY ${by} ORDER BY total DESC LIMIT 60`,
+    ).bind(since);
+  const [byDay, byDevice, byGap, byMedian, byChallenge, byOutcome, byStep] = await c.env.DB.batch([
+    q('day'),
+    q('device'),
+    q('gap_band'),
+    q('median_band'),
+    q('challenge'),
+    q('outcome'),
+    q('step_band'),
+  ]);
+  type Row = { k: string; total: number; accepted: number; discontinuous: number };
+  const rows = (r: D1Result | undefined) => ((r?.results ?? []) as Row[]).map((x) => ({ ...x }));
+  return c.json({
+    window_days: days,
+    since,
+    by_day: rows(byDay).sort((a, b) => a.k.localeCompare(b.k)),
+    by_device: rows(byDevice),
+    by_gap: rows(byGap),
+    by_median: rows(byMedian),
+    by_challenge: rows(byChallenge),
+    by_outcome: rows(byOutcome),
+    by_step: rows(byStep),
+  });
+});
+
 /** Creates the next version of a plan code as a draft. Nothing here edits an existing version. */
 admin.post('/plans', requireStaff('kyc:plans.manage'), async (c) => {
   const b = await body(c);
