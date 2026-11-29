@@ -2,7 +2,9 @@
 2earl KYC face verifier (WP-40). Compares one reference face with up to eight probe images.
 
 POST /compare  {"reference": <base64 JPEG>, "probes": [<base64 JPEG>, ...]}
-  -> {"reference_face": bool, "probes": [{"face": bool, "similarity": float | null}, ...]}
+  -> {"reference_face": bool, "reference_faces": int,
+      "probes": [{"face": bool, "similarity": float | null, "faces": int}, ...]}
+  `faces` / `reference_faces` count the confident faces in each image (CCR-25).
 GET  /health   -> {"ok": true}
 
 Images are decoded in memory, never written anywhere, and never logged. The KYC Worker decrypts
@@ -25,29 +27,29 @@ _recognizer = cv2.FaceRecognizerSF.create(f"{MODELS}/face_recognition_sface_2021
 
 
 def embed(jpeg: bytes):
-    """The embedding of the largest confident face, or None."""
+    """The embedding of the largest confident face (or None) and how many confident faces."""
     img = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
     if img is None:
-        return None
+        return None, 0
     h, w = img.shape[:2]
     _detector.setInputSize((w, h))
     _, faces = _detector.detect(img)
     if faces is None or len(faces) == 0:
-        return None
+        return None, 0
     face = max(faces, key=lambda f: f[2] * f[3])
-    return _recognizer.feature(_recognizer.alignCrop(img, face))
+    return _recognizer.feature(_recognizer.alignCrop(img, face)), int(len(faces))
 
 
 def compare(body: dict) -> dict:
-    ref = embed(base64.b64decode(body["reference"], validate=True))
+    ref, ref_count = embed(base64.b64decode(body["reference"], validate=True))
     out = []
     for p in body["probes"]:
-        e = embed(base64.b64decode(p, validate=True))
+        e, count = embed(base64.b64decode(p, validate=True))
         sim = None
         if ref is not None and e is not None:
             sim = float(_recognizer.match(ref, e, cv2.FaceRecognizerSF_FR_COSINE))
-        out.append({"face": e is not None, "similarity": sim})
-    return {"reference_face": ref is not None, "probes": out}
+        out.append({"face": e is not None, "similarity": sim, "faces": count})
+    return {"reference_face": ref is not None, "reference_faces": ref_count, "probes": out}
 
 
 def valid(body) -> bool:

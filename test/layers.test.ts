@@ -8,7 +8,7 @@ import type { CheckDraft } from '../src/domain/document';
 import { deliver } from '../src/queue';
 import { cardAnswer, mrzAnswer } from './fixtures/card';
 import { mrzOf, person } from './fixtures/people';
-import { Browser, HOST, JPEG, j, newSession, runLiveness } from './flow';
+import { Browser, HOST, j, jpeg, newSession, runLiveness } from './flow';
 import { bearer } from './helpers';
 
 // Verification layers (owner, 2026-11-29; CONTRACTS §26). The card reader (Claude API) is a stub
@@ -71,7 +71,7 @@ async function photos(b: Browser) {
   const put = async (kind: string) =>
     (
       await j<{ evidence_id: string }>(
-        await b.call('PUT', '/c/v1/evidence', JPEG, {
+        await b.call('PUT', '/c/v1/evidence', jpeg(), {
           'content-type': 'image/jpeg',
           'x-evidence-kind': kind,
         }),

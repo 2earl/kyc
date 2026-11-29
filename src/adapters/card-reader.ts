@@ -60,7 +60,8 @@ Report:
 - front: from the front side, exactly as printed:
   tckn (T.C. Kimlik No, 11 digits), surname (Soyadı), given_names (Adı),
   birth_date (Doğum Tarihi, as YYYY-MM-DD), expiry_date (Son Geçerlilik / Geçerlilik Tarihi, as YYYY-MM-DD),
-  document_number (Seri No, 9 letters and digits, no spaces).
+  document_number (Seri No, 9 letters and digits, no spaces),
+  sex (Cinsiyeti / Gender: "M" when it shows E / M, "F" when it shows K / F).
 - mrz: the three MRZ lines from the back, character by character. Their layout:
     line 1: I<TUR, the 9-character document number, 1 check digit, the 11-digit T.C. Kimlik No, then '<' to the end;
     line 2: birth date YYMMDD, check digit, sex (M/F), expiry date YYMMDD, check digit, TUR, '<' fillers, 1 final check digit;
@@ -89,6 +90,7 @@ const TOOL = {
           birth_date: { type: 'string' },
           expiry_date: { type: 'string' },
           document_number: { type: 'string' },
+          sex: { type: 'string', enum: ['M', 'F'] },
         },
       },
       // No minItems/maxItems: newer models reject schema keywords they cannot enforce.

@@ -34,7 +34,7 @@ export const CARD_PROBLEMS = [
 export type CardProblem = (typeof CARD_PROBLEMS)[number];
 export type CardSide = 'front' | 'back';
 
-const FIELD_RE: Record<keyof FrontFields, RegExp> = {
+const FIELD_RE: Record<Exclude<keyof FrontFields, 'sex'>, RegExp> = {
   tckn: /^[1-9][0-9]{10}$/,
   document_number: /^[A-Z0-9]{9}$/,
   surname: /^[\p{L} '.-]{1,80}$/u,
@@ -88,7 +88,7 @@ export function parseCardRead(v: unknown): CardRead {
   let front: Partial<FrontFields> | null = null;
   if (isObj(v.front)) {
     front = {};
-    for (const k of Object.keys(FIELD_RE) as (keyof FrontFields)[]) {
+    for (const k of Object.keys(FIELD_RE) as (keyof typeof FIELD_RE)[]) {
       const raw = v.front[k];
       if (typeof raw !== 'string') continue;
       const val =
@@ -101,6 +101,10 @@ export function parseCardRead(v: unknown): CardRead {
               : raw.trim().replace(/\s+/g, ' ').normalize('NFC');
       if (FIELD_RE[k].test(val)) front[k] = val;
     }
+    // Cinsiyeti is printed E / M or K / F (CCR-25); only compared, never required.
+    const sx = typeof v.front.sex === 'string' ? v.front.sex.trim().toUpperCase() : '';
+    if (sx === 'M' || sx === 'E') front.sex = 'M';
+    else if (sx === 'F' || sx === 'K') front.sex = 'F';
   }
   return {
     is_id_card: bool('is_id_card'),
@@ -159,13 +163,14 @@ export function fillFront(f: Partial<FrontFields> | null, mrz: MrzData): FrontFi
     given_names: f.given_names ?? mrz.given_names,
     birth_date: f.birth_date ?? mrz.birth_date,
     expiry_date: f.expiry_date ?? mrz.expiry_date,
+    ...(f.sex ? { sex: f.sex } : {}),
   };
 }
 
 /** All six front fields, or null when any is missing. */
 export function completeFront(f: Partial<FrontFields> | null): FrontFields | null {
   if (!f) return null;
-  const keys = Object.keys(FIELD_RE) as (keyof FrontFields)[];
+  const keys = Object.keys(FIELD_RE) as (keyof typeof FIELD_RE)[];
   return keys.every((k) => typeof f[k] === 'string') ? (f as FrontFields) : null;
 }
 

@@ -10,6 +10,8 @@ export interface FrontFields {
   given_names: string;
   birth_date: string;
   expiry_date: string;
+  /** Cinsiyeti, when read (CCR-25): `M` for E/M, `F` for K/F. Compared with the MRZ. */
+  sex?: 'M' | 'F';
 }
 
 export interface Expect {
@@ -34,6 +36,31 @@ const draft = (kind: CheckKind, status: CheckStatus, reasons: ReasonCode[] = [])
   score: null,
   reasons,
 });
+
+/** T.C. ID cards are valid for at most 10 years (NVİ); a little room for the issue day. */
+export const MAX_VALIDITY_YEARS = 10;
+const VALIDITY_SLACK_DAYS = 60;
+export const MAX_AGE_YEARS = 120;
+
+const addYears = (date: string, years: number) => {
+  const t = new Date(`${date}T00:00:00Z`);
+  t.setUTCFullYear(t.getUTCFullYear() + years);
+  return t.toISOString().slice(0, 10);
+};
+
+/**
+ * Dates no genuine card carries (CCR-25): born in the future or more than 120 years ago, a card
+ * expiring before its holder was born, or valid for longer than a card is issued for. The MRZ
+ * check digits already passed, so these are not misreadings. Pure.
+ */
+export function implausibleDates(mrz: Pick<MrzData, 'birth_date' | 'expiry_date'>, today: string) {
+  return (
+    mrz.birth_date > today ||
+    ageOn(mrz.birth_date, today) > MAX_AGE_YEARS ||
+    mrz.expiry_date <= mrz.birth_date ||
+    mrz.expiry_date > addDays(addYears(today, MAX_VALIDITY_YEARS), VALIDITY_SLACK_DAYS)
+  );
+}
 
 const addDays = (date: string, days: number) => {
   const t = new Date(`${date}T00:00:00Z`);
@@ -73,10 +100,15 @@ export function checkDocument(
     mrz.document_number !== front.document_number.replace(/\s/g, '').toUpperCase() ||
     mrz.birth_date !== front.birth_date ||
     mrz.expiry_date !== front.expiry_date ||
+    (front.sex !== undefined && mrz.sex !== 'X' && front.sex !== mrz.sex) ||
     !namesMatchMrz(front.surname, front.given_names, mrz.name_line);
+  const fieldReasons: ReasonCode[] = [
+    ...(mismatch ? (['DOC_FRONT_BACK_MISMATCH'] as const) : []),
+    ...(implausibleDates(mrz, opts.today) ? (['DOC_DATES_IMPLAUSIBLE'] as const) : []),
+  ];
   checks.push(
-    mismatch
-      ? draft('document_fields', 'fail', ['DOC_FRONT_BACK_MISMATCH'])
+    fieldReasons.length > 0
+      ? draft('document_fields', 'fail', fieldReasons)
       : draft('document_fields', 'pass'),
   );
 

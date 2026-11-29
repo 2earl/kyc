@@ -9,6 +9,16 @@ import { bearer, seedTenant } from './helpers';
 export const HOST = 'https://kyc.2earl.com';
 export const now = () => Math.floor(Date.now() / 1000);
 export const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6]);
+/**
+ * A JPEG-looking body that is different every time: a camera never sends the same bytes twice,
+ * and the server treats a repeated image as a replay (CCR-25).
+ */
+export function jpeg(): Uint8Array<ArrayBuffer> {
+  const b = new Uint8Array(JPEG.length + 16);
+  b.set(JPEG);
+  crypto.getRandomValues(b.subarray(JPEG.length));
+  return b;
+}
 
 /** Turnstile answers "good" tokens only; everything else goes to the real fetch. */
 export function mockTurnstile() {
@@ -98,14 +108,14 @@ export async function runLiveness(b: Browser, withReference = false) {
     );
     if (!challenge) break;
     turn.push(challenge);
-    const frame = await b.call('PUT', '/c/v1/evidence', JPEG, {
+    const frame = await b.call('PUT', '/c/v1/evidence', jpeg(), {
       'content-type': 'image/jpeg',
       'x-evidence-kind': 'liveness_frame',
       'x-challenge-id': challenge.id,
     });
     expect(frame.status).toBe(201);
     if (withReference && turn.length === 1) {
-      const ref = await b.call('PUT', '/c/v1/evidence', JPEG, {
+      const ref = await b.call('PUT', '/c/v1/evidence', jpeg(), {
         'content-type': 'image/jpeg',
         'x-evidence-kind': 'reference_face',
       });
@@ -127,7 +137,7 @@ export async function runLiveness(b: Browser, withReference = false) {
 
 export async function runDocument(b: Browser, p = person(0), similarity = 0.8) {
   const back = await j<{ evidence_id: string }>(
-    await b.call('PUT', '/c/v1/evidence', JPEG, {
+    await b.call('PUT', '/c/v1/evidence', jpeg(), {
       'content-type': 'image/jpeg',
       'x-evidence-kind': 'doc_back',
     }),
@@ -138,13 +148,13 @@ export async function runDocument(b: Browser, p = person(0), similarity = 0.8) {
   });
   expect(await j(mrz)).toMatchObject({ status: 'accepted' });
   const front = await j<{ evidence_id: string }>(
-    await b.call('PUT', '/c/v1/evidence', JPEG, {
+    await b.call('PUT', '/c/v1/evidence', jpeg(), {
       'content-type': 'image/jpeg',
       'x-evidence-kind': 'doc_front',
     }),
   );
   const portrait = await j<{ evidence_id: string }>(
-    await b.call('PUT', '/c/v1/evidence', JPEG, {
+    await b.call('PUT', '/c/v1/evidence', jpeg(), {
       'content-type': 'image/jpeg',
       'x-evidence-kind': 'doc_portrait',
     }),

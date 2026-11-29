@@ -24,7 +24,9 @@ function kindOf(reason: ReasonCode): CheckKind {
   if (reason.startsWith('CONSENT')) return 'consent';
   if (reason.startsWith('LIVENESS')) return 'liveness_protocol';
   if (reason === 'DOC_TCKN_INVALID') return 'identity_number';
-  if (reason === 'DOC_FRONT_BACK_MISMATCH') return 'document_fields';
+  if (reason === 'DOC_FRONT_BACK_MISMATCH' || reason === 'DOC_DATES_IMPLAUSIBLE')
+    return 'document_fields';
+  if (reason === 'DOC_IMAGE_REUSED' || reason === 'FACE_IMAGE_REUSED') return 'device_integrity';
   if (reason.startsWith('DOC_')) return 'document_mrz';
   if (reason.startsWith('AGE')) return 'age';
   if (reason.startsWith('EXPECTED')) return 'expected_identity';

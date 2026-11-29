@@ -39,7 +39,14 @@ class VerifierTest(unittest.TestCase):
     def test_no_face_is_reported_not_guessed(self):
         code, body = self.post({"reference": jpeg(1), "probes": [jpeg(2), jpeg(3)]})
         self.assertEqual(code, 200)
-        self.assertEqual(body, {"reference_face": False, "probes": [{"face": False, "similarity": None}] * 2})
+        self.assertEqual(
+            body,
+            {
+                "reference_face": False,
+                "reference_faces": 0,
+                "probes": [{"face": False, "similarity": None, "faces": 0}] * 2,
+            },
+        )
 
     def test_refuses_bad_input(self):
         self.assertEqual(self.post(b"not json")[0], 400)

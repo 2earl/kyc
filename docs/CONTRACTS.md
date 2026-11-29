@@ -563,6 +563,10 @@ writes `source: 'server'` checks with existing reason codes only:
 | no face on the portrait | `face_match` `inconclusive` `FACE_NOT_FOUND_ON_DOC` |
 | no face in the reference, or the verifier cannot answer | `face_match` `inconclusive` `FACE_UNCERTAIN` |
 | any frame below `same_face_min` or without a face | `liveness_presentation` `inconclusive` `LIVENESS_FACE_CHANGED` |
+| portrait similarity ≥ `copy_min` (CCR-25) | `liveness_presentation` `inconclusive` `SPOOF_SUSPECTED` |
+| more than one face in the reference or a frame (CCR-25) | `liveness_presentation` `inconclusive` `LIVENESS_MULTIPLE_FACES` |
+
+Several presentation doubts are one check with all their reasons (CCR-25).
 
 The server never writes a `liveness_presentation` pass: without a presentation-attack model it
 cannot vouch for one, so AL2 stays out of reach. Bindings: `FACE_VERIFIER` (Durable Object
@@ -945,3 +949,31 @@ sides and protected by the MRZ check digits but fails the algorithm is declined.
 require a server `identity_number` pass for an automatic approval (`serverRequired`). The
 sandbox's clean result lists `identity_number: pass`. The console and back office show check
 kinds in words (`ck_<kind>`).
+
+## 33. Solid card and face validation (CCR-25, 2026-11-29)
+
+- **Reason codes** (all R: a person decides, nothing declines on them alone):
+  `DOC_DATES_IMPLAUSIBLE` — dates no genuine card carries; `DOC_IMAGE_REUSED` — a card image
+  byte-for-byte the same as one sent in another session of the same customer;
+  `FACE_IMAGE_REUSED` — a face image (reference or liveness frame) the same as one in another
+  session, or a liveness frame repeated within the session.
+- **Card dates** (`implausibleDates`, `src/domain/document.ts`): born after today or more than
+  120 years ago, expiry on or before birth, or expiry more than 10 years and 60 days after today
+  (T.C. ID cards are issued for at most 10 years). Written on `document_fields` with
+  `DOC_DATES_IMPLAUSIBLE`, beside `DOC_FRONT_BACK_MISMATCH` when both apply.
+- **Sex**: the card reader also reports the front's Cinsiyeti (`sex`: `M` for E/M, `F` for K/F);
+  `FrontFields.sex` is optional; when present and the MRZ says M or F, a difference is
+  `DOC_FRONT_BACK_MISMATCH`.
+- **Same picture as both sides**: `POST /c/v1/document/read` with two evidence ids of the same
+  SHA-256 answers `{ status: 'retry', hint: 'not_id_card', retake: ['back'] }` without a reading
+  (`card_reads` outcome `retry_same_image`).
+- **Replay** (`src/domain/replay.ts`, `src/replay.ts`): on `POST /c/v1/complete`, the session's
+  `doc_front`, `doc_back`, `doc_portrait`, `reference_face` and `liveness_frame` hashes are looked
+  up among the same customer's other sessions (index `evidence_hash`, migration 0016). A hit, or a
+  repeated liveness frame, adds `DOC_IMAGE_REUSED` / `FACE_IMAGE_REUSED` to the session's server
+  `device_integrity` check (status `inconclusive`), keeping what the camera check already found.
+  Nothing replayed: nothing written. Customers' images are never compared with each other.
+- **Face**: `policy.face.copy_min` (default 0.9): a live face this similar to the card portrait
+  is the card's photo shown to the camera. The verifier also returns `reference_faces` and each
+  probe's `faces` (confident face count); more than one in the reference or a liveness frame is
+  a doubt (the card portrait is not counted: T.C. cards carry a second, small portrait).

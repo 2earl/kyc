@@ -30,6 +30,13 @@ import { bearer, seedTenant } from './helpers';
 
 const HOST = 'https://kyc.2earl.com';
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9, 9]);
+/** Every capture is new bytes, as from a real camera (a repeated image is a replay, CCR-25). */
+const fresh = () => {
+  const b = new Uint8Array(JPEG.length + 16);
+  b.set(JPEG);
+  crypto.getRandomValues(b.subarray(JPEG.length));
+  return b;
+};
 
 /** What the card reader (Claude API, stubbed) answers in the next test; reset before each. */
 let cardReply: () => Response = () => Response.json(cardAnswer(person(0)));
@@ -83,11 +90,11 @@ class FakeVision implements Vision {
   }
   scanCard() {
     this.stills++;
-    return Promise.resolve(new Uint8Array(JPEG));
+    return Promise.resolve(fresh());
   }
   cardStill() {
     this.stills++;
-    return Promise.resolve(new Uint8Array(JPEG));
+    return Promise.resolve(fresh());
   }
   hasTorch() {
     return false;
@@ -107,25 +114,22 @@ class FakeVision implements Vision {
     this.asked.push(type);
     return Promise.resolve({
       trace: passingTrace(type),
-      frame: new Uint8Array(JPEG),
+      frame: fresh(),
       claims: { same_face_min_similarity: 0.9, spoof_score: 0.1 },
     });
   }
   referenceFace() {
-    return Promise.resolve(new Uint8Array(JPEG));
+    return Promise.resolve(fresh());
   }
   scanBack() {
-    return Promise.resolve({ image: new Uint8Array(JPEG), mrz: mrzOf(this.opts.who ?? person(0)) });
+    return Promise.resolve({ image: fresh(), mrz: mrzOf(this.opts.who ?? person(0)) });
   }
   scanFront() {
     const p = this.opts.who ?? person(0);
     return Promise.resolve({
-      front: new Uint8Array(JPEG),
-      portrait: new Uint8Array(JPEG),
-      tilt: [new Uint8Array(JPEG), new Uint8Array(JPEG)] as [
-        Uint8Array<ArrayBuffer>,
-        Uint8Array<ArrayBuffer>,
-      ],
+      front: fresh(),
+      portrait: fresh(),
+      tilt: [fresh(), fresh()] as [Uint8Array<ArrayBuffer>, Uint8Array<ArrayBuffer>],
       fields: {
         tckn: p.tckn,
         document_number: p.document_number,

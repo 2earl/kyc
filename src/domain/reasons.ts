@@ -38,6 +38,10 @@ export const REASON_CLASS: Readonly<Record<ReasonCode, ReasonClass>> = {
   DOC_SUSPICIOUS: 'R',
   AUTHENTICITY_VISUAL_ONLY: 'I',
   CARD_READER_UNAVAILABLE: 'R',
+  // CCR-25: dates no genuine card carries; an image already sent in another session.
+  DOC_DATES_IMPLAUSIBLE: 'R',
+  DOC_IMAGE_REUSED: 'R',
+  FACE_IMAGE_REUSED: 'R',
 };
 
 export const isHard = (r: ReasonCode) => REASON_CLASS[r] === 'H';

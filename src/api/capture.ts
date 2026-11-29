@@ -12,6 +12,7 @@ import { parseTd1, type MrzData } from '../domain/mrz';
 import { type Policy, resolvePolicy } from '../domain/policy';
 import { isHard } from '../domain/reasons';
 import { serverFaceChecks } from '../face-verifier';
+import { replayChecks } from '../replay';
 import { CardReaderError, claudeCardReader } from '../adapters/card-reader';
 import { cardValidators } from '../adapters/card-validators';
 import { validateCardDetails } from '../domain/card-details';
@@ -758,6 +759,7 @@ function countCardRead(c: Context<AppEnv>, now: number, model: string, outcome: 
 }
 
 capture.post('/document/read', async (c) => {
+  const hashes: string[] = [];
   const { tenantId, sessionId } = { tenantId: c.get('tenantId'), sessionId: c.get('sessionId') };
   const b = json({ body: c.get('body') });
   if (
@@ -771,11 +773,12 @@ capture.post('/document/read', async (c) => {
     [b.back_evidence_id, 'doc_back'],
   ] as const) {
     const ev = await c.env.DB.prepare(
-      'SELECT 1 AS ok FROM evidence WHERE tenant_id = ? AND session_id = ? AND id = ? AND kind = ?',
+      'SELECT sha256 FROM evidence WHERE tenant_id = ? AND session_id = ? AND id = ? AND kind = ?',
     )
       .bind(tenantId, sessionId, eid, kind)
-      .first();
+      .first<{ sha256: string }>();
     if (!ev) return problem(c, 422, 'unknown_evidence');
+    hashes.push(ev.sha256);
   }
   const now = systemClock.now();
   // Anonymous counts of how readings end (CCR-22): which step fails, never whose card.
@@ -808,6 +811,16 @@ capture.post('/document/read', async (c) => {
   if (!attempt.ok) {
     note('attempts_exhausted');
     return unreadable();
+  }
+  // The same picture sent as both sides (CCR-25): the back is taken again, nothing is read.
+  if (hashes[0] === hashes[1]) {
+    note('retry_same_image');
+    return c.json({
+      status: 'retry',
+      hint: 'not_id_card',
+      attempts_left: attempt.left,
+      retake: ['back'],
+    });
   }
 
   const reader = claudeCardReader(c.env, fetch, await config(c.env.DB, 'card_reader'));
@@ -1019,6 +1032,8 @@ capture.post('/complete', async (c) => {
   const ctx = await context(c.env, tenantId, sessionId);
   // WP-40: while the verifier is on, the face checks the decision rests on are the server's own.
   await serverFaceChecks(c.env, tenantId, sessionId, ctx.policy.face, now);
+  // CCR-25: images that were not captured live (sent before, or a frame repeated).
+  await replayChecks(c.env, tenantId, sessionId, now);
   const result = await finalize(c.env, tenantId, sessionId, 'system', now);
   return c.json({
     state: result.decision,

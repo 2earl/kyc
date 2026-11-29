@@ -31,7 +31,9 @@ export interface Registry {
 /** What the verifier finds for one reference face and its probes (CCR-10). */
 export interface Comparison {
   reference_face: boolean;
-  probes: { face: boolean; similarity: number | null }[];
+  probes: { face: boolean; similarity: number | null; faces?: number }[];
+  /** Confident faces in the reference image (CCR-25); absent from an older verifier. */
+  reference_faces?: number;
 }
 /**
  * AL2+ (WP-40): detect the largest face in each image and compare probes with the reference.
