@@ -59,6 +59,15 @@ export class CaptureApi {
     this.token = body.token;
   }
 
+  /** A reload (CCR-20): the token and key pair this browser kept from its /open. */
+  resume(token: string, pair: CryptoKeyPair): void {
+    this.token = token;
+    this.pair = pair;
+  }
+  credentials(): { token: string; pair: CryptoKeyPair } | null {
+    return this.pair && this.token ? { token: this.token, pair: this.pair } : null;
+  }
+
   /** The desktop hand-off page asks whether a phone has opened the link (CONTRACTS §27). */
   async handoffStatus(link: string): Promise<HandoffStatus> {
     const r = await this.doFetch(`${this.origin}/c/v1/handoff`, {

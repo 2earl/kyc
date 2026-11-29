@@ -26,7 +26,13 @@ export type FinalState =
   /** Follow-up link: everything asked for is in. */
   | 'sent'
   /** Follow-up link: something is still missing; the same link works again. */
-  | 'incomplete';
+  | 'incomplete'
+  /** The link was opened in another browser, which holds its key (CCR-20). */
+  | 'elsewhere'
+  /** A reload after the verification ended: nothing left to do here. */
+  | 'submitted'
+  /** A reload of a tab with nothing to resume: the link from the message is needed again. */
+  | 'nolink';
 
 export type CameraProblem = 'denied' | 'none' | 'busy' | 'insecure';
 export type CardHint = 'not_id_card' | 'glare' | 'blur' | 'cropped' | 'dark' | 'unreadable';
@@ -131,40 +137,110 @@ export function watchWindow(c: Pick<IssuedChallenge, 'issued_at' | 'deadline'>):
 }
 
 /** Runs one whole capture. Never throws: whatever happens ends in `ui.finish`. */
+/** Where the browser keeps a started verification so a reload picks it up (client/resume.ts). */
+export interface ResumeStore {
+  save(id: string, token: string, pair: CryptoKeyPair): Promise<void>;
+  forget(id: string): Promise<void>;
+}
+export interface Resumable {
+  token: string;
+  pair: CryptoKeyPair;
+}
+
+/** Where a resumed verification goes on, from the server's state of the session (CCR-20). */
+export type ResumeStep = 'consent' | 'camera' | 'document' | 'finished';
+export function resumeStep(state: string | undefined): ResumeStep {
+  if (state === 'opened') return 'consent';
+  if (state === 'consented' || state === 'liveness') return 'camera';
+  if (state === 'document') return 'document';
+  return 'finished';
+}
+
 export async function runCapture(
   api: CaptureApi,
   vision: Vision,
   ui: Ui,
   link: string,
-  turnstile: string,
+  turnstile: string | null,
+  opts: { store?: ResumeStore; saved?: Resumable | null } = {},
 ): Promise<void> {
+  const id = link.split('.')[0] ?? '';
+  const forget = () => opts.store?.forget(id).catch(() => undefined);
   // Model files are public and hold no personal data: fetch them while the person reads.
   vision.preload();
   try {
-    await api.open(link, turnstile);
-    const info = await sessionInfo(api);
+    let step: ResumeStep = 'consent';
+    let info: SessionInfo;
+    if (opts.saved) {
+      // A reload: sign with the key this browser made at /open (CCR-20).
+      api.resume(opts.saved.token, opts.saved.pair);
+      let s: RawSession;
+      try {
+        s = await api.json<RawSession>('GET', '/c/v1/session');
+      } catch (e) {
+        await forget();
+        if (e instanceof ApiError && e.status === 410) return ui.finish('expired', null);
+        if (e instanceof ApiError && e.status === 409) return ui.finish('submitted', null);
+        if (e instanceof ApiError && e.status === 401) return ui.finish('elsewhere', null);
+        throw e;
+      }
+      info = infoOf(s);
+      step = resumeStep(s.state);
+      if (step === 'finished') {
+        await forget();
+        ui.context(info);
+        return ui.finish('submitted', null);
+      }
+    } else {
+      try {
+        await api.open(link, turnstile ?? '');
+      } catch (e) {
+        // Opened before in another browser (or this one lost its storage): it holds the key.
+        if (e instanceof ApiError && e.code === 'session_closed')
+          return ui.finish('submitted', null);
+        if (e instanceof ApiError && e.status === 409) return ui.finish('elsewhere', null);
+        throw e;
+      }
+      const c = api.credentials();
+      if (c) await opts.store?.save(id, c.token, c.pair).catch(() => undefined);
+      info = await sessionInfo(api);
+    }
     ui.context(info);
-    const accepted = await ui.consent();
-    await api.json('POST', '/c/v1/consent', {
-      accepted,
-      notice_version: NOTICE_VERSION,
-      consent_version: consentVersion(info.layer),
-    });
-    if (!accepted) return ui.finish('declined', null);
+    if (step === 'consent') {
+      const accepted = await ui.consent();
+      await api.json('POST', '/c/v1/consent', {
+        accepted,
+        notice_version: NOTICE_VERSION,
+        consent_version: consentVersion(info.layer),
+      });
+      if (!accepted) {
+        await forget();
+        return ui.finish('declined', null);
+      }
+    }
 
     const cameraOk = await openCamera(vision, ui);
-    if (cameraOk) await api.json('POST', '/c/v1/device', vision.signals());
+    if (cameraOk) {
+      const sent = api.json('POST', '/c/v1/device', vision.signals());
+      // On a resume the device may have been reported already; that refusal changes nothing.
+      await (step === 'consent' ? sent : sent.catch(() => undefined));
+    }
 
-    let state = await liveness(api, vision, ui, cameraOk);
+    let state = step === 'document' ? 'document' : await liveness(api, vision, ui, cameraOk);
     if (state === 'document')
       state =
         info.layer === 1 ? await faceOnly(api, vision) : await document(api, vision, ui, cameraOk);
     vision.stop();
+    await forget();
     return end(api, ui, state);
   } catch (e) {
     vision.stop();
     if (!(e instanceof ApiError && e.status === 410)) await report(api, 'capture', e);
-    if (e instanceof ApiError && e.status === 410) return ui.finish('expired', null);
+    if (e instanceof ApiError && e.status === 410) {
+      await forget();
+      return ui.finish('expired', null);
+    }
+    // Anything else keeps the saved key: the error screen says to reload, and a reload resumes.
     return ui.finish('error', null);
   }
 }
@@ -217,17 +293,22 @@ async function report(api: CaptureApi, where: string, e: unknown): Promise<void>
 }
 
 /** The company's language and name. A failure here is not worth stopping for. */
+interface RawSession {
+  state?: string;
+  locale?: string;
+  tenant_name?: string | null;
+  layer?: number;
+}
+function infoOf(s: RawSession): SessionInfo {
+  return {
+    locale: s.locale === 'en' ? 'en' : 'tr',
+    tenant: typeof s.tenant_name === 'string' && s.tenant_name.trim() ? s.tenant_name : null,
+    layer: s.layer === 1 || s.layer === 3 ? s.layer : 2,
+  };
+}
 async function sessionInfo(api: CaptureApi): Promise<SessionInfo> {
   try {
-    const s = await api.json<{ locale?: string; tenant_name?: string | null; layer?: number }>(
-      'GET',
-      '/c/v1/session',
-    );
-    return {
-      locale: s.locale === 'en' ? 'en' : 'tr',
-      tenant: typeof s.tenant_name === 'string' && s.tenant_name.trim() ? s.tenant_name : null,
-      layer: s.layer === 1 || s.layer === 3 ? s.layer : 2,
-    };
+    return infoOf(await api.json<RawSession>('GET', '/c/v1/session'));
   } catch (e) {
     if (e instanceof ApiError && e.status === 410) throw e;
     return { locale: 'tr', tenant: null, layer: 2 };

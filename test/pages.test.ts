@@ -126,6 +126,45 @@ describe('the front page (src/landing.ts)', () => {
     expect(html).toContain('href="/start"');
   });
 
+  it('shows only the newest active version of a public plan, with its layers (CCR-20)', async () => {
+    const f = JSON.stringify({
+      max_level: 'AL1',
+      review_modes: ['auto', 'tenant'],
+      documents: [],
+      sensitive_documents: false,
+      sla_hours: 8,
+      seats: 3,
+      max_open_tasks: null,
+      layers: [1, 2],
+    });
+    const ins = (v: number, name: string, prices: object) =>
+      env.DB.prepare(
+        `INSERT INTO plans (id, code, version, name, monthly_fee_minor, included_sessions, prices, features, status, created_at, currency, public)
+         VALUES (?, 'verplan', ?, ?, 100, 10, ?, ?, 'active', 0, 'TRY', 1)`,
+      )
+        .bind(`pln_verplan${v}`, v, name, JSON.stringify(prices), f)
+        .run();
+    await ins(1, 'Sürüm Bir', { session: 100, managed_review: 0, documents: {} });
+    await ins(2, 'Sürüm İki', {
+      session: 100,
+      managed_review: 0,
+      documents: {},
+      layers: { 1: 50, 2: 250 },
+    });
+    const html = await (await page('/')).text();
+    expect(html).toContain('Sürüm İki');
+    expect(html).not.toContain('Sürüm Bir');
+    expect(html).toContain('Katman 2 · yüz ve kimlik kartı, otomatik, tanesi');
+    await env.DB.prepare("DELETE FROM plans WHERE code = 'verplan'").run();
+  });
+
+  it('a reload of the bare capture page is served too (CCR-20)', async () => {
+    const res = await page('/s/');
+    if (res.status === 503) return; // assets not built
+    expect(res.status).toBe(200);
+    expect(res.headers.get('cache-control')).toBe('no-store');
+  });
+
   it('speaks Turkish by default and English when asked', async () => {
     const tr = await page('/');
     expect(tr.headers.get('content-language')).toBe('tr');

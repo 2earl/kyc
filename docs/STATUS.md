@@ -148,6 +148,9 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   (public key, JWKS URL, federated workload identity, secret), test or live chosen by the
   customer, step-up before changes, a public API reference at `/docs` and `/openapi.json`.
   Needs 2earl/login#115 deployed first. CONTRACTS.md §25.
+- CCR-20 (owner request 2026-11-29 "further improvements", implemented): resume after a
+  reload, `session_closed` on `/open` of a finished session, plan "new version" form, workflow
+  choice and QR in the console's new-verification drawer. CONTRACTS.md §28.
 - CCR-19 (owner request 2026-11-29, implemented): operator configuration (`capture`,
   `card_reader`, `webhooks`, `documents` keys; Admin → Configuration) and the desktop → phone
   QR hand-off before `/open`, with `POST /c/v1/handoff`. No migration. CONTRACTS.md §27.
@@ -215,6 +218,17 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - `e2e/liveness.e2e.mjs` now runs as an Android phone; as a desktop it would stop at the QR.
 - Review gaps fixed: INTEGRATION.md (layers, callback/webhook, rotation), landing and dashboard
   plan cards show layers and their prices.
+
+## Resume and plan versions (CCR-20, 2026-11-29)
+
+- Found while reviewing: a reload during capture lost the verification (the link had been
+  taken out of the address bar and `/open` works once), while the error screen told people to
+  reload. A reload now goes on where it stopped; a link opened elsewhere and a finished one have
+  their own screens.
+- Found: the admin plan form listed the document checkboxes twice (the second copy took them out
+  of the layer 3 group). Fixed.
+- Not verified on a real phone: IndexedDB keeping a CryptoKey in iOS Safari private mode
+  (expected to fail quietly: no resume, nothing else changes) [Muhtemel].
 
 ## Notes for the next session
 

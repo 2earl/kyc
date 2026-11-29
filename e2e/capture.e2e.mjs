@@ -337,7 +337,74 @@ async function handoffRun({ name, mode, scheme, stay }) {
   handoffMeta = '';
 }
 
+/** A reload in the middle (CCR-20): the kept key goes on, no second consent, no second /open. */
+async function resumeRun() {
+  const name = 'resume';
+  const ctx = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    locale: 'tr-TR',
+    deviceScaleFactor: 2,
+    permissions: ['camera'],
+  });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => problems.push(`${name}: page error ${e.message}`));
+  await page.route('https://challenges.cloudflare.com/**', (r) =>
+    r.fulfill({
+      contentType: 'text/javascript',
+      body: 'window.turnstile={render(el,o){setTimeout(()=>o.callback("tok"),200)}};',
+    }),
+  );
+  let opens = 0;
+  let consented = false;
+  let signedWith = new Set();
+  await page.route(`${BASE}/c/v1/**`, (r) => {
+    const p = new URL(r.request().url()).pathname.replace('/c/v1', '');
+    const json = (body, status = 200) => r.fulfill({ status, json: body });
+    const sig = r.request().headers()['authorization'];
+    if (sig) signedWith.add(sig);
+    if (p === '/open') {
+      opens++;
+      return opens === 1 ? json({ token: 'cap_resume' }) : json({ code: 'link_used' }, 409);
+    }
+    if (p === '/session')
+      return json({
+        state: consented ? 'liveness' : 'opened',
+        locale: 'tr',
+        tenant_name: 'Örnek Katılım Bankası',
+        progress: null,
+        layer: 2,
+      });
+    if (p === '/consent') {
+      consented = true;
+      return json({ ok: true });
+    }
+    if (p === '/device') return json({ ok: true });
+    return json({ code: 'unavailable' }, 503);
+  });
+  await page.goto(`${BASE}/s/${LINK}`);
+  await page.locator('#consent').check();
+  await page.locator('button.btn.action').click();
+  await page.waitForSelector('.stage.face, .callout', { timeout: 30000 });
+  step(`${name}: consent given, address bar ${new URL(page.url()).pathname}`);
+  await page.reload();
+  await page.waitForSelector('.stage.face, .callout, .illus.big', { timeout: 30000 });
+  await page.screenshot({ path: `e2e/.shots/capture-${name}-1-after-reload.png`, fullPage: true });
+  if (await page.locator('#consent').count()) problems.push(`${name}: consent asked again`);
+  if (opens !== 1) problems.push(`${name}: /open called ${opens} times`);
+  if (signedWith.size !== 1) problems.push(`${name}: ${signedWith.size} different tokens`);
+  step(`${name}: reload went on without a new link`);
+  // A new tab without the link has nothing to resume: it asks for the link, it does not fail.
+  const other = await ctx.newPage();
+  await other.goto(`${BASE}/s/`);
+  await other.waitForSelector('.illus.big');
+  const said = await other.locator('h1').textContent();
+  if (!said?.includes('Bağlantıyı yeniden açın')) problems.push(`${name}: bare page said ${said}`);
+  step(`${name}: a bare page asks for the link`);
+  await ctx.close();
+}
+
 try {
+  await resumeRun();
   await handoffRun({ name: 'handoff-offer', mode: 'offer', scheme: 'light', stay: false });
   await handoffRun({ name: 'handoff-require-dark', mode: 'require', scheme: 'dark', stay: false });
   await handoffRun({ name: 'handoff-stay', mode: 'offer', scheme: 'light', stay: true });

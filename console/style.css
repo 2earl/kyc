@@ -2069,3 +2069,19 @@ ul.people-list li + li {
   display: grid;
   gap: 12px;
 }
+
+/* The verification link as a QR code (CCR-20). */
+.link-qr {
+  margin: 0 0 1rem;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.5rem;
+}
+.link-qr .qr {
+  width: 12rem;
+  height: 12rem;
+  border: 1px solid var(--border, #ddd);
+  border-radius: 0.5rem;
+  background: #fff;
+}

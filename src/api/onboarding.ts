@@ -33,7 +33,8 @@ const PLAN_COLS =
 /** Plans anyone may choose, the operator's support contact, and how payment works now. */
 onboarding.get('/plans', async (c) => {
   const rows = await c.env.DB.prepare(
-    `SELECT ${PLAN_COLS} FROM plans WHERE status = 'active' AND public = 1 ORDER BY monthly_fee_minor, code`,
+    `SELECT ${PLAN_COLS} FROM plans WHERE status = 'active' AND public = 1
+       AND version = (SELECT MAX(version) FROM plans q WHERE q.code = plans.code AND q.status = 'active' AND q.public = 1) ORDER BY monthly_fee_minor, code`,
   ).all<Record<string, unknown> & { features: string }>();
   const cfg = await paymentsConfig(c.env);
   const op = await c.env.DB.prepare(
