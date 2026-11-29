@@ -645,7 +645,7 @@ async function endDocument(
 
 /**
  * The card's text against the server's rules (DESIGN §6): front against MRZ, the ID number's
- * check digits, expiry, age, the tenant's expectation, a duplicate person. Stores the identity
+ * check digits, expiry, age, the tenant's expectation. Stores the identity
  * sealed and returns the checks; the caller stores them and ends a hard failure.
  */
 async function judgeIdentity(
@@ -685,22 +685,9 @@ async function judgeIdentity(
         sessionId,
       )
       .run();
-    const dup = await env.DB.prepare(
-      "SELECT 1 AS ok FROM sessions WHERE tenant_id = ? AND tckn_hash = ? AND id != ? AND subject_ref != ? AND decision = 'approved' LIMIT 1",
-    )
-      .bind(tenantId, tcknHash, sessionId, ctx.subject_ref)
-      .first();
-    checks.push(
-      dup
-        ? {
-            kind: 'duplicate_person',
-            status: 'inconclusive',
-            source: 'server',
-            score: null,
-            reasons: ['DUPLICATE_PERSON'],
-          }
-        : { kind: 'duplicate_person', status: 'pass', source: 'server', score: null, reasons: [] },
-    );
+    // CCR-27 (owner 2026-11-29): the same person may be verified any number of times, for
+    // different services and companies and within one company, so a T.C. Kimlik No verified
+    // before is not a doubt. No `duplicate_person` check is written any more.
   }
   return checks;
 }

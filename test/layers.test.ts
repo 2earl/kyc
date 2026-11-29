@@ -64,8 +64,8 @@ async function setLayer(workflow: string, layer: 1 | 2 | 3, documents: string[] 
     .bind(layer, RULES[layer].mode, RULES[layer].policy, JSON.stringify(documents), workflow)
     .run();
 }
-async function started(layer: 1 | 2 | 3) {
-  const s = await newSession();
+async function started(layer: 1 | 2 | 3, same?: Awaited<ReturnType<typeof newSession>>['t']) {
+  const s = same ? await sessionFor(same) : await newSession();
   await setLayer(s.t.workflow, layer);
   const b = await Browser.make();
   expect((await b.open(s.link)).status).toBe(200);
@@ -77,6 +77,19 @@ async function started(layer: 1 | 2 | 3) {
   });
   await runLiveness(b, true);
   return { ...s, b };
+}
+/** Another session of the same tenant, for another subject. */
+async function sessionFor(t: Awaited<ReturnType<typeof newSession>>['t']) {
+  const r = await exports.default.fetch(`${HOST}/v1/sessions`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', ...bearer(t.client) },
+    body: JSON.stringify({
+      subject_ref: `subj-${Math.random().toString(36).slice(2, 8)}`,
+      return_url: 'https://app.example.com/done',
+    }),
+  });
+  const s = (await r.json()) as { id: string; url: string };
+  return { t, id: s.id, link: s.url.split('/s/')[1] ?? '' };
 }
 async function photos(b: Browser) {
   const put = async (kind: string) =>
@@ -215,6 +228,21 @@ describe('layer 2: the server reads the ID card', () => {
     // Not a T.C. card: both.
     cardReply = () => Response.json(cardAnswer(person(0), { is_turkish_national_id: false }));
     expect(await read(s.b)).toMatchObject({ status: 'retry', retake: ['front', 'back'] });
+  });
+
+  it('the same person verified again, under another reference, is approved (CCR-27)', async () => {
+    // Same tenant, same card, two subjects: no duplicate-person doubt any more.
+    const first = await started(2);
+    cardReply = () => Response.json(cardAnswer(person(0)));
+    expect((await read(first.b)).status).toBe('accepted');
+    await first.b.call('POST', '/c/v1/complete', {});
+    await env.DB.prepare("UPDATE sessions SET decision = 'approved' WHERE id = ?")
+      .bind(first.id)
+      .run();
+    const again = await started(2, first.t);
+    expect((await read(again.b)).status).toBe('accepted');
+    const kinds = (await checksOf(again.id)).map((c) => c.kind);
+    expect(kinds).not.toContain('duplicate_person');
   });
 
   it('a card whose ID number fails the T.C. Kimlik No algorithm is declined (CCR-24)', async () => {

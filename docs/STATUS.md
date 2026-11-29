@@ -148,6 +148,8 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   (public key, JWKS URL, federated workload identity, secret), test or live chosen by the
   customer, step-up before changes, a public API reference at `/docs` and `/openapi.json`.
   Needs 2earl/login#115 deployed first. CONTRACTS.md §25.
+- CCR-27 (owner 2026-11-29: the same person may be verified many times; implemented): the
+  duplicate-person rule is removed. CONTRACTS §35.
 - CCR-26 (owner 2026-11-29: "enhance the configuration part in admin panel, including
   agreements and everything, make them configurable"; implemented): legal texts as versioned
   data with an editor (Admin → Legal texts), agreement re-acceptance, verification floor,
