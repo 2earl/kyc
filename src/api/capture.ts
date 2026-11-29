@@ -674,7 +674,8 @@ async function judgeIdentity(
   return checks;
 }
 
-const FIELD_RE: Record<keyof FrontFields, RegExp> = {
+/** The six fields a front must carry; `sex` is optional and compared only (CCR-25). */
+const FIELD_RE: Record<Exclude<keyof FrontFields, 'sex'>, RegExp> = {
   tckn: /^[0-9]{11}$/,
   document_number: /^[A-Z0-9 ]{9,12}$/i,
   surname: /^.{1,80}$/u,
@@ -694,7 +695,7 @@ capture.post('/document/front', async (c) => {
   )
     return problem(c, 422, 'invalid_field');
   const fields = {} as FrontFields;
-  for (const k of Object.keys(FIELD_RE) as (keyof FrontFields)[]) {
+  for (const k of Object.keys(FIELD_RE) as (keyof typeof FIELD_RE)[]) {
     const v = b.fields[k];
     if (typeof v !== 'string' || !FIELD_RE[k].test(v))
       return problem(c, 422, 'invalid_field', `fields.${k}`);
