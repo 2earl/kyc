@@ -7,7 +7,7 @@ import { decryptEvidence, Keyring, sha256Hex } from '../src/crypto';
 import { person } from './fixtures/people';
 import { passingTrace } from './fixtures/trace';
 import { bearer, seedTenant } from './helpers';
-import { Browser, HOST, JPEG, j, newSession, runDocument, runLiveness } from './flow';
+import { Browser, HOST, JPEG, j, jpeg, newSession, runDocument, runLiveness } from './flow';
 import { deliver } from '../src/queue';
 import { verifyAttestation, verifyWebhook } from '../examples/verify';
 
@@ -332,7 +332,7 @@ describe('capture flow (WP-09…18, server side)', () => {
     });
     await runLiveness(b);
     const back = await j<{ evidence_id: string }>(
-      await b.call('PUT', '/c/v1/evidence', JPEG, {
+      await b.call('PUT', '/c/v1/evidence', jpeg(), {
         'content-type': 'image/jpeg',
         'x-evidence-kind': 'doc_back',
       }),

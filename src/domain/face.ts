@@ -25,6 +25,9 @@ export function faceChecks(
 ): CheckDraft[] {
   if (cmp === null) return [check('face_match', 'inconclusive', null, ['FACE_UNCERTAIN'])];
   const out: CheckDraft[] = [];
+  // One presentation check carries every doubt: a check replaces another of its kind (putCheck).
+  const presentation: CheckDraft['reasons'] = [];
+  let presentationScore: number | null = null;
   if (hasPortrait) {
     const p = cmp.probes[0];
     const sim = p?.face ? p.similarity : null;
@@ -36,6 +39,11 @@ export function faceChecks(
     else if (sim >= face.uncertain_min)
       out.push(check('face_match', 'inconclusive', sim, ['FACE_UNCERTAIN']));
     else out.push(check('face_match', 'fail', sim, ['FACE_MISMATCH']));
+    // CCR-25: the "live" face is the card's own portrait, shown to the camera.
+    if (sim !== null && sim >= face.copy_min) {
+      presentation.push('SPOOF_SUSPECTED');
+      presentationScore = sim;
+    }
   }
   const start = hasPortrait ? 1 : 0;
   const results = cmp.probes.slice(start, start + frames);
@@ -43,9 +51,17 @@ export function faceChecks(
     const sims = results.map((f) => (f.face ? f.similarity : null));
     const complete = results.length === frames && sims.every((s) => s !== null);
     const min = complete ? Math.min(...sims) : null;
-    if (!cmp.reference_face || min === null || min < face.same_face_min)
-      out.push(check('liveness_presentation', 'inconclusive', min, ['LIVENESS_FACE_CHANGED']));
+    if (!cmp.reference_face || min === null || min < face.same_face_min) {
+      presentation.push('LIVENESS_FACE_CHANGED');
+      presentationScore ??= min;
+    }
   }
+  // CCR-25: a second face next to the person's, in the reference or a liveness frame (the card
+  // portrait is not counted: a T.C. card carries a second, small portrait).
+  if ((cmp.reference_faces ?? 1) > 1 || results.some((f) => (f.faces ?? 1) > 1))
+    presentation.push('LIVENESS_MULTIPLE_FACES');
+  if (presentation.length > 0)
+    out.push(check('liveness_presentation', 'inconclusive', presentationScore, presentation));
   return out;
 }
 

@@ -100,6 +100,47 @@ describe('WP-40 faceChecks (pure)', () => {
     ]);
   });
 
+  it('the card photo shown to the camera is a presentation doubt (CCR-25)', () => {
+    // The live face IS the card portrait: a match, and a spoof.
+    expect(kinds(faceChecks(cmp(true, 0.96, 0.95), true, 1, F))).toEqual([
+      'face_match:pass:',
+      'liveness_presentation:inconclusive:SPOOF_SUSPECTED',
+    ]);
+    // One check carries every doubt (a second check of the kind would replace the first).
+    const both = faceChecks(cmp(true, 0.96, 0.1), true, 1, F);
+    expect(kinds(both)).toEqual([
+      'face_match:pass:',
+      'liveness_presentation:inconclusive:SPOOF_SUSPECTED,LIVENESS_FACE_CHANGED',
+    ]);
+    expect(both.filter((c) => c.kind === 'liveness_presentation')).toHaveLength(1);
+    // Below the copy threshold: an ordinary match.
+    expect(kinds(faceChecks(cmp(true, F.copy_min - 0.01), true, 0, F))).toEqual([
+      'face_match:pass:',
+    ]);
+  });
+
+  it('a second face beside the person is a doubt; the card’s second portrait is not (CCR-25)', () => {
+    const c = (refFaces: number, frameFaces: number, portraitFaces: number): Comparison => ({
+      reference_face: true,
+      reference_faces: refFaces,
+      probes: [
+        { face: true, similarity: 0.7, faces: portraitFaces },
+        { face: true, similarity: 0.8, faces: frameFaces },
+      ],
+    });
+    expect(kinds(faceChecks(c(1, 1, 2), true, 1, F))).toEqual(['face_match:pass:']);
+    expect(kinds(faceChecks(c(2, 1, 1), true, 1, F))).toEqual([
+      'face_match:pass:',
+      'liveness_presentation:inconclusive:LIVENESS_MULTIPLE_FACES',
+    ]);
+    expect(kinds(faceChecks(c(1, 3, 1), true, 1, F))).toEqual([
+      'face_match:pass:',
+      'liveness_presentation:inconclusive:LIVENESS_MULTIPLE_FACES',
+    ]);
+    // An older verifier without counts changes nothing.
+    expect(kinds(faceChecks(cmp(true, 0.7, 0.8), true, 1, F))).toEqual(['face_match:pass:']);
+  });
+
   it('a verifier that cannot answer sends the session to a person', () => {
     expect(kinds(faceChecks(null, true, 3, F))).toEqual(['face_match:inconclusive:FACE_UNCERTAIN']);
   });
@@ -154,7 +195,7 @@ describe('WP-40 serverFaceChecks', () => {
     const call = seen[0] ?? [];
     expect(call.length).toBeGreaterThanOrEqual(3);
     expect(call.length).toBeLessThanOrEqual(6);
-    for (const img of call) expect([...img]).toEqual([...JPEG]);
+    for (const img of call) expect([...img.slice(0, JPEG.length)]).toEqual([...JPEG]);
     expect(await serverChecks(t.tenant, id)).toEqual([
       { kind: 'face_match', status: 'pass', reasons: '[]' },
     ]);

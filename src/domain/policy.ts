@@ -38,6 +38,12 @@ export interface FacePolicy {
   uncertain_min: number;
   same_face_min: number;
   spoof_max: number;
+  /**
+   * The live face and the card portrait at or above this similarity are the same picture: the
+   * camera was shown the card's photo, not a person (CCR-25). Genuine pairs of a live face and
+   * a card photo taken years apart score well below it [Tahmin until calibrated, WP-32].
+   */
+  copy_min: number;
 }
 
 export interface Policy {
@@ -75,7 +81,7 @@ export const DEFAULT_POLICY: Policy = {
     document_attempts_per_side: 5,
     sessions_per_subject_24h: 5,
   },
-  face: { match_min: 0.45, uncertain_min: 0.3, same_face_min: 0.4, spoof_max: 0.5 },
+  face: { match_min: 0.45, uncertain_min: 0.3, same_face_min: 0.4, spoof_max: 0.5, copy_min: 0.9 },
   expiry_margin_days: 0,
 };
 

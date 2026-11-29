@@ -91,7 +91,10 @@ export type ReasonCode =
   | 'SUPP_DOC_REJECTED'
   | 'DOC_SUSPICIOUS'
   | 'AUTHENTICITY_VISUAL_ONLY'
-  | 'CARD_READER_UNAVAILABLE';
+  | 'CARD_READER_UNAVAILABLE'
+  | 'DOC_DATES_IMPLAUSIBLE'
+  | 'DOC_IMAGE_REUSED'
+  | 'FACE_IMAGE_REUSED';
 
 export type ChallengeOutcome =
   | { status: 'accepted'; next: 'challenge' | 'document' }

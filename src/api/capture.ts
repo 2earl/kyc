@@ -12,6 +12,7 @@ import { parseTd1, type MrzData } from '../domain/mrz';
 import { type Policy, resolvePolicy } from '../domain/policy';
 import { isHard } from '../domain/reasons';
 import { serverFaceChecks } from '../face-verifier';
+import { replayChecks } from '../replay';
 import { CardReaderError, claudeCardReader } from '../adapters/card-reader';
 import { cardValidators } from '../adapters/card-validators';
 import { validateCardDetails } from '../domain/card-details';
@@ -673,7 +674,8 @@ async function judgeIdentity(
   return checks;
 }
 
-const FIELD_RE: Record<keyof FrontFields, RegExp> = {
+/** The six fields a front must carry; `sex` is optional and compared only (CCR-25). */
+const FIELD_RE: Record<Exclude<keyof FrontFields, 'sex'>, RegExp> = {
   tckn: /^[0-9]{11}$/,
   document_number: /^[A-Z0-9 ]{9,12}$/i,
   surname: /^.{1,80}$/u,
@@ -693,7 +695,7 @@ capture.post('/document/front', async (c) => {
   )
     return problem(c, 422, 'invalid_field');
   const fields = {} as FrontFields;
-  for (const k of Object.keys(FIELD_RE) as (keyof FrontFields)[]) {
+  for (const k of Object.keys(FIELD_RE) as (keyof typeof FIELD_RE)[]) {
     const v = b.fields[k];
     if (typeof v !== 'string' || !FIELD_RE[k].test(v))
       return problem(c, 422, 'invalid_field', `fields.${k}`);
@@ -758,6 +760,7 @@ function countCardRead(c: Context<AppEnv>, now: number, model: string, outcome: 
 }
 
 capture.post('/document/read', async (c) => {
+  const hashes: string[] = [];
   const { tenantId, sessionId } = { tenantId: c.get('tenantId'), sessionId: c.get('sessionId') };
   const b = json({ body: c.get('body') });
   if (
@@ -771,11 +774,12 @@ capture.post('/document/read', async (c) => {
     [b.back_evidence_id, 'doc_back'],
   ] as const) {
     const ev = await c.env.DB.prepare(
-      'SELECT 1 AS ok FROM evidence WHERE tenant_id = ? AND session_id = ? AND id = ? AND kind = ?',
+      'SELECT sha256 FROM evidence WHERE tenant_id = ? AND session_id = ? AND id = ? AND kind = ?',
     )
       .bind(tenantId, sessionId, eid, kind)
-      .first();
+      .first<{ sha256: string }>();
     if (!ev) return problem(c, 422, 'unknown_evidence');
+    hashes.push(ev.sha256);
   }
   const now = systemClock.now();
   // Anonymous counts of how readings end (CCR-22): which step fails, never whose card.
@@ -808,6 +812,16 @@ capture.post('/document/read', async (c) => {
   if (!attempt.ok) {
     note('attempts_exhausted');
     return unreadable();
+  }
+  // The same picture sent as both sides (CCR-25): the back is taken again, nothing is read.
+  if (hashes[0] === hashes[1]) {
+    note('retry_same_image');
+    return c.json({
+      status: 'retry',
+      hint: 'not_id_card',
+      attempts_left: attempt.left,
+      retake: ['back'],
+    });
   }
 
   const reader = claudeCardReader(c.env, fetch, await config(c.env.DB, 'card_reader'));
@@ -1019,6 +1033,8 @@ capture.post('/complete', async (c) => {
   const ctx = await context(c.env, tenantId, sessionId);
   // WP-40: while the verifier is on, the face checks the decision rests on are the server's own.
   await serverFaceChecks(c.env, tenantId, sessionId, ctx.policy.face, now);
+  // CCR-25: images that were not captured live (sent before, or a frame repeated).
+  await replayChecks(c.env, tenantId, sessionId, now);
   const result = await finalize(c.env, tenantId, sessionId, 'system', now);
   return c.json({
     state: result.decision,

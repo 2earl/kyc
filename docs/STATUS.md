@@ -148,6 +148,9 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   (public key, JWKS URL, federated workload identity, secret), test or live chosen by the
   customer, step-up before changes, a public API reference at `/docs` and `/openapi.json`.
   Needs 2earl/login#115 deployed first. CONTRACTS.md §25.
+- CCR-25 (owner 2026-11-29: "the card validation and face validation process must be solid";
+  implemented): implausible card dates, front sex against the MRZ, same picture as both sides,
+  replayed images (migration 0016), card photo shown as the face, extra faces. CONTRACTS §33.
 - CCR-24 (owner 2026-11-29: "make sure that we capture the card details and validate them,
   currently we will only have TCKN algorithm validation, later we can other integrations";
   implemented): capture → validate → rules; one validator today (`identity_number`, the T.C.
@@ -268,6 +271,10 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   Worker log; the live test prints the API's message).
 
 ## Notes for the next session
+
+2026-11-29, CCR-25: `face.copy_min` (0.9) is a guess until real pairs are measured (WP-32
+calibration); the verifier now returns face counts, so a container rebuild is part of the deploy.
+Replay is per customer by design (KVKK: one customer's images are never used for another's).
 
 2026-11-29, CCR-24: to add a registry check (NVI KPS for the person, the card serial), implement
 `CardDetailsValidator` with kind `registry` and list it in `src/adapters/card-validators.ts`;
