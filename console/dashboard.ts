@@ -6,9 +6,12 @@ import {
   Copy,
   Download,
   Gauge,
+  KeyRound,
+  Pencil,
   Plus,
   Receipt,
   ScanFace,
+  Trash2,
   Users,
   Webhook,
   Workflow,
@@ -21,12 +24,13 @@ import type { T } from './i18n';
 import {
   AUTO_CONFIRMATION,
   DECLINE_REASONS,
+  type EndpointPurpose,
   type Made,
   type PlanLimits,
   WEBHOOK_EVENTS,
   dashTabs,
   duration,
-  levelsUpTo,
+  layersOf,
   minorToText,
   percent,
   webhookBody,
@@ -46,6 +50,7 @@ import {
   icon,
   kpi,
   linkButton,
+  menu,
   pageHeader,
   personCell,
   type PersonView,
@@ -534,6 +539,7 @@ interface Workflow {
   required_level: string;
   review_mode: string;
   documents: string[];
+  layer: 1 | 2 | 3;
 }
 async function planLimits(ctx: DashCtx, base: string): Promise<PlanLimits | null> {
   try {
@@ -550,73 +556,92 @@ async function workflowsTab(ctx: DashCtx, base: string, redraw: () => void): Pro
     planLimits(ctx, base),
   ]);
   const docName = (d: string) => t(`doc_${d}`);
-  const create = () => {
-    const name = h('input', { type: 'text', name: 'name', maxlength: '80' });
-    const level = h(
-      'select',
-      { name: 'level' },
-      ...levelsUpTo(plan?.max_level ?? 'AL1').map((l) => h('option', { value: l }, l)),
-    );
-    const modes = plan ? plan.review_modes : ['auto', 'tenant'];
-    const mode = h(
-      'select',
-      { name: 'mode' },
-      ...modes.map((m) => h('option', { value: m }, t(`d_mode_${m}`))),
-    );
+  const offered = layersOf(plan);
+  /**
+   * The layer is the workflow (CONTRACTS §26): what is verified, who decides, what it costs.
+   * Layers the plan does not offer are shown, not chosen, so the customer sees what exists.
+   */
+  const edit = (w: Workflow | null) => {
+    const name = h('input', { type: 'text', name: 'name', maxlength: '80', value: w?.name ?? '' });
+    if (w) name.disabled = true;
+    let layer = w?.layer ?? (offered.includes(2) ? 2 : (offered[0] ?? 1));
     const docs = (plan?.documents ?? []).map((d) => {
       const box = h('input', { type: 'checkbox', name: `doc_${d}` });
+      box.checked = w?.documents.includes(d) ?? false;
       return { d, box, el: h('label', { class: 'check' }, box, h('span', {}, docName(d))) };
     });
-    const confirm = h('input', { type: 'text', name: 'confirm', autocomplete: 'off' });
-    const confirmRow = field(t('d_confirmAuto'), confirm, `“${AUTO_CONFIRMATION}”`);
+    const docGroup = h(
+      'fieldset',
+      { class: 'group' },
+      h('legend', {}, t('d_layer3_documents')),
+      h('p', { class: 'field-hint' }, t('d_layer3_documents_hint')),
+      ...(docs.length === 0
+        ? [h('p', { class: 'muted' }, t('d_no_documents'))]
+        : docs.map((x) => x.el)),
+    );
     const sync = () => {
-      confirmRow.hidden = mode.value !== 'auto';
+      docGroup.hidden = layer !== 3;
     };
-    mode.addEventListener('change', sync);
+    const choices = h(
+      'div',
+      { class: 'choices', role: 'radiogroup', 'aria-label': t('d_layer') },
+      ...([1, 2, 3] as const).map((l) => {
+        const radio = h('input', { type: 'radio', name: 'layer', value: String(l) });
+        radio.checked = l === layer;
+        radio.disabled = !offered.includes(l);
+        radio.addEventListener('change', () => {
+          layer = l;
+          sync();
+        });
+        return h(
+          'label',
+          { class: `choice ${offered.includes(l) ? 'neutral' : 'muted'}` },
+          radio,
+          h(
+            'span',
+            { class: 'choice-text' },
+            h('strong', {}, t(`layer_${l}`)),
+            h('span', {}, t(`layer_${l}_hint`)),
+            offered.includes(l) ? null : h('span', { class: 'muted' }, t('d_layer_not_in_plan')),
+          ),
+        );
+      }),
+    );
     sync();
     drawer({
-      title: t('d_new_workflow'),
-      description: t('d_new_workflow_hint'),
+      title: w ? t('d_change_layer') : t('d_new_workflow'),
+      description: t('d_layer_lead'),
       body: [
         field(t('d_name'), name),
-        h(
-          'div',
-          { class: 'grid-2' },
-          field(t('d_level'), level),
-          field(t('d_mode'), mode, t('d_mode_hint')),
-        ),
-        docs.length === 0
-          ? null
-          : h(
-              'fieldset',
-              { class: 'group' },
-              h('legend', {}, t('d_documents')),
-              ...docs.map((x) => x.el),
-            ),
-        confirmRow,
+        h('fieldset', { class: 'group' }, h('legend', {}, t('d_layer')), choices),
+        docGroup,
       ],
-      submitLabel: t('a_create'),
+      submitLabel: w ? t('save') : t('a_create'),
       cancelLabel: t('cancel'),
       onSubmit: () =>
         run(
           ctx,
           workflowBody(
             {
-              name: name.value,
-              level: level.value,
-              mode: mode.value,
+              name: w?.name ?? name.value,
+              layer,
               documents: docs.filter((x) => x.box.checked).map((x) => x.d),
-              confirm: confirm.value,
             },
             plan,
           ),
-          (b) => api.post(`${base}/workflows`, b),
+          (b) =>
+            w
+              ? api.patch(`${base}/workflows/${w.id}`, { layer: b.layer, documents: b.documents })
+              : api.post(`${base}/workflows`, b),
           () => {
-            toast(t('a_created'));
+            toast(w ? t('a_saved') : t('a_created'));
             redraw();
           },
         ),
     });
+  };
+  const create = () => {
+    edit(null);
   };
   const add = () => button(t('d_new_workflow'), { kind: 'primary', icon: Plus, onClick: create });
   return [
@@ -625,9 +650,10 @@ async function workflowsTab(ctx: DashCtx, base: string, redraw: () => void): Pro
     dataTable(
       [
         { label: t('d_name') },
-        { label: t('d_level') },
-        { label: t('d_mode') },
+        { label: t('d_layer') },
+        { label: t('d_decides') },
         { label: t('d_documents') },
+        { label: '' },
       ],
       list.data.map((w) => [
         h(
@@ -636,8 +662,13 @@ async function workflowsTab(ctx: DashCtx, base: string, redraw: () => void): Pro
           twoLine(w.name, w.id),
           w.is_default ? badge(t('d_default'), 'info', false) : null,
         ),
-        h('span', { class: 'mono' }, w.required_level),
-        t(`d_mode_${w.review_mode}`),
+        h(
+          'div',
+          { class: 'two-line' },
+          h('span', {}, t(`layer_${w.layer}`)),
+          h('span', { class: 'muted' }, t(`layer_${w.layer}_short`)),
+        ),
+        t(w.layer === 3 ? 'd_decides_operator' : 'd_decides_auto'),
         w.documents.length === 0
           ? h('span', { class: 'muted' }, '–')
           : h(
@@ -645,6 +676,9 @@ async function workflowsTab(ctx: DashCtx, base: string, redraw: () => void): Pro
               { class: 'tags' },
               ...w.documents.map((d) => h('span', { class: 'tag' }, docName(d))),
             ),
+        menu(t('d_actions'), [
+          { label: t('d_change_layer'), icon: Pencil, onSelect: () => edit(w) },
+        ]),
       ]),
       emptyState({
         icon: Workflow,
@@ -662,6 +696,8 @@ interface Endpoint {
   url: string;
   events: string[];
   status: string;
+  purpose: 'callback' | 'webhook' | 'any';
+  previous_secret_until: string | null;
 }
 interface Delivery {
   id: string;
@@ -719,17 +755,17 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
       toast(fail(t, e), 'danger');
     }
   };
-  const create = () => {
+  const create = (purpose: EndpointPurpose) => {
     const url = h('input', { type: 'url', name: 'url', placeholder: 'https://' });
     const boxes = WEBHOOK_EVENTS.map((ev) => {
       const box = h('input', { type: 'checkbox', name: ev, checked: true });
       return { ev, box, el: h('label', { class: 'check' }, box, h('span', { class: 'mono' }, ev)) };
     });
     drawer({
-      title: t('d_new_endpoint'),
-      description: t('d_new_endpoint_hint'),
+      title: t(purpose === 'callback' ? 'd_new_callback' : 'd_new_webhook'),
+      description: t(purpose === 'callback' ? 'd_callback_lead' : 'd_webhook_lead'),
       body: [
-        field(t('d_url'), url),
+        field(t('d_url'), url, t('d_url_hint')),
         h(
           'fieldset',
           { class: 'group' },
@@ -745,6 +781,7 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
           webhookBody(
             url.value,
             boxes.filter((b) => b.box.checked).map((b) => b.ev),
+            purpose,
           ),
           (b) => api.post(`${base}/webhook-endpoints`, b),
           (res) => {
@@ -755,12 +792,112 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
         ),
     });
   };
+  const rotate = async (w: Endpoint) => {
+    try {
+      const r = await api.post<{ secret: string }>(
+        `${base}/webhook-endpoints/${encodeURIComponent(w.id)}/rotate-secret`,
+      );
+      ctx.secret = r.secret;
+      toast(t('d_secret_rotated'));
+      redraw();
+    } catch (e) {
+      toast(fail(t, e), 'danger');
+    }
+  };
+  const remove = async (w: Endpoint) => {
+    try {
+      await api.delete(`${base}/webhook-endpoints/${encodeURIComponent(w.id)}`);
+      toast(t('a_saved'));
+      redraw();
+    } catch (e) {
+      toast(fail(t, e), 'danger');
+    }
+  };
   // Shown once, then forgotten: the next draw has no secret to show.
   const secret = ctx.secret;
   ctx.secret = undefined;
-  // API keys first (CCR-16); webhooks below them, their add button secondary.
+  // API keys first (CCR-16); then where results are sent: a callback for layers 1–2, a webhook
+  // for layer 3 (CONTRACTS §26).
   const keys = await keysPart(ctx, base, redraw, list.data.length);
-  const add = () => button(t('d_new_endpoint'), { kind: 'secondary', icon: Plus, onClick: create });
+  const active = list.data.filter((w) => w.status === 'active');
+  const table = (rows: Endpoint[], purpose: EndpointPurpose) =>
+    dataTable(
+      [{ label: t('d_url') }, { label: t('d_events') }, { label: t('d_state') }, { label: '' }],
+      rows.map((w) => [
+        h(
+          'div',
+          { class: 'two-line' },
+          h('span', { class: 'mono' }, w.url),
+          w.purpose === 'any' ? h('span', { class: 'muted' }, t('d_endpoint_any')) : null,
+        ),
+        h('div', { class: 'tags' }, ...w.events.map((e) => h('span', { class: 'tag mono' }, e))),
+        h(
+          'div',
+          { class: 'tags' },
+          badge(w.status, w.status === 'active' ? 'success' : 'neutral'),
+          w.previous_secret_until ? badge(t('d_rotating'), 'warning', false) : null,
+        ),
+        menu(t('d_actions'), [
+          { label: t('d_deliveries'), icon: Activity, onSelect: () => void showDeliveries(w) },
+          { label: t('d_rotate_secret'), icon: KeyRound, onSelect: () => void rotate(w) },
+          {
+            label: t('d_delete_endpoint'),
+            icon: Trash2,
+            danger: true,
+            onSelect: () => void remove(w),
+          },
+        ]),
+      ]),
+      emptyState({
+        icon: Webhook,
+        title: t(purpose === 'callback' ? 'd_no_callback' : 'd_no_webhook'),
+        text: t(purpose === 'callback' ? 'd_callback_lead' : 'd_webhook_lead'),
+        action: button(t(purpose === 'callback' ? 'd_new_callback' : 'd_new_webhook'), {
+          kind: 'secondary',
+          icon: Plus,
+          onClick: () => create(purpose),
+        }),
+      }),
+    );
+  const part = (purpose: EndpointPurpose) => {
+    const rows = active.filter((w) => w.purpose === purpose || w.purpose === 'any');
+    return card(
+      t(purpose === 'callback' ? 'd_callbacks' : 'd_webhooks_l3'),
+      [
+        h(
+          'p',
+          { class: 'muted pad' },
+          t(purpose === 'callback' ? 'd_callback_lead' : 'd_webhook_lead'),
+        ),
+        table(rows, purpose),
+        purpose === 'webhook'
+          ? h(
+              'ul',
+              { class: 'security-list pad' },
+              ...(
+                [
+                  'd_sec_hmac',
+                  'd_sec_time',
+                  'd_sec_id',
+                  'd_sec_jws',
+                  'd_sec_rotate',
+                  'd_sec_https',
+                ] as const
+              ).map((k) => h('li', {}, t(k))),
+            )
+          : null,
+      ],
+      rows.length > 0
+        ? [
+            button(t(purpose === 'callback' ? 'd_new_callback' : 'd_new_webhook'), {
+              kind: 'secondary',
+              icon: Plus,
+              onClick: () => create(purpose),
+            }),
+          ]
+        : [],
+    );
+  };
   return [
     pageHeader({
       title: t('d_developers'),
@@ -768,7 +905,6 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
       actions: keys.actions,
     }),
     ...keys.nodes,
-    h('div', { class: 'section-actions' }, add()),
     ...(secret
       ? [
           h(
@@ -789,30 +925,8 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
           ),
         ]
       : []),
-    dataTable(
-      [
-        { label: t('d_url') },
-        { label: t('d_events') },
-        { label: t('d_state') },
-        { label: '', align: 'right' },
-      ],
-      list.data.map((w) => [
-        h('span', { class: 'mono' }, w.url),
-        h('div', { class: 'tags' }, ...w.events.map((e) => h('span', { class: 'tag mono' }, e))),
-        badge(w.status, w.status === 'active' ? 'success' : 'neutral'),
-        button(t('d_deliveries'), {
-          kind: 'ghost',
-          icon: Activity,
-          onClick: () => void showDeliveries(w),
-        }),
-      ]),
-      emptyState({
-        icon: Webhook,
-        title: t('d_no_endpoints'),
-        text: t('d_no_endpoints_hint'),
-        action: add(),
-      }),
-    ),
+    part('callback'),
+    part('webhook'),
     deliveries,
   ];
 }

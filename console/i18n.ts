@@ -869,6 +869,76 @@ const tr = {
   fe_events: 'En az bir olay seçin.',
   fe_confirm: 'Onay cümlesini aynen yazın.',
   fe_outcome: 'Bir sonuç seçin.',
+
+  // Verification layers (CONTRACTS §26)
+  layer_1: 'Katman 1 · Yüz',
+  layer_2: 'Katman 2 · Yüz ve kimlik kartı',
+  layer_3: 'Katman 3 · Belgeler ve elle onay',
+  layer_1_hint:
+    'Kamerayla canlılık kontrolü. Sonuç otomatik verilir ve geri arama adresinize bildirilir.',
+  layer_2_hint:
+    'Katman 1 ve T.C. kimlik kartının otomatik kontrolü: geçerli bir T.C. kimlik kartı mı, bilgileri tutarlı mı, yüz kartla eşleşiyor mu. Sonuç otomatik verilir ve geri arama adresinize bildirilir.',
+  layer_3_hint:
+    'Katman 2 ve seçtiğiniz e-Devlet belgeleri (karekodla kaynağında doğrulanır). İşletmecinin arka ofisi elle onaylar; sonuç webhook ile bildirilir.',
+  layer_1_short: 'Canlılık',
+  layer_2_short: 'Canlılık, kimlik kartı',
+  layer_3_short: 'Canlılık, kimlik kartı, belgeler',
+  a_layers: 'Doğrulama katmanları',
+  a_layers_hint:
+    'Planın sunduğu katmanlar ve dahil oturumlar aşıldığında her katmanda oturum başı fiyat. Dahil oturumlar önce en pahalı katmanı karşılar.',
+  a_layer_price: 'Oturum başı fiyat',
+  a_layer3_documents: 'Katman 3 belgeleri (yalnız e-Devlet)',
+  d_layer: 'Doğrulama katmanı',
+  d_layer_lead:
+    'Katman, neyin doğrulanacağını, kararı kimin vereceğini ve sonucun nasıl bildirileceğini belirler.',
+  d_layer_not_in_plan: 'Planınızda yok',
+  d_change_layer: 'Katmanı değiştir',
+  d_layer3_documents: 'İstenecek e-Devlet belgeleri',
+  d_layer3_documents_hint:
+    'Yalnız e-Devlet belgeleri seçilebilir; her birinin karekodu kaynağında doğrulanır.',
+  d_no_documents: 'Planınızda belge yok.',
+  d_decides: 'Karar',
+  d_decides_auto: 'Otomatik',
+  d_decides_operator: 'İşletmeci (elle)',
+  d_actions: 'İşlemler',
+  save: 'Kaydet',
+  fe_layer: 'Bu katman planınızda yok.',
+  fe_layers: 'En az bir katman seçin.',
+  fe_documents: 'Katman 3 için planınızdaki belgelerden en az birini seçin.',
+  fe_prices_layers_1: 'Katman 1 fiyatı geçersiz.',
+  fe_prices_layers_2: 'Katman 2 fiyatı geçersiz.',
+  fe_prices_layers_3: 'Katman 3 fiyatı geçersiz.',
+  // Callbacks and webhooks (CONTRACTS §26)
+  d_callbacks: 'Geri arama adresi · Katman 1–2',
+  d_webhooks_l3: 'Webhook · Katman 3',
+  d_callback_lead:
+    'Katman 1 ve 2 doğrulamalarının otomatik sonucu, karar verilir verilmez bu adrese gönderilir.',
+  d_webhook_lead: 'Katman 3 doğrulamaları, arka ofisin elle onayı bitince bu adrese bildirilir.',
+  d_new_callback: 'Geri arama adresi ekle',
+  d_new_webhook: 'Webhook ekle',
+  d_no_callback: 'Geri arama adresi yok',
+  d_no_webhook: 'Webhook yok',
+  d_url_hint: 'Yalnız https; sunucunuzun genel adresi.',
+  d_endpoint_any: 'Tüm katmanlar (katmanlardan önce eklendi)',
+  d_rotating: 'Eski gizli anahtar da imzalıyor',
+  d_rotate_secret: 'Gizli anahtarı yenile',
+  d_secret_rotated: 'Yeni gizli anahtar oluşturuldu. Eski anahtar 24 saat daha imzalar.',
+  d_delete_endpoint: 'Sil',
+  d_sec_hmac:
+    'Her istek X-2earl-Signature başlığında HMAC-SHA256 imzası taşır (t=zaman, v1=imza; gövde, olay kimliği ve zamanın üzerinde).',
+  d_sec_time: '5 dakikadan eski bir zaman damgasını reddedin: aynı istek tekrar oynatılamaz.',
+  d_sec_id: 'X-2earl-Delivery olay kimliğidir; gördüğünüz bir kimliği ikinci kez işlemeyin.',
+  d_sec_jws:
+    'Sonuç, gövdedeki ES256 imzalı onay belgesinde (attestation) de vardır; /.well-known/jwks.json ile, gizli anahtardan bağımsız doğrulayın.',
+  d_sec_rotate:
+    'Gizli anahtarı yenilediğinizde 24 saat boyunca iki imza gelir; ikisinden biri doğrulanırsa kabul edin.',
+  d_sec_https:
+    'Yalnız https ve genel alan adları; kimlik numarası ve görüntüler webhook ile asla gönderilmez.',
+  // Back office: e-Devlet QR
+  qr_title: 'Belgenin karekodu',
+  qr_read: 'Karekoddan okunan',
+  qr_none: 'Bu belgenin karekodu okunmamış (katmanlardan önce yüklenmiş). Barkodu PDF’ten okuyun.',
+  qr_open: 'Karekodun e-Devlet kaydını aç',
   fe_reason: 'Bir neden seçin.',
 } as const;
 type Key = keyof typeof tr;
@@ -1746,6 +1816,73 @@ const en: Record<Key, string> = {
   fe_events: 'Choose at least one event.',
   fe_confirm: 'Type the confirmation sentence exactly.',
   fe_outcome: 'Choose an outcome.',
+
+  layer_1: 'Layer 1 · Face',
+  layer_2: 'Layer 2 · Face and ID card',
+  layer_3: 'Layer 3 · Documents and manual approval',
+  layer_1_hint:
+    'A liveness check with the camera. Decided automatically and sent to your callback URL.',
+  layer_2_hint:
+    'Layer 1 and an automatic check of the Turkish ID card: is it a valid T.C. ID card, do its details agree, does the face match it. Decided automatically and sent to your callback URL.',
+  layer_3_hint:
+    'Layer 2 and the e-Devlet documents you choose (each checked at its source with its QR code). The operator’s back office approves by hand; the result comes by webhook.',
+  layer_1_short: 'Liveness',
+  layer_2_short: 'Liveness, ID card',
+  layer_3_short: 'Liveness, ID card, documents',
+  a_layers: 'Verification layers',
+  a_layers_hint:
+    'The layers the plan offers and the price per session at each once the included sessions are used. Included sessions cover the dearest layer first.',
+  a_layer_price: 'Price per session',
+  a_layer3_documents: 'Layer 3 documents (e-Devlet only)',
+  d_layer: 'Verification layer',
+  d_layer_lead: 'The layer sets what is verified, who decides and how you are told the result.',
+  d_layer_not_in_plan: 'Not in your plan',
+  d_change_layer: 'Change layer',
+  d_layer3_documents: 'e-Devlet documents to ask for',
+  d_layer3_documents_hint:
+    'Only e-Devlet documents; each is checked at its source with its QR code.',
+  d_no_documents: 'Your plan has no documents.',
+  d_decides: 'Decision',
+  d_decides_auto: 'Automatic',
+  d_decides_operator: 'Operator (manual)',
+  d_actions: 'Actions',
+  save: 'Save',
+  fe_layer: 'This layer is not in your plan.',
+  fe_layers: 'Choose at least one layer.',
+  fe_documents: 'For layer 3, choose at least one document from your plan.',
+  fe_prices_layers_1: 'Invalid layer 1 price.',
+  fe_prices_layers_2: 'Invalid layer 2 price.',
+  fe_prices_layers_3: 'Invalid layer 3 price.',
+  d_callbacks: 'Callback URL · Layers 1–2',
+  d_webhooks_l3: 'Webhook · Layer 3',
+  d_callback_lead:
+    'The automatic result of layer 1 and 2 verifications is sent here as soon as it is decided.',
+  d_webhook_lead:
+    'Layer 3 verifications are reported here once the back office has approved them by hand.',
+  d_new_callback: 'Add a callback URL',
+  d_new_webhook: 'Add a webhook',
+  d_no_callback: 'No callback URL',
+  d_no_webhook: 'No webhook',
+  d_url_hint: 'https only; a public address of your server.',
+  d_endpoint_any: 'All layers (added before layers)',
+  d_rotating: 'Old secret still signing',
+  d_rotate_secret: 'Rotate secret',
+  d_secret_rotated: 'New secret made. The old one keeps signing for 24 hours.',
+  d_delete_endpoint: 'Delete',
+  d_sec_hmac:
+    'Every request carries an HMAC-SHA256 signature in X-2earl-Signature (t=time, v1=signature over the time, the event id and the body).',
+  d_sec_time: 'Reject a timestamp older than 5 minutes, so a request cannot be replayed.',
+  d_sec_id: 'X-2earl-Delivery is the event id: never process an id you have already seen.',
+  d_sec_jws:
+    'The result is also in the ES256-signed attestation in the body: verify it with /.well-known/jwks.json, independently of the secret.',
+  d_sec_rotate:
+    'After you rotate the secret, two signatures come for 24 hours; accept the request if either verifies.',
+  d_sec_https: 'https and public names only; ID numbers and images are never sent by webhook.',
+  qr_title: 'The document’s QR code',
+  qr_read: 'Read from the QR code',
+  qr_none:
+    'No QR code was read for this document (uploaded before layers). Read the barcode on the PDF.',
+  qr_open: 'Open the QR code’s e-Devlet record',
   fe_reason: 'Choose a reason.',
 };
 const tables: Record<Lang, Record<Key, string>> = { tr, en };

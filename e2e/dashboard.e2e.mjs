@@ -68,7 +68,8 @@ await shot('d2-sessions');
 await p.goto(`${BASE}/console#/acme/workflows`);
 await p.getByRole('button', { name: 'İş akışı oluştur' }).first().click();
 await drawer().locator('input[name=name]').fill('Belgeli');
-await drawer().locator('select[name=mode]').selectOption('managed');
+// Layer 3 (CONTRACTS §26): the plan predates layers and had documents, so it offers all three.
+await drawer().locator('input[name=layer][value="3"]').check();
 await drawer().locator('input[name=doc_residence]').check();
 await shot('d3a-new-workflow');
 await drawer().locator('button[type=submit]').click();
@@ -76,19 +77,27 @@ step(`workflow create: ${await toast()}`);
 await p.waitForTimeout(300);
 step(`workflows: ${await text('tbody tr')}`);
 await p.getByRole('button', { name: 'İş akışı oluştur' }).first().click();
-await drawer().locator('select[name=mode]').selectOption('auto');
-step(`auto asks for sentence: ${await drawer().locator('input[name=confirm]').isVisible()}`);
+await drawer().locator('input[name=layer][value="1"]').check();
+step(
+  `layer 1 hides documents: ${!(await drawer().locator('input[name=doc_residence]').isVisible())}`,
+);
 await p.keyboard.press('Escape');
 await shot('d3-workflows');
 
 await p.goto(`${BASE}/console#/acme/developers`);
-await p.getByRole('button', { name: 'Uç nokta ekle' }).first().click();
-await drawer().locator('input[name=url]').fill('https://hooks.example.test/kyc');
-await drawer().locator('button[type=submit]').click();
-await toast();
-await p.waitForSelector('.alert.secret');
-step(`webhook secret shown: ${/whsec_/.test(await text('main'))}`);
-await p.keyboard.press('Escape');
+// A callback for layers 1–2 and a webhook for layer 3 (CONTRACTS §26).
+for (const [label, url] of [
+  ['Geri arama adresi ekle', 'https://hooks.example.test/kyc/result'],
+  ['Webhook ekle', 'https://hooks.example.test/kyc/confirmed'],
+]) {
+  await p.getByRole('button', { name: label }).first().click();
+  await drawer().locator('input[name=url]').fill(url);
+  await drawer().locator('button[type=submit]').click();
+  await toast();
+  await p.waitForSelector('.alert.secret');
+  step(`${label}: secret shown: ${/whsec_/.test(await text('main'))}`);
+  await p.keyboard.press('Escape');
+}
 // An API key (login's ServiceAccounts, CCR-16): the owner signed in with a second factor.
 await p.getByRole('button', { name: 'API anahtarı oluştur' }).first().click();
 await drawer().locator('input[name=name]').fill('Sunucu');
@@ -139,8 +148,9 @@ const expected = [
   'sessions rows: 4',
   'sessions show subject_ref: false',
   'workflow create: Oluşturuldu',
-  'auto asks for sentence: true',
-  'webhook secret shown: true',
+  'layer 1 hides documents: true',
+  'Geri arama adresi ekle: secret shown: true',
+  'Webhook ekle: secret shown: true',
   'api key secret shown: true',
   'api keys: 1',
   'decline without reason: Bir neden seçin.',

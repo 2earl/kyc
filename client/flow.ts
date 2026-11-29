@@ -5,7 +5,7 @@ import type {
   ReasonCode,
 } from '../src/contracts';
 import { ApiError, type Bytes, type CaptureApi, type LaterApi } from './api';
-import { CONSENT_VERSION, NOTICE_VERSION, type Locale } from './i18n';
+import { NOTICE_VERSION, consentVersion, type Locale } from './i18n';
 import {
   CameraError,
   Cannot,
@@ -29,6 +29,7 @@ export type FinalState =
   | 'incomplete';
 
 export type CameraProblem = 'denied' | 'none' | 'busy' | 'insecure';
+export type CardHint = 'not_id_card' | 'glare' | 'blur' | 'cropped' | 'dark' | 'unreadable';
 export type CardSide = 'front' | 'back';
 
 export interface SessionInfo {
@@ -36,6 +37,8 @@ export interface SessionInfo {
   locale: Locale;
   /** The company's display name, shown so the person knows who is asking. */
   tenant: string | null;
+  /** What the company's workflow verifies (CONTRACTS §26): 1 face, 2 + card, 3 + documents. */
+  layer: 1 | 2 | 3;
 }
 
 export interface Ui {
@@ -73,6 +76,10 @@ export interface Ui {
    */
   cardPhoto(side: CardSide, take: () => Promise<Bytes>, facing: Facing): Promise<Bytes>;
   working(): void;
+  /** The server is reading the card (layer 2 and 3: several seconds). */
+  reading(): void;
+  /** The card must be photographed again, and why. */
+  cardProblem(hint: CardHint): void;
   /** Asks for one e-Devlet PDF. Resolves with the file, or null when the person skips it. */
   documentStep(offer: DocumentOffer, index: number, total: number): Promise<DocumentPick | null>;
   documentProblem(kind: PdfProblem): void;
@@ -95,8 +102,10 @@ export interface DocumentPick {
   pdf: Bytes;
   /** Version id of the separate consent, for a sensitive document; null otherwise. */
   consent: string | null;
+  /** The text of the e-Devlet QR code on the PDF, read in the browser (CONTRACTS §26). */
+  qr: string;
 }
-export type PdfProblem = 'too_big' | 'not_pdf' | 'rejected';
+export type PdfProblem = 'too_big' | 'not_pdf' | 'rejected' | 'no_qr';
 
 export const PDF_MAX_BYTES = 650 * 1024;
 const PDF_MAGIC = [0x25, 0x50, 0x44, 0x46, 0x2d]; // %PDF-
@@ -133,12 +142,13 @@ export async function runCapture(
   vision.preload();
   try {
     await api.open(link, turnstile);
-    ui.context(await sessionInfo(api));
+    const info = await sessionInfo(api);
+    ui.context(info);
     const accepted = await ui.consent();
     await api.json('POST', '/c/v1/consent', {
       accepted,
       notice_version: NOTICE_VERSION,
-      consent_version: CONSENT_VERSION,
+      consent_version: consentVersion(info.layer),
     });
     if (!accepted) return ui.finish('declined', null);
 
@@ -146,7 +156,9 @@ export async function runCapture(
     if (cameraOk) await api.json('POST', '/c/v1/device', vision.signals());
 
     let state = await liveness(api, vision, ui, cameraOk);
-    if (state === 'document') state = await document(api, vision, ui, cameraOk);
+    if (state === 'document')
+      state =
+        info.layer === 1 ? await faceOnly(api, vision) : await document(api, vision, ui, cameraOk);
     vision.stop();
     return end(api, ui, state);
   } catch (e) {
@@ -207,17 +219,18 @@ async function report(api: CaptureApi, where: string, e: unknown): Promise<void>
 /** The company's language and name. A failure here is not worth stopping for. */
 async function sessionInfo(api: CaptureApi): Promise<SessionInfo> {
   try {
-    const s = await api.json<{ locale?: string; tenant_name?: string | null }>(
+    const s = await api.json<{ locale?: string; tenant_name?: string | null; layer?: number }>(
       'GET',
       '/c/v1/session',
     );
     return {
       locale: s.locale === 'en' ? 'en' : 'tr',
       tenant: typeof s.tenant_name === 'string' && s.tenant_name.trim() ? s.tenant_name : null,
+      layer: s.layer === 1 || s.layer === 3 ? s.layer : 2,
     };
   } catch (e) {
     if (e instanceof ApiError && e.status === 410) throw e;
-    return { locale: 'tr', tenant: null };
+    return { locale: 'tr', tenant: null, layer: 2 };
   }
 }
 
@@ -405,11 +418,22 @@ async function document(
   return remember(api, done).state;
 }
 
+/** Layer 1: the face check is all; the server decides now. */
+async function faceOnly(api: CaptureApi, vision: Vision): Promise<string> {
+  vision.stop();
+  const done = await api.json<Finished>('POST', '/c/v1/complete', {});
+  return remember(api, done).state;
+}
+
+type ReadAnswer =
+  | { status: 'accepted' | 'unavailable' }
+  | { status: 'retry'; hint: CardHint; attempts_left: number }
+  | { status: 'failed'; reason: string; state?: string; return_url?: string | null };
+
 /**
- * Without a card reader (none is installed yet, docs/STATUS.md) the person photographs both
- * sides and a reviewer reads them: the session takes the "cannot" route to review, with the
- * card images in the evidence. The documents step still comes first, so nothing is asked later
- * that could have been asked now.
+ * Layers 2 and 3 (CONTRACTS §26): the person photographs both sides, the server reads and checks
+ * them, and asks for new photos when it could not read them. Then the documents (layer 3), then
+ * the decision. "I can't do this" on the card goes on without it, to a person.
  */
 async function photographCard(
   api: CaptureApi,
@@ -417,34 +441,59 @@ async function photographCard(
   ui: Ui,
   cameraOk: boolean,
 ): Promise<string> {
+  let skipped = !cameraOk;
   if (cameraOk) {
     try {
       const facing = await vision.useCamera('environment');
-      for (const side of ['front', 'back'] as const) {
-        for (let attempt = 0; ; attempt++) {
-          const photo = await ui.cardPhoto(side, () => vision.still(CARD_MAX_BYTES), facing);
-          ui.working();
-          try {
-            await api.putImage(`doc_${side}`, photo);
-            break;
-          } catch (e) {
-            // Too large or not an image: take it again; anything else is not the person's to fix.
-            if (attempt < 3 && e instanceof ApiError && [413, 422].includes(e.status)) {
-              ui.retry(null);
-              continue;
+      for (let round = 0; round < 8; round++) {
+        const ids: Partial<Record<CardSide, string>> = {};
+        for (const side of ['front', 'back'] as const) {
+          for (let attempt = 0; ; attempt++) {
+            const photo = await ui.cardPhoto(side, () => vision.still(CARD_MAX_BYTES), facing);
+            ui.working();
+            try {
+              ids[side] = (await api.putImage(`doc_${side}`, photo)).evidence_id;
+              break;
+            } catch (e) {
+              // Too large or not an image: take it again; anything else is not the person's to fix.
+              if (attempt < 3 && e instanceof ApiError && [413, 422].includes(e.status)) {
+                ui.retry(null);
+                continue;
+              }
+              throw e;
             }
-            throw e;
           }
         }
+        ui.reading();
+        const r = remember(
+          api,
+          await api.json<ReadAnswer & { return_url?: string | null }>(
+            'POST',
+            '/c/v1/document/read',
+            {
+              front_evidence_id: ids.front,
+              back_evidence_id: ids.back,
+            },
+          ),
+        );
+        if (r.status === 'failed') {
+          vision.stop();
+          return r.state ?? 'declined';
+        }
+        if (r.status !== 'retry') break;
+        ui.cardProblem(r.hint);
       }
     } catch (e) {
       if (e instanceof ApiError) throw e;
+      skipped = true;
       if (!(e instanceof Cannot)) await report(api, 'card', e);
     }
   }
   vision.stop();
   await documents(api, ui);
-  return (await cannot(api)).state;
+  if (skipped) return (await cannot(api)).state;
+  const done = await api.json<Finished>('POST', '/c/v1/complete', {});
+  return remember(api, done).state;
 }
 
 /**
@@ -453,14 +502,14 @@ async function photographCard(
  */
 interface DocumentPort {
   list(): Promise<{ data?: (DocumentOffer & { uploaded: boolean })[] }>;
-  putPdf(type: string, pdf: Bytes, consent: string | null): Promise<unknown>;
+  putPdf(type: string, pdf: Bytes, consent: string | null, qr: string): Promise<unknown>;
 }
 
 async function documents(api: CaptureApi, ui: Ui): Promise<void> {
   await askForDocuments(
     {
       list: () => api.json('GET', '/c/v1/documents'),
-      putPdf: (type, pdf, consent) => api.putPdf(type, pdf, consent),
+      putPdf: (type, pdf, consent, qr) => api.putPdf(type, pdf, consent, qr),
     },
     ui,
   );
@@ -479,7 +528,7 @@ async function askForDocuments(api: DocumentPort, ui: Ui): Promise<void> {
         continue;
       }
       try {
-        await api.putPdf(offer.code, pick.pdf, pick.consent);
+        await api.putPdf(offer.code, pick.pdf, pick.consent, pick.qr);
         break;
       } catch (e) {
         // A refusal of this file is the person's to fix; anything else is not.
@@ -489,7 +538,9 @@ async function askForDocuments(api: DocumentPort, ui: Ui): Promise<void> {
               ? 'too_big'
               : e.code === 'not_a_pdf'
                 ? 'not_pdf'
-                : 'rejected',
+                : e.code === 'qr_missing'
+                  ? 'no_qr'
+                  : 'rejected',
           );
           continue;
         }
@@ -508,7 +559,7 @@ export async function runLater(api: LaterApi, ui: Ui): Promise<void> {
     await askForDocuments(
       {
         list: () => api.list(),
-        putPdf: (type, pdf, consent) => api.putPdf(type, pdf, consent),
+        putPdf: (type, pdf, consent, qr) => api.putPdf(type, pdf, consent, qr),
       },
       ui,
     );

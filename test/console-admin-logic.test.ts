@@ -174,4 +174,43 @@ describe('admin forms', () => {
     expect(planFromFields({ ...f, modes: [] })).toEqual({ ok: false, error: 'review_modes' });
     expect(planFromFields({ ...f, maxOpen: '0' })).toEqual({ ok: false, error: 'max_open_tasks' });
   });
+
+  it('builds a plan by layers, with a price per layer (CONTRACTS §26)', () => {
+    const f = {
+      code: 'layered',
+      name: 'Katmanlı',
+      fee: '0',
+      included: '10',
+      modes: [],
+      documents: ['residence'],
+      sensitive: false,
+      slaHours: '8',
+      seats: '5',
+      maxOpen: '',
+      sessionPrice: '',
+      reviewPrice: '',
+      documentPrices: { residence: '1,50' },
+      layers: [1, 2, 3],
+      layerPrices: { 1: '0,20', 2: '0,50', 3: '4,00' },
+    };
+    const made = planFromFields(f);
+    if (!made.ok) throw new Error(made.error);
+    const features = parseFeatures(made.body.features);
+    if (typeof features === 'string') throw new Error(features);
+    expect(features.layers).toEqual([1, 2, 3]);
+    expect(features.review_modes).toEqual(['auto', 'tenant', 'managed']);
+    expect(parsePrices(made.body.prices, features)).toEqual({
+      session: 20,
+      managed_review: 0,
+      documents: { residence: 150 },
+      layers: { 1: 20, 2: 50, 3: 400 },
+    });
+    // A price for every layer offered; documents only with layer 3.
+    expect(planFromFields({ ...f, layerPrices: { 1: '0,20', 2: '0,50' } })).toEqual({
+      ok: false,
+      error: 'prices.layers.3',
+    });
+    expect(planFromFields({ ...f, layers: [1, 2] })).toEqual({ ok: false, error: 'documents' });
+    expect(planFromFields({ ...f, layers: [] })).toEqual({ ok: false, error: 'layers' });
+  });
 });

@@ -31,6 +31,9 @@ const ITEM_TR: Record<string, string> = {
   plan_fee: 'Aylık plan ücreti',
   sessions_included: 'Plana dahil doğrulama oturumu',
   session_overage: 'Ek doğrulama oturumu',
+  'session_overage:layer1': 'Ek doğrulama oturumu, katman 1 (yüz)',
+  'session_overage:layer2': 'Ek doğrulama oturumu, katman 2 (yüz ve kimlik kartı)',
+  'session_overage:layer3': 'Ek doğrulama oturumu, katman 3 (belgeler ve elle onay)',
   managed_review: 'İşletmeci incelemesi',
 };
 export function itemLabel(item: string, documentNames: Record<string, string>): string {

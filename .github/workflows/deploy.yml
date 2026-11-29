@@ -88,6 +88,30 @@ jobs:
           MASTER_KEY: ${{ secrets.MASTER_KEY }}
           TURNSTILE_SECRET: ${{ env.TURNSTILE_SECRET }}
 
+      # The ID card reader of layers 2 and 3 (CONTRACTS §26). Optional: without the secret the
+      # reader is off and every card goes to a person. Set it in this repository's `production`
+      # environment; it is pushed to the Worker on every deploy, so a rotation is one re-run.
+      - name: Card reader key
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -z "$ANTHROPIC_API_KEY" ]; then
+            echo "::warning::ANTHROPIC_API_KEY is not set: the card reader stays off (cards go to a person)."
+            exit 0
+          fi
+          # The key and the model the reader uses must answer before the key goes to the Worker.
+          code=$(curl -sS -o /tmp/claude.json -w '%{http_code}' https://api.anthropic.com/v1/messages \
+            -H "x-api-key: $ANTHROPIC_API_KEY" -H 'anthropic-version: 2023-06-01' \
+            -H 'content-type: application/json' \
+            -d '{"model":"claude-sonnet-5-5","max_tokens":1,"messages":[{"role":"user","content":"ok"}]}')
+          if [ "$code" != "200" ]; then
+            echo "::error::Card reader check failed: HTTP $code $(jq -r '.error.type // empty' /tmp/claude.json)"
+            exit 1
+          fi
+          echo "Card reader key and model answer."
+          printf '%s' "$ANTHROPIC_API_KEY" | pnpm exec wrangler secret put ANTHROPIC_API_KEY
+
       # GitHub's runners are datacenter addresses that Cloudflare sometimes challenges before the
       # request reaches the Worker. That is reported as a warning, not as a failure.
       - name: Smoke test

@@ -78,6 +78,7 @@ later.put('/documents/:type', async (c) => {
     type: c.req.param('type'),
     contentType: c.req.header('content-type') ?? null,
     consent: c.req.header('x-document-consent') ?? null,
+    qr: c.req.header('x-document-qr') ?? null,
     body,
     stateOk: true,
   });

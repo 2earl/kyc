@@ -53,6 +53,7 @@ export type AuditAction =
   | 'workflow.created'
   | 'workflow.updated'
   | 'webhook.created'
+  | 'webhook.secret_rotated'
   | 'webhook.deleted'
   | 'tenant.activated'
   | 'tenant.suspended'

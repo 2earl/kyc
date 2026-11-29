@@ -20,6 +20,7 @@ import { PAYPAL_CURRENCIES, WEBHOOK_EVENTS, checkPayPal, paypalCreds } from '../
 import { requireStaff } from '../auth/staff';
 import { orgPeople, orgs } from '../authz';
 import {
+  featuresOf,
   parseFeatures,
   parsePrices,
   periodBounds,
@@ -207,7 +208,7 @@ const planView = (p: PlanRow) => ({
   ...p,
   public: p.public === 1,
   prices: JSON.parse(p.prices) as unknown,
-  features: JSON.parse(p.features) as unknown,
+  features: featuresOf(JSON.parse(p.features)),
 });
 const PLAN_COLS =
   'id, code, version, name, currency, monthly_fee_minor, included_sessions, prices, features, status, public, description';
@@ -873,9 +874,10 @@ admin.put('/document-types/:code', requireStaff('kyc:operator.settings'), async 
   const b = await body(c);
   const nameTr = text(b.name_tr, 'name_tr', 120, true);
   const nameEn = text(b.name_en, 'name_en', 120, true);
-  const url = text(b.source_url, 'source_url', 300);
-  // Instructions may only point at e-Devlet itself.
-  if (url !== null && !/^https:\/\/(www\.)?turkiye\.gov\.tr\//.test(url))
+  // Only e-Devlet documents (owner, 2026-11-29): each has its page there and a QR code that
+  // checks it at the source, so the page is required.
+  const url = text(b.source_url, 'source_url', 300, true);
+  if (url === null || !/^https:\/\/(www\.)?turkiye\.gov\.tr\//.test(url))
     throw new ApiError(422, 'invalid_field', 'source_url');
   const age = b.max_age_days ?? 30;
   if (typeof age !== 'number' || !Number.isInteger(age) || age < 1 || age > 365)

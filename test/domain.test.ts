@@ -591,6 +591,6 @@ describe('decision (WP-12 AC1, AC2)', () => {
     expect(al2).toMatchObject({ decision: 'approved', assurance_level: 'AL2' });
   });
   it('every reason code has a class', () => {
-    expect(Object.keys(REASON_CLASS).length).toBe(31);
+    expect(Object.keys(REASON_CLASS).length).toBe(34);
   });
 });

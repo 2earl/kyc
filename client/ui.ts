@@ -35,6 +35,7 @@ import type { Bytes } from './api';
 import {
   Cannot,
   type CameraProblem,
+  type CardHint,
   type CardSide,
   type DocumentOffer,
   type DocumentPick,
@@ -45,6 +46,7 @@ import {
   checkPdf,
 } from './flow';
 import { DOC_CONSENT_VERSION, fill, locales, type Locale, type Strings } from './i18n';
+import { readPdfQr } from './qr';
 import type { FaceTick, Facing } from './vision';
 
 type Child = Node | string | null | undefined | false;
@@ -111,7 +113,7 @@ function storeLocale(l: Locale) {
 }
 
 type Phase = 'consent' | 'face' | 'card' | 'docs' | null;
-const PHASES: Exclude<Phase, null>[] = ['consent', 'face', 'card', 'docs'];
+const ALL_PHASES: Exclude<Phase, null>[] = ['consent', 'face', 'card', 'docs'];
 
 interface Stage {
   root: HTMLElement;
@@ -128,6 +130,11 @@ interface Stage {
 export class DomUi implements Ui {
   private t: Strings;
   private tenant: string | null = null;
+  /** What this session verifies (CONTRACTS §26); the step bar and the welcome screen follow it. */
+  private layer: 1 | 2 | 3 = 2;
+  private get phases(): Exclude<Phase, null>[] {
+    return ALL_PHASES.slice(0, this.layer + 1);
+  }
   private phase: Phase = null;
   private builder: (() => Child[]) | null = null;
   private readonly screenEl: HTMLElement;
@@ -205,9 +212,10 @@ export class DomUi implements Ui {
   private drawSteps() {
     this.stepsEl.hidden = this.phase === null || this.later;
     if (this.stepsEl.hidden) return;
-    const at = PHASES.indexOf(this.phase ?? 'consent');
+    const phases = this.phases;
+    const at = phases.indexOf(this.phase ?? 'consent');
     const list = h('ol', {});
-    PHASES.forEach((p, i) => {
+    phases.forEach((p, i) => {
       const state = i < at ? 'done' : i === at ? 'now' : 'todo';
       list.append(
         h(
@@ -218,7 +226,7 @@ export class DomUi implements Ui {
         ),
       );
     });
-    this.stepsEl.setAttribute('aria-label', fill(this.t.stepOf, { i: at + 1, n: PHASES.length }));
+    this.stepsEl.setAttribute('aria-label', fill(this.t.stepOf, { i: at + 1, n: phases.length }));
     this.stepsEl.replaceChildren(list);
   }
 
@@ -353,6 +361,7 @@ export class DomUi implements Ui {
 
   context(info: SessionInfo): void {
     this.tenant = info.tenant;
+    this.layer = info.layer;
     const chosen = storedLocale() ?? info.locale;
     if (chosen !== this.locale) this.setLocale(chosen);
     this.chrome();
@@ -399,8 +408,8 @@ export class DomUi implements Ui {
               'ol',
               { class: 'plan' },
               plan(ScanFace, t.planFace, t.planFaceText),
-              plan(IdCard, t.planCard, t.planCardText),
-              plan(FileText, t.planDocs, t.planDocsText),
+              this.layer >= 2 ? plan(IdCard, t.planCard, t.planCardText) : null,
+              this.layer === 3 ? plan(FileText, t.planDocs, t.planDocsText) : null,
             ),
           ),
           h(
@@ -410,7 +419,7 @@ export class DomUi implements Ui {
             h(
               'ul',
               { class: 'tips' },
-              tip(IdCard, t.readyCard),
+              this.layer >= 2 ? tip(IdCard, t.readyCard) : null,
               tip(Sun, t.readyLight),
               tip(Glasses, t.readyFace),
             ),
@@ -420,7 +429,12 @@ export class DomUi implements Ui {
             { class: 'card consent' },
             h('h2', {}, t.privacyTitle),
             this.draftNote(t.noticeDraft),
-            h('label', { class: 'check', for: 'consent' }, box, h('span', {}, t.consent)),
+            h(
+              'label',
+              { class: 'check', for: 'consent' },
+              box,
+              h('span', {}, this.layer === 1 ? t.consentFace : t.consent),
+            ),
             msg,
           ),
           h(
@@ -597,7 +611,7 @@ export class DomUi implements Ui {
           // Never mirrored: the card's text must read the right way round.
           this.stageFor('card', false),
           failed ? this.callout('alert', t().photoFailed) : null,
-          retryNote ? this.callout('wait', t().cardRetry) : null,
+          retryNote ? this.callout(retryNote.kind, retryNote.text) : null,
           h(
             'div',
             { class: 'actions' },
@@ -652,12 +666,27 @@ export class DomUi implements Ui {
     this.show(this.phase, () => [h('div', { class: 'center' }, this.spinner(this.t.working))]);
   }
 
+  reading(): void {
+    this.show('card', () => [
+      h('div', { class: 'illus' }, icon(IdCard, 40)),
+      this.head(this.t.readingTitle, this.t.readingText),
+      this.spinner(this.t.reading),
+    ]);
+  }
+
+  cardProblem(hint: CardHint): void {
+    this.notice = { text: this.t.cardProblem[hint], kind: 'wait' };
+  }
+
   documentStep(offer: DocumentOffer, index: number, total: number): Promise<DocumentPick | null> {
     return new Promise((resolve) => {
       let chosen: File | null = null;
       let ticked = false;
       let problem: string | null = this.docProblem;
       this.docProblem = null;
+      // The chosen PDF, once checked: its bytes and its e-Devlet QR code (CONTRACTS §26).
+      let ready: { pdf: Bytes; qr: string } | null = null;
+      let checking = false;
       this.show('docs', () => {
         const t = this.t;
         const name = this.locale === 'en' ? offer.name_en : offer.name_tr;
@@ -677,8 +706,8 @@ export class DomUi implements Ui {
         const msg = h('p', { class: 'field-msg', role: 'alert' }, problem ?? '');
         let consent: HTMLInputElement | null = null;
         const go = this.button(t.docUpload, 'action', () => {
-          if (!chosen) {
-            msg.textContent = t.docPick;
+          if (!chosen || !ready) {
+            msg.textContent = checking ? t.docQrReading : t.docPick;
             return;
           }
           if (consent && !consent.checked) {
@@ -686,21 +715,36 @@ export class DomUi implements Ui {
             consent.focus();
             return;
           }
-          void chosen.arrayBuffer().then((buf) => {
-            const pdf = new Uint8Array(buf);
-            const bad = checkPdf(pdf);
-            if (bad !== 'ok') {
-              problem = bad === 'too_big' ? t.docTooBig : t.docNotPdf;
-              msg.textContent = problem;
-              return;
-            }
-            resolve({ pdf, consent: offer.sensitive ? DOC_CONSENT_VERSION : null });
-          });
+          resolve({ ...ready, consent: offer.sensitive ? DOC_CONSENT_VERSION : null });
         });
         file.addEventListener('change', () => {
           chosen = file.files?.[0] ?? null;
           problem = null;
+          ready = null;
+          if (!chosen) return this.redraw();
+          checking = true;
           this.redraw();
+          const picked = chosen;
+          void picked
+            .arrayBuffer()
+            .then(async (buf) => {
+              const pdf = new Uint8Array(buf);
+              const bad = checkPdf(pdf);
+              if (bad !== 'ok') {
+                problem = bad === 'too_big' ? t.docTooBig : t.docNotPdf;
+                return;
+              }
+              // An e-Devlet document has a QR code that checks it at the source; without one
+              // this is not the document asked for.
+              const qr = await readPdfQr(pdf).catch(() => null);
+              if (!qr) problem = t.docNoQr;
+              else ready = { pdf, qr };
+            })
+            .finally(() => {
+              if (chosen !== picked) return;
+              checking = false;
+              this.redraw();
+            });
         });
         const nodes: Child[] = [
           this.head(
@@ -748,6 +792,8 @@ export class DomUi implements Ui {
         nodes.push(
           file,
           pickLabel,
+          checking ? this.spinner(t.docQrReading) : null,
+          ready ? this.callout('good', t.docQrOk) : null,
           msg,
           h(
             'div',
@@ -767,11 +813,13 @@ export class DomUi implements Ui {
   documentProblem(kind: PdfProblem): void {
     // The flow asks for the same document again next; that screen shows the reason.
     this.docProblem =
-      kind === 'too_big'
-        ? this.t.docTooBig
-        : kind === 'not_pdf'
-          ? this.t.docNotPdf
-          : this.t.docRejected;
+      kind === 'no_qr'
+        ? this.t.docNoQr
+        : kind === 'too_big'
+          ? this.t.docTooBig
+          : kind === 'not_pdf'
+            ? this.t.docNotPdf
+            : this.t.docRejected;
   }
 
   finish(state: FinalState, returnUrl: string | null, documentsUrl?: string | null): void {

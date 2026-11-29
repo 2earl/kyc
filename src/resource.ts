@@ -25,6 +25,8 @@ export interface SessionRow {
   created_at: number;
   expires_at: number;
   completed_at: number | null;
+  /** From the workflow (CONTRACTS §26); null for a workflow deleted since. */
+  layer: 1 | 2 | 3 | null;
 }
 
 export interface CheckRow {
@@ -38,7 +40,7 @@ export interface CheckRow {
 }
 
 export const SESSION_COLUMNS =
-  'id, tenant_id, workflow_id, mode, subject_ref, state, locale, metadata, decision, assurance_level, reviewed, attestation, created_at, expires_at, completed_at';
+  'id, tenant_id, workflow_id, mode, subject_ref, state, locale, metadata, decision, assurance_level, reviewed, attestation, created_at, expires_at, completed_at, (SELECT layer FROM workflows w WHERE w.id = sessions.workflow_id) AS layer';
 
 export function toCheck(r: CheckRow): Check {
   return {
@@ -59,6 +61,7 @@ export function toResource(r: SessionRow, checks: CheckRow[], url?: string): Ses
     mode: r.mode,
     state: r.state,
     workflow_id: r.workflow_id,
+    layer: r.layer ?? 2,
     subject_ref: r.subject_ref,
     locale: r.locale,
     ...(url === undefined ? {} : { url }),

@@ -35,6 +35,9 @@ export const REASON_CLASS: Readonly<Record<ReasonCode, ReasonClass>> = {
   SUPP_DOC_PENDING: 'R',
   SUPP_DOC_MISSING: 'R',
   SUPP_DOC_REJECTED: 'H',
+  DOC_SUSPICIOUS: 'R',
+  AUTHENTICITY_VISUAL_ONLY: 'I',
+  CARD_READER_UNAVAILABLE: 'R',
 };
 
 export const isHard = (r: ReasonCode) => REASON_CLASS[r] === 'H';

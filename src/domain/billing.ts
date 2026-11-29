@@ -1,4 +1,5 @@
 import type { AssuranceLevel } from '../contracts';
+import { type Layer, LAYERS, isLayer, legacyLayers } from './layers';
 
 /** Plans, entitlements and statements (docs/ADMIN.md §7). Pure: no platform, clock or I/O. */
 export type ReviewMode = 'auto' | 'tenant' | 'managed';
@@ -16,12 +17,17 @@ export interface PlanFeatures {
   seats: number;
   /** Open back-office tasks this customer may have at once; null: only the operator's limit. */
   max_open_tasks: number | null;
+  /** Verification layers the plan offers (CONTRACTS §26). */
+  layers: Layer[];
 }
 /** Minor units (kuruş) per unit. */
 export interface PlanPrices {
+  /** A session beyond the included ones, when the plan has no price for its layer. */
   session: number;
   managed_review: number;
   documents: Record<string, number>;
+  /** A session beyond the included ones, by layer (CONTRACTS §26). */
+  layers?: Partial<Record<Layer, number>>;
 }
 
 const isObj = (v: unknown): v is Record<string, unknown> =>
@@ -57,6 +63,15 @@ export function parseFeatures(v: unknown): PlanFeatures | string {
     (typeof maxOpen !== 'number' || !Number.isInteger(maxOpen) || maxOpen < 1 || maxOpen > 100_000)
   )
     return 'features.max_open_tasks';
+  let layers: Layer[];
+  if (v.layers === undefined) layers = legacyLayers(docs as string[], modes as string[]);
+  else {
+    const l = v.layers;
+    if (!Array.isArray(l) || l.length === 0 || !l.every(isLayer)) return 'features.layers';
+    layers = LAYERS.filter((x) => l.includes(x));
+  }
+  // Layer 3 is where documents and the operator's review live; a plan without it has neither.
+  if (!layers.includes(3) && (docs as string[]).length > 0) return 'features.layers';
   return {
     max_level: v.max_level as AssuranceLevel,
     review_modes: [...new Set(modes as ReviewMode[])],
@@ -65,6 +80,20 @@ export function parseFeatures(v: unknown): PlanFeatures | string {
     sla_hours: sla,
     seats,
     max_open_tasks: maxOpen,
+    layers,
+  };
+}
+
+/** Stored features, read back: always with `layers`, also for a plan stored before layers. */
+export function featuresOf(raw: unknown): PlanFeatures {
+  const parsed = parseFeatures(raw);
+  if (typeof parsed !== 'string') return parsed;
+  const f = (isObj(raw) ? raw : {}) as Partial<PlanFeatures>;
+  return {
+    ...(f as PlanFeatures),
+    layers: Array.isArray(f.layers)
+      ? f.layers.filter(isLayer)
+      : legacyLayers(f.documents ?? [], f.review_modes ?? []),
   };
 }
 
@@ -84,16 +113,36 @@ export function parsePrices(v: unknown, features: PlanFeatures): PlanPrices | st
     if (!money(p)) return `prices.documents.${code}`;
     out[code] = p;
   }
-  return { session: v.session, managed_review: managed, documents: out };
+  const lp = v.layers ?? {};
+  if (!isObj(lp)) return 'prices.layers';
+  const layers: Partial<Record<Layer, number>> = {};
+  for (const [k, p] of Object.entries(lp)) {
+    const n = Number(k);
+    if (!isLayer(n) || !features.layers.includes(n)) return `prices.layers.${k}`;
+    if (!money(p)) return `prices.layers.${k}`;
+    layers[n] = p;
+  }
+  return {
+    session: v.session,
+    managed_review: managed,
+    documents: out,
+    ...(Object.keys(layers).length > 0 ? { layers } : {}),
+  };
 }
+
+/** What one session over the included ones costs at this layer. */
+export const layerPrice = (prices: PlanPrices, layer: Layer): number =>
+  prices.layers?.[layer] ?? prices.session;
 
 export interface WorkflowAsk {
   required_level: AssuranceLevel;
   review_mode: ReviewMode;
   documents: readonly string[];
+  layer?: Layer;
 }
 /** The first thing the workflow asks for that the plan lacks, or null. */
 export function notInPlan(f: PlanFeatures, w: WorkflowAsk): string | null {
+  if (w.layer !== undefined && !f.layers.includes(w.layer)) return 'layer';
   if (LEVELS.indexOf(w.required_level) > LEVELS.indexOf(f.max_level)) return 'required_level';
   if (!f.review_modes.includes(w.review_mode)) return 'review_mode';
   const missing = w.documents.find((d) => !f.documents.includes(d));
@@ -104,6 +153,8 @@ export interface Usage {
   sessions: number;
   managed_reviews: number;
   documents: Record<string, number>;
+  /** Completed sessions by layer; sessions from before layers count under none. */
+  layers?: Partial<Record<Layer, number>>;
 }
 export interface StatementLine {
   item: string;
@@ -121,7 +172,7 @@ export function statementLines(
   const raw: [string, number, number][] = [
     ['plan_fee', 1, plan.monthly_fee_minor],
     ['sessions_included', Math.min(usage.sessions, plan.included_sessions), 0],
-    ['session_overage', Math.max(0, usage.sessions - plan.included_sessions), plan.prices.session],
+    ...overage(plan, usage),
     ['managed_review', usage.managed_reviews, plan.prices.managed_review],
     ...Object.entries(usage.documents)
       .sort(([a], [b]) => a.localeCompare(b))
@@ -144,6 +195,39 @@ export function statementLines(
     total_minor: lines.reduce((a, l) => a + l.amount_minor, 0),
     list_total_minor: lines.reduce((a, l) => a + l.quantity * l.unit_minor, 0),
   };
+}
+
+/**
+ * Sessions beyond the included ones, priced by layer. The included sessions cover the dearest
+ * layers first, so a customer never pays a layer price for a session the plan already covers
+ * while a cheaper one is billed. Sessions from before layers are billed at the plain price.
+ */
+function overage(
+  plan: { included_sessions: number; prices: PlanPrices },
+  usage: Usage,
+): [string, number, number][] {
+  const byLayer = usage.layers ?? {};
+  const layered = LAYERS.reduce((a, l) => a + (byLayer[l] ?? 0), 0);
+  const groups: { item: string; n: number; price: number }[] = [
+    ...LAYERS.map((l) => ({
+      item: `session_overage:layer${l}`,
+      n: byLayer[l] ?? 0,
+      price: layerPrice(plan.prices, l),
+    })),
+    {
+      item: 'session_overage',
+      n: Math.max(0, usage.sessions - layered),
+      price: plan.prices.session,
+    },
+  ].sort((a, b) => b.price - a.price);
+  let covered = plan.included_sessions;
+  const out: [string, number, number][] = [];
+  for (const g of groups) {
+    const free = Math.min(covered, g.n);
+    covered -= free;
+    if (g.n - free > 0) out.push([g.item, g.n - free, g.price]);
+  }
+  return out;
 }
 
 /** Billing months follow Istanbul time, which is UTC+3 all year (no daylight saving since 2016). */

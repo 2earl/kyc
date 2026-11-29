@@ -177,6 +177,9 @@ Reason codes (stable strings; H = hard decline, R = review, I = informational):
 | `SUPP_DOC_PENDING` | R | A supplementary document awaits the back office (ADMIN §6) |
 | `SUPP_DOC_MISSING` | R | A required supplementary document is absent or unusable |
 | `SUPP_DOC_REJECTED` | H | The back office found a supplementary document not genuine or not the person's |
+| `DOC_SUSPICIOUS` | R | The card looks photographed from a screen, printed, or altered (§26) |
+| `AUTHENTICITY_VISUAL_ONLY` | I | The card was looked at by the card reader only; no chip or forgery analysis (§26) |
+| `CARD_READER_UNAVAILABLE` | R | The server could not read the card; a person reads it (§26) |
 
 ## 5. Document: T.C. Kimlik Kartı (`tr_id_card`)
 
@@ -740,3 +743,59 @@ entrypoint. KYC uses it through the binding `SA` (props `{ service: 'kyc' }`).
 - `GET /docs` (TR default, `?lang=en`) and `GET /openapi.json` (OpenAPI 3.1, CORS `*`): public,
   server-rendered, no script, the front page's CSP. They describe §7 as it is; they add nothing
   to it.
+
+## 26. Verification layers (CCR-18, 2026-11-29)
+
+Owner request: a customer buys verification by layer, each plan offers layers and may price each
+one, and a workflow asks for exactly one layer. Pure rules: `src/domain/layers.ts`.
+
+| Layer | What the person does | Who decides | Event goes to |
+| --- | --- | --- | --- |
+| 1 | Consent, live face challenges | Server, automatically | callback |
+| 2 | Layer 1 + both sides of the T.C. ID card | Server, automatically | callback |
+| 3 | Layer 2 + the e-Devlet documents the workflow asks for | The operator's back office | webhook |
+
+- **Workflows.** `workflows.layer` (1–3, migration 0013). `POST/PATCH` workflows take `layer`;
+  the layer sets `review_policy`/`review_mode` (1–2: `auto`/`tenant`, exceptions go to the
+  customer's own review queue; 3: `always`/`managed`). Layer 3 needs at least one document,
+  layers 1–2 none (`422 invalid_field` `documents`). Existing workflows were migrated: those with
+  documents or managed review became 3, the rest 2. A layer the plan does not offer is
+  `403 not_in_plan`.
+- **Documents.** Only catalogue documents with an e-Devlet page (`document_types.source_url` on
+  `https://www.turkiye.gov.tr/`) can be asked for; the admin catalogue refuses others.
+- **Server checks by layer** (`serverRequired`): 1 = `consent`, `liveness_protocol`; 2–3 add
+  `document_mrz`, `document_fields`, `document_expiry`, `age`. Client claims (`claimRequired`):
+  1 = `liveness_presentation`; 2–3 add `face_match`.
+- **Plans.** `features.layers: (1|2|3)[]` (non-empty) and `prices.layers: { "1"?: kuruş, … }`,
+  one price per offered layer when any is given. A plan without `layers` (older plans) offers
+  1–2, and 3 when it had documents or managed review. A completed session records its layer in
+  `usage_events.layer`; the statement prices each session at its layer's price, else
+  `prices.session`; included sessions cover the dearest layer first.
+- **Card reading (layers 2–3).** `POST /c/v1/document/read` `{ front_evidence_id,
+  back_evidence_id }` (evidence of kinds `doc_front`, `doc_back`) →
+  `{ status: 'accepted' }` | `{ status: 'retry', hint, attempts_left }` |
+  `{ status: 'unavailable' }` | `{ status: 'failed', reason, state, return_url }`.
+  `hint`: `not_id_card | glare | blur | cropped | dark | unreadable`. Attempts share
+  `policy.limits.document_attempts_per_side`; the last unreadable attempt is accepted for review
+  with `DOC_UNREADABLE`. The server sends both photos to the Anthropic Messages API (secret
+  `ANTHROPIC_API_KEY`, model `CARD_READER_MODEL`, default `claude-sonnet-5-5`) and checks what
+  it reads itself: MRZ check digits, T.C. Kimlik No checksum, expiry, age, front against back.
+  An OCR result alone never declines: a check-digit failure or a front/back mismatch asks for
+  new photos, and on the last attempt goes to review. Hard declines are those of §4 on data
+  that passed its check digits (not a T.C. ID card, an expired card, under age, a duplicate
+  person), the same `judgeIdentity` path as the on-device MRZ reader. New reason codes: `DOC_SUSPICIOUS` (R),
+  `AUTHENTICITY_VISUAL_ONLY` (I), `CARD_READER_UNAVAILABLE` (R, no key or the API failed).
+- **e-Devlet QR (layer 3).** The capture page reads the document's QR code in the browser and
+  sends it with the PDF as `X-Document-QR` (base64url of UTF-8, ≤ 1024 characters, printable).
+  No header: `422 qr_missing`. Stored sealed (`document_requests.qr_sealed`, purpose
+  `document_qr`). The back-office task shows `qr` and, when it is a `https://*.turkiye.gov.tr`
+  address, `qr_check_url`, which the operator opens to compare the document at its source.
+- **Session resource.** `SessionResource.layer` and the capture `GET /c/v1/session` `layer`.
+- **Callbacks and webhooks.** `webhook_endpoints.purpose`: `callback` (layers 1–2, the
+  automatic result), `webhook` (layer 3, after the operator's decision), `any` (endpoints made
+  before layers; hear both). `POST /v1/webhook-endpoints` and the console's
+  `/webhook-endpoints` take `purpose`. `POST …/webhook-endpoints/:id/rotate-secret` →
+  `{ id, secret, previous_secret_until }`; for 24 hours both secrets sign, so
+  `X-2earl-Signature: t=…,v1=…,v1=…` may carry two `v1`; a receiver accepts if any matches.
+  Every delivery carries `X-2earl-Delivery` (the delivery id, for de-duplication) and the
+  ES256 attestation verifiable with `/.well-known/jwks.json`. Audit: `webhook.secret_rotated`.

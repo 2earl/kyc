@@ -1,3 +1,4 @@
+import { QR_HEADER, QR_TEXT } from './fixtures/card';
 import { env, exports } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { documentsCheck } from '../src/documents';
@@ -19,7 +20,11 @@ const staff = (path: string, h: object, method = 'GET', body?: unknown) =>
   });
 const code = async (r: Response) => ((await r.json()) as { type: string }).type.split('/').pop();
 const upload = (b: Browser, type: string, body = PDF, extra: Record<string, string> = {}) =>
-  b.call('PUT', `/c/v1/documents/${type}`, body, { 'content-type': 'application/pdf', ...extra });
+  b.call('PUT', `/c/v1/documents/${type}`, body, {
+    'content-type': 'application/pdf',
+    'x-document-qr': QR_HEADER,
+    ...extra,
+  });
 
 /** A session taken up to the point where documents are uploaded. */
 async function atDocuments(
@@ -111,6 +116,13 @@ describe('document upload (ADMIN §6.3)', () => {
       'not_a_pdf',
     );
     expect(await code(await upload(b, 'population_register'))).toBe('document_not_requested');
+    // CONTRACTS §26: an e-Devlet document comes with the QR code the browser read from it.
+    expect(await code(await upload(b, 'residence', PDF, { 'x-document-qr': '' }))).toBe(
+      'qr_missing',
+    );
+    expect(
+      await code(await upload(b, 'residence', PDF, { 'x-document-qr': 'not base64url!' })),
+    ).toBe('qr_missing');
     expect((await upload(b, 'residence')).status).toBe(201);
     expect((await upload(b, 'residence', PDF2)).status).toBe(201);
     const rows = await env.DB.prepare(
@@ -197,9 +209,20 @@ describe('back office: document verification (ADMIN §6, §8)', () => {
       person: { tckn: string };
       document: { evidence_id: string; type: string };
       verify_at: string;
+      qr: string | null;
+      qr_check_url: string | null;
     }>(await staff(`/tasks/${task}`, rev));
     expect(detail.person.tckn).toBe(person(0).tckn); // needed for the e-Devlet lookup
     expect(detail.verify_at).toBe('https://www.turkiye.gov.tr/belge-dogrulama');
+    // The QR code read in the person's browser, unsealed for the reviewer, with its e-Devlet link.
+    expect(detail.qr).toBe(QR_TEXT);
+    expect(detail.qr_check_url).toBe(QR_TEXT);
+    const sealed = await env.DB.prepare(
+      'SELECT qr_sealed FROM document_requests WHERE session_id = ?',
+    )
+      .bind(id)
+      .first<{ qr_sealed: string }>();
+    expect(sealed?.qr_sealed).not.toContain('turkiye');
     const file = await staff(`/tasks/${task}/evidence/${detail.document.evidence_id}`, rev);
     expect(file.headers.get('content-type')).toBe('application/pdf');
     expect(new Uint8Array(await file.arrayBuffer())).toEqual(PDF);

@@ -68,14 +68,16 @@ export async function serverFaceChecks(
     .run();
   const { results } = await env.DB.prepare(
     `SELECT id, kind FROM evidence WHERE tenant_id = ? AND session_id = ? AND deleted_at IS NULL
-       AND kind IN ('reference_face', 'doc_portrait', 'liveness_frame') ORDER BY created_at, id`,
+       AND kind IN ('reference_face', 'doc_portrait', 'doc_front', 'liveness_frame') ORDER BY created_at, id`,
   )
     .bind(tenantId, sessionId)
     .all<{ id: string; kind: string }>();
   const last = (k: string) => results.filter((r) => r.kind === k).at(-1)?.id;
   const reference = last('reference_face');
   if (!reference) return; // nothing to compare against; the browser claim alone keeps it at AL1
-  const portrait = last('doc_portrait');
+  // The card's portrait: cut out by a card reader in the browser, or else the whole front, where
+  // the verifier takes the largest face, which on a T.C. ID card is the portrait (layer 2, §26).
+  const portrait = last('doc_portrait') ?? last('doc_front');
   const frames = spread(
     results.filter((r) => r.kind === 'liveness_frame').map((r) => r.id),
     MAX_FRAMES,

@@ -16,8 +16,9 @@ export async function verifyWebhook(opts: {
   toleranceS?: number;
 }): Promise<boolean> {
   const t = /(?:^|,)t=(\d+)/.exec(opts.header)?.[1];
-  const v1 = /(?:^|,)v1=([0-9a-f]{64})/.exec(opts.header)?.[1];
-  if (!t || !v1) return false;
+  // During a secret rotation the header carries two v1 signatures; either one will do.
+  const v1s = [...opts.header.matchAll(/(?:^|,)v1=([0-9a-f]{64})/g)].map((m) => m[1] ?? '');
+  if (!t || v1s.length === 0) return false;
   let id: unknown;
   try {
     id = (JSON.parse(opts.rawBody) as { id?: unknown }).id;
@@ -37,11 +38,15 @@ export async function verifyWebhook(opts: {
   const mac = new Uint8Array(
     await crypto.subtle.sign('HMAC', key, new TextEncoder().encode(`${t}.${id}.${opts.rawBody}`)),
   );
-  // Constant-time compare.
+  // Constant-time compare, against every signature offered.
   const want = hex(mac);
-  let diff = want.length ^ v1.length;
-  for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ (v1.charCodeAt(i) || 0);
-  return diff === 0;
+  let ok = false;
+  for (const v1 of v1s) {
+    let diff = want.length ^ v1.length;
+    for (let i = 0; i < want.length; i++) diff |= want.charCodeAt(i) ^ (v1.charCodeAt(i) || 0);
+    ok ||= diff === 0;
+  }
+  return ok;
 }
 
 /** Verifies an attestation JWS offline-capable: pass `jwks` for a cached key set. */

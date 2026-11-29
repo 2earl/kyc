@@ -64,6 +64,8 @@ interface Row {
   created_at: number;
   url: string;
   secret_sealed: string;
+  secret_prev_sealed: string | null;
+  secret_prev_until: number | null;
   ep_status: string;
 }
 
@@ -71,7 +73,7 @@ interface Row {
 export async function deliver(env: Env, deliveryId: string): Promise<'done' | 'retry' | 'failed'> {
   const d = await env.DB.prepare(
     `SELECT d.id, d.tenant_id, d.endpoint_id, d.session_id, d.type, d.attempt, d.status, d.created_at,
-            e.url, e.secret_sealed, e.status AS ep_status
+            e.url, e.secret_sealed, e.secret_prev_sealed, e.secret_prev_until, e.status AS ep_status
      FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id = d.endpoint_id WHERE d.id = ?`,
   )
     .bind(deliveryId)
@@ -90,11 +92,15 @@ export async function deliver(env: Env, deliveryId: string): Promise<'done' | 'r
         data: { session: toResource(loaded.row, loaded.checks) },
       };
       const body = JSON.stringify(event);
-      const secret = await Keyring.parse(env.MASTER_KEY).unseal(
-        d.tenant_id,
-        'webhook-secret',
-        d.secret_sealed,
-      );
+      const ring = Keyring.parse(env.MASTER_KEY);
+      const secret = await ring.unseal(d.tenant_id, 'webhook-secret', d.secret_sealed);
+      // During a rotation both secrets sign; a receiver accepts any v1 it can verify.
+      const prev =
+        d.secret_prev_sealed && (d.secret_prev_until ?? 0) > now
+          ? await ring.unseal(d.tenant_id, 'webhook-secret', d.secret_prev_sealed)
+          : null;
+      const sigs = [await sign(secret, now, d.id, body)];
+      if (prev) sigs.push(await sign(prev, now, d.id, body));
       try {
         const r = await fetch(d.url, {
           method: 'POST',
@@ -103,7 +109,9 @@ export async function deliver(env: Env, deliveryId: string): Promise<'done' | 'r
           headers: {
             'content-type': 'application/json',
             'user-agent': '2earl-kyc-webhooks/1',
-            'x-2earl-signature': `t=${now},v1=${await sign(secret, now, d.id, body)}`,
+            'x-2earl-signature': `t=${now},${sigs.map((v) => `v1=${v}`).join(',')}`,
+            // The event id: a receiver that has seen it already answers 2xx and does nothing.
+            'x-2earl-delivery': d.id,
           },
           body,
         });

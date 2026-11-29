@@ -4,6 +4,7 @@ import { appendAudit, safeId } from '../audit';
 import { requireScope } from '../auth/login-token';
 import { type AssuranceLevel } from '../contracts';
 import { REVIEW_MODES, type ReviewMode, notInPlan } from '../domain/billing';
+import { type Layer, isLayer, rulesOf } from '../domain/layers';
 import { newId } from '../domain/ids';
 import { activePlan } from '../entitlements';
 import { resolvePolicy } from '../domain/policy';
@@ -25,11 +26,13 @@ interface Row {
   policy: string;
   review_mode: string;
   documents: string;
+  layer: number;
 }
 const view = (r: Row) => ({
   id: r.id,
   name: r.name,
   is_default: r.is_default === 1,
+  layer: r.layer,
   required_level: r.required_level,
   review_policy: r.review_policy,
   review_mode: r.review_mode,
@@ -40,7 +43,7 @@ const view = (r: Row) => ({
   policy: resolvePolicy(JSON.parse(r.policy)),
 });
 const COLS =
-  'id, name, is_default, required_level, review_policy, retention, four_eyes, min_age, policy, review_mode, documents';
+  'id, name, is_default, required_level, review_policy, retention, four_eyes, min_age, policy, review_mode, documents, layer';
 
 export const workflows = new Hono<AppEnv>();
 workflows.use('*', requireScope('kyc:config.write'));
@@ -61,6 +64,14 @@ function fields(b: Record<string, unknown>, partial: boolean) {
     out.review_policy = out.review_mode === 'auto' ? 'auto' : 'always';
   else if (out.review_policy !== undefined)
     out.review_mode = out.review_policy === 'auto' ? 'auto' : 'tenant';
+  // The layer decides the review settings (CONTRACTS §26); it wins over both fields above.
+  if (b.layer !== undefined) {
+    if (!isLayer(b.layer)) throw new ApiError(422, 'invalid_field', 'layer');
+    const r = rulesOf(b.layer);
+    out.layer = b.layer;
+    out.review_policy = r.review_policy;
+    out.review_mode = r.review_mode;
+  }
   if (b.documents !== undefined) {
     const d = b.documents;
     if (
@@ -90,6 +101,9 @@ function fields(b: Record<string, unknown>, partial: boolean) {
 
 function needAutoConfirmation(b: Record<string, unknown>, to: unknown) {
   // "auto" removes the person from the loop: it takes a typed sentence, not a checkbox (DESIGN §2).
+  // Choosing layer 1 or 2 is choosing the automatic check (owner, 2026-11-29): the console says
+  // so beside the choice, and the layer is the answer.
+  if (b.layer !== undefined) return;
   if (to === 'auto' && b.confirm !== AUTO_CONFIRMATION)
     throw new ApiError(422, 'confirmation_required', AUTO_CONFIRMATION);
 }
@@ -98,25 +112,32 @@ function needAutoConfirmation(b: Record<string, unknown>, to: unknown) {
 async function checkAgainstPlan(
   env: Env,
   tenantId: string,
-  ask: { required_level: string; review_mode: string; documents: string },
+  ask: { required_level: string; review_mode: string; documents: string; layer: number },
 ) {
   const docs = JSON.parse(ask.documents) as string[];
+  const layer = ask.layer as Layer;
+  // Documents belong to layer 3 and layer 3 needs at least one (owner: e-Devlet documents only).
+  if (rulesOf(layer).documents && docs.length === 0)
+    throw new ApiError(422, 'documents_required', 'documents');
+  if (!rulesOf(layer).documents && docs.length > 0)
+    throw new ApiError(422, 'documents_need_layer_3', 'documents');
   const plan = await activePlan(env.DB, tenantId);
   const wants = {
     required_level: ask.required_level as AssuranceLevel,
     review_mode: ask.review_mode as ReviewMode,
     documents: docs,
+    layer,
   };
   if (plan) {
     const lacking = notInPlan(plan.features, wants);
     if (lacking) throw new ApiError(422, 'not_in_plan', lacking);
-  } else if (wants.review_mode === 'managed' || docs.length > 0) {
+  } else if (wants.review_mode === 'managed' || docs.length > 0 || layer === 3) {
     throw new ApiError(422, 'not_in_plan', 'no_subscription');
   }
   if (docs.length === 0) return;
   const types = await env.DB.prepare(
-    "SELECT code, sensitive FROM document_types WHERE status = 'active'",
-  ).all<{ code: string; sensitive: number }>();
+    "SELECT code, sensitive, source_url FROM document_types WHERE status = 'active'",
+  ).all<{ code: string; sensitive: number; source_url: string | null }>();
   const tenant = await env.DB.prepare(
     'SELECT sensitive_documents_approved_at AS ok FROM tenants WHERE id = ?',
   )
@@ -125,7 +146,20 @@ async function checkAgainstPlan(
   for (const d of docs) {
     const t = types.results.find((x) => x.code === d);
     if (!t) throw new ApiError(422, 'unknown_document_type', d);
+    // Only e-Devlet documents, which carry a QR code to check them at the source.
+    if (!isEdevletUrl(t.source_url)) throw new ApiError(422, 'not_e_devlet', d);
     if (t.sensitive === 1 && !tenant?.ok) throw new ApiError(422, 'sensitive_not_approved', d);
+  }
+}
+
+/** An e-Devlet page: the only source of documents a workflow may ask for (owner, 2026-11-29). */
+export function isEdevletUrl(url: string | null): boolean {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && /(^|\.)turkiye\.gov\.tr$/.test(u.hostname);
+  } catch {
+    return false;
   }
 }
 
@@ -144,10 +178,19 @@ workflows.post('/', async (c) => {
   const f = fields(b, false);
   needAutoConfirmation(b, f.review_policy);
   const tenantId = c.get('tenantId');
+  // A new workflow without a layer gets layer 2 (face and ID card, automatic), unless it asks for
+  // documents or the operator's review, which is layer 3.
+  if (f.layer === undefined) {
+    const docs = JSON.parse(String(f.documents ?? '[]')) as string[];
+    const layer: Layer = docs.length > 0 || f.review_mode === 'managed' ? 3 : 2;
+    const r = rulesOf(layer);
+    Object.assign(f, { layer, review_mode: r.review_mode, review_policy: r.review_policy });
+  }
   await checkAgainstPlan(c.env, tenantId, {
     required_level: String(f.required_level ?? 'AL1'),
     review_mode: String(f.review_mode ?? 'tenant'),
     documents: String(f.documents ?? '[]'),
+    layer: Number(f.layer),
   });
   const id = newId('wfl', systemClock, systemRandom);
   const now = systemClock.now();
@@ -160,8 +203,8 @@ workflows.post('/', async (c) => {
       ? 1
       : 0;
   await c.env.DB.prepare(
-    `INSERT INTO workflows (id, tenant_id, name, is_default, required_level, review_policy, retention, four_eyes, min_age, policy, review_mode, documents, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO workflows (id, tenant_id, name, is_default, required_level, review_policy, retention, four_eyes, min_age, policy, review_mode, documents, layer, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -176,6 +219,7 @@ workflows.post('/', async (c) => {
       f.policy ?? '{}',
       f.review_mode ?? 'tenant',
       f.documents ?? '[]',
+      f.layer,
       now,
       now,
     )
@@ -200,20 +244,31 @@ workflows.patch('/:id', async (c) => {
   needAutoConfirmation(b, f.review_policy);
   const tenantId = c.get('tenantId');
   const id = c.req.param('id');
-  const keys = Object.keys(f);
-  if (keys.length === 0) throw new ApiError(422, 'nothing_to_change');
+  if (Object.keys(f).length === 0) throw new ApiError(422, 'nothing_to_change');
   const current = await c.env.DB.prepare(
-    'SELECT required_level, review_mode, documents FROM workflows WHERE tenant_id = ? AND id = ?',
+    'SELECT required_level, review_mode, documents, layer FROM workflows WHERE tenant_id = ? AND id = ?',
   )
     .bind(tenantId, id)
-    .first<{ required_level: string; review_mode: string; documents: string }>();
+    .first<{ required_level: string; review_mode: string; documents: string; layer: number }>();
   if (!current) return problem(c, 404, 'not_found');
-  if (keys.some((k) => k === 'required_level' || k === 'review_mode' || k === 'documents'))
+  // Leaving layer 3 drops the documents that only layer 3 may ask for.
+  if (f.layer !== undefined && f.layer !== 3 && f.documents === undefined) f.documents = '[]';
+  if (
+    Object.keys(f).some((k) => ['required_level', 'review_mode', 'documents', 'layer'].includes(k))
+  )
     await checkAgainstPlan(c.env, tenantId, {
       required_level: String(f.required_level ?? current.required_level),
       review_mode: String(f.review_mode ?? current.review_mode),
       documents: String(f.documents ?? current.documents),
+      layer: Number(f.layer ?? current.layer),
     });
+  // Review settings belong to the layer: an old client changing them alone cannot break it.
+  if (f.layer === undefined && (f.review_mode !== undefined || f.review_policy !== undefined)) {
+    const r = rulesOf(current.layer as Layer);
+    f.review_mode = r.review_mode;
+    f.review_policy = r.review_policy;
+  }
+  const keys = Object.keys(f);
   const now = systemClock.now();
   const r = await c.env.DB.prepare(
     `UPDATE workflows SET ${keys.map((k, i) => `${k} = ?${i + 1}`).join(', ')}, updated_at = ?${keys.length + 1} WHERE tenant_id = ?${keys.length + 2} AND id = ?${keys.length + 3}`,
