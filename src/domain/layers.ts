@@ -41,7 +41,7 @@ export function rulesOf(layer: Layer): LayerRules {
 export function serverRequired(layer: Layer): CheckKind[] {
   const face: CheckKind[] = ['consent', 'liveness_protocol'];
   if (layer === 1) return face;
-  return [...face, 'document_mrz', 'document_fields', 'document_expiry', 'age'];
+  return [...face, 'document_mrz', 'document_fields', 'identity_number', 'document_expiry', 'age'];
 }
 
 /** Checks the browser may report (the server's own result replaces it where one exists). */

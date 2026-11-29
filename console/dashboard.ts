@@ -21,7 +21,7 @@ import { type Api, ApiProblem, type Me } from './api';
 import { devBanner, money, planPicker, type PublicInfo } from './onboarding';
 import { keysPart } from './developers';
 import { h } from './dom';
-import type { T } from './i18n';
+import { type T, checkLabel } from './i18n';
 import {
   AUTO_CONFIRMATION,
   DECLINE_REASONS,
@@ -508,7 +508,7 @@ async function reviewsTab(ctx: DashCtx, base: string, id: string | undefined): P
           dataTable(
             [{ label: t('checks') }, { label: t('d_state') }, { label: t('reason') }],
             d.session.checks.map((c) => [
-              c.kind,
+              checkLabel(t, c.kind),
               badge(c.status, tone(c.status)),
               c.reasons.join(', ') || '–',
             ]),

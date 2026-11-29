@@ -32,6 +32,24 @@ const tr = {
   document: 'Belge',
   evidence: 'Görüntüler',
   checks: 'Kontroller',
+  // Check kinds (CONTRACTS §3), as a reviewer reads them (CCR-24).
+  ck_consent: 'Onay',
+  ck_liveness_protocol: 'Canlılık adımları',
+  ck_liveness_presentation: 'Canlılık (sahtecilik)',
+  ck_document_mrz: 'Kartın MRZ alanı (kontrol haneleri)',
+  ck_document_fields: 'Ön ve arka yüz uyumu',
+  ck_identity_number: 'T.C. kimlik no algoritması',
+  ck_document_expiry: 'Kartın geçerlilik tarihi',
+  ck_document_authenticity: 'Kartın gerçekliği',
+  ck_age: 'Yaş',
+  ck_expected_identity: 'Beklenen kimlik',
+  ck_face_match: 'Yüz eşleşmesi',
+  ck_duplicate_person: 'Aynı kişi başka kayıtta',
+  ck_device_integrity: 'Cihaz',
+  ck_chip: 'Kart çipi',
+  ck_registry: 'Nüfus kaydı sorgusu',
+  ck_human_review: 'İnceleme',
+  ck_supplementary_documents: 'Ek belgeler',
   decision: 'Karar',
   outcome_verified: 'Doğrulandı',
   outcome_rejected: 'Reddedildi',
@@ -1085,6 +1103,23 @@ const en: Record<Key, string> = {
   document: 'Document',
   evidence: 'Images',
   checks: 'Checks',
+  ck_consent: 'Consent',
+  ck_liveness_protocol: 'Liveness steps',
+  ck_liveness_presentation: 'Liveness (spoofing)',
+  ck_document_mrz: 'Card MRZ (check digits)',
+  ck_document_fields: 'Front and back agree',
+  ck_identity_number: 'T.C. identity number algorithm',
+  ck_document_expiry: 'Card expiry',
+  ck_document_authenticity: 'Card authenticity',
+  ck_age: 'Age',
+  ck_expected_identity: 'Expected identity',
+  ck_face_match: 'Face match',
+  ck_duplicate_person: 'Same person in another record',
+  ck_device_integrity: 'Device',
+  ck_chip: 'Card chip',
+  ck_registry: 'Population registry lookup',
+  ck_human_review: 'Review',
+  ck_supplementary_documents: 'Supplementary documents',
   decision: 'Decision',
   outcome_verified: 'Verified',
   outcome_rejected: 'Rejected',
@@ -2113,3 +2148,8 @@ export const strings =
   (k: string): string =>
     (tables[l] as Record<string, string>)[k] ?? k;
 export type T = ReturnType<typeof strings>;
+/** A check kind in words; an unknown kind as it is. */
+export const checkLabel = (t: T, kind: string): string => {
+  const l = t(`ck_${kind}`);
+  return l === `ck_${kind}` ? kind : l;
+};

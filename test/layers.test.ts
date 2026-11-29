@@ -85,6 +85,14 @@ const read = async (b: Browser) =>
   );
 const complete = async (b: Browser) =>
   (await j<{ state: string }>(await b.call('POST', '/c/v1/complete', {}))).state;
+const cardFront = (p: ReturnType<typeof person>) => ({
+  tckn: p.tckn,
+  surname: p.surname,
+  given_names: p.given_names,
+  birth_date: p.birth_date,
+  expiry_date: p.expiry_date,
+  document_number: p.document_number,
+});
 const checksOf = async (id: string) =>
   (
     await env.DB.prepare('SELECT kind, status, source, reasons FROM checks WHERE session_id = ?')
@@ -111,7 +119,13 @@ describe('layer 2: the server reads the ID card', () => {
     const s = await started(2);
     expect((await read(s.b)).status).toBe('accepted');
     const checks = await checksOf(s.id);
-    for (const kind of ['document_mrz', 'document_fields', 'document_expiry', 'age'])
+    for (const kind of [
+      'document_mrz',
+      'document_fields',
+      'identity_number',
+      'document_expiry',
+      'age',
+    ])
       expect(checks).toContainEqual(
         expect.objectContaining({ kind, status: 'pass', source: 'server' }),
       );
@@ -190,6 +204,40 @@ describe('layer 2: the server reads the ID card', () => {
     // Not a T.C. card: both.
     cardReply = () => Response.json(cardAnswer(person(0), { is_turkish_national_id: false }));
     expect(await read(s.b)).toMatchObject({ status: 'retry', retake: ['front', 'back'] });
+  });
+
+  it('a card whose ID number fails the T.C. Kimlik No algorithm is declined (CCR-24)', async () => {
+    const s = await started(2);
+    const p0 = person(0);
+    // Read the same on both sides and protected by the MRZ check digits: not a misreading.
+    const p = { ...p0, tckn: `${p0.tckn.slice(0, 10)}${(Number(p0.tckn[10]) + 1) % 10}` };
+    cardReply = () => Response.json(cardAnswer(p));
+    expect(await read(s.b)).toMatchObject({
+      status: 'failed',
+      reason: 'DOC_TCKN_INVALID',
+      state: 'declined',
+    });
+    expect(await checksOf(s.id)).toContainEqual(
+      expect.objectContaining({
+        kind: 'identity_number',
+        status: 'fail',
+        source: 'server',
+        reasons: '["DOC_TCKN_INVALID"]',
+      }),
+    );
+  });
+
+  it('a number misread on one side only is taken again, never declined (CCR-24)', async () => {
+    const s = await started(2);
+    const p = person(0);
+    const bad = `${p.tckn.slice(0, 10)}${(Number(p.tckn[10]) + 1) % 10}`;
+    cardReply = () => Response.json(cardAnswer(p, { front: { ...cardFront(p), tckn: bad } }));
+    expect(await read(s.b)).toMatchObject({ status: 'retry', retake: ['front'] });
+    cardReply = () => Response.json(cardAnswer(p));
+    expect((await read(s.b)).status).toBe('accepted');
+    expect(await checksOf(s.id)).toContainEqual(
+      expect.objectContaining({ kind: 'identity_number', status: 'pass' }),
+    );
   });
 
   it('check digits that pass outrank the reader calling a photo unreadable (CCR-22)', async () => {

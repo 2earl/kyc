@@ -208,8 +208,10 @@ describe('document checks (WP-11 AC5)', () => {
     expect(
       statusOf(fixtureCheck({}, { birth_date: '1980-01-01' }), 'document_fields')?.status,
     ).toBe('fail');
+    // A front number that differs from the MRZ is a mismatch, even when it fails its own digits:
+    // the number's validity is a validator of the captured details (CCR-24).
     expect(statusOf(fixtureCheck({}, { tckn: '12345678901' }), 'document_fields')?.reasons).toEqual(
-      ['DOC_TCKN_INVALID'],
+      ['DOC_FRONT_BACK_MISMATCH'],
     );
     const expectBad = fixtureCheck({}, {}, { expect: { tckn: person(3).tckn } });
     expect(statusOf(expectBad, 'expected_identity')?.reasons).toEqual([
@@ -472,6 +474,7 @@ describe('decision (WP-12 AC1, AC2)', () => {
     pass('liveness_protocol'),
     pass('document_mrz'),
     pass('document_fields'),
+    pass('identity_number'),
     pass('document_expiry'),
     pass('age'),
     pass('liveness_presentation', 'client'),

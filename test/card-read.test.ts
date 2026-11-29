@@ -7,6 +7,7 @@ import {
   parseMrzRead,
   retakeSides,
 } from '../src/domain/card-read';
+import { tcknAlgorithmCheck } from '../src/domain/card-details';
 import { checkDocument } from '../src/domain/document';
 import { parseTd1 } from '../src/domain/mrz';
 import { repairTd1 } from '../src/domain/mrz-repair';
@@ -26,7 +27,9 @@ function judge(input: unknown) {
   const front = completeFront(read.front) ?? (mrz?.ok ? fillFront(read.front, mrz.value) : null);
   if (!front || !mrz?.ok) return { ok: false as const, read, mrz };
   const v = checkDocument(mrz.value, front, { today: TODAY, min_age: 18, expiry_margin_days: 0 });
-  const failed = v.checks.filter((c) => c.status === 'fail').flatMap((c) => c.reasons);
+  // Capture and rules, then the one validator of the captured details today (CCR-24).
+  const checks = v.identity ? [...v.checks, tcknAlgorithmCheck(v.identity)] : v.checks;
+  const failed = checks.filter((c) => c.status === 'fail').flatMap((c) => c.reasons);
   return { ok: failed.length === 0, failed, read, mrz, identity: v.identity };
 }
 
@@ -141,11 +144,12 @@ describe('the whole judgement on realistic readings', () => {
     expect('failed' in r && r.failed).toContain('DOC_EXPIRED');
   });
 
-  it('an ID number that fails its own check digits is caught on the front', () => {
+  it('an ID number misread on the front differs from the MRZ: a mismatch, taken again', () => {
     const p = person(6);
     const bad = `${p.tckn.slice(0, 10)}${(Number(p.tckn[10]) + 1) % 10}`;
     const r = judge(answer(p, { front: { ...answer(p).front, tckn: bad } }));
-    expect('failed' in r && r.failed).toContain('DOC_TCKN_INVALID');
+    expect('failed' in r && r.failed).toContain('DOC_FRONT_BACK_MISMATCH');
+    expect('failed' in r && r.failed).not.toContain('DOC_TCKN_INVALID');
   });
 });
 
