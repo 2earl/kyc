@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+  captureConfigBody,
+  cardReaderConfigBody,
+  numberConfigBody,
   STAFF_ROLES,
   activateBody,
   backofficeBody,
@@ -16,6 +19,7 @@ import {
 } from '../console/logic';
 import { STAFF_ROLES as SERVER_ROLES } from '../src/auth/staff';
 import { parseFeatures, parsePrices } from '../src/domain/billing';
+import { parseConfig } from '../src/config';
 
 describe('admin forms', () => {
   it('offers exactly the staff roles the server knows', () => {
@@ -212,5 +216,27 @@ describe('admin forms', () => {
     });
     expect(planFromFields({ ...f, layers: [1, 2] })).toEqual({ ok: false, error: 'documents' });
     expect(planFromFields({ ...f, layers: [] })).toEqual({ ok: false, error: 'layers' });
+  });
+});
+
+describe('configuration forms (CCR-19)', () => {
+  it('build what the server accepts and refuse what it refuses', () => {
+    const ok = captureConfigBody('require', 'app', 'https://app.2earl.com/kyc/{link}');
+    if (!ok.ok) throw new Error(ok.error);
+    expect(parseConfig('capture', ok.body).handoff_target).toBe('app');
+    expect(captureConfigBody('offer', 'app', '')).toEqual({ ok: false, error: 'app_link' });
+    expect(captureConfigBody('offer', 'browser', 'http://x/{link}')).toEqual({
+      ok: false,
+      error: 'app_link',
+    });
+    const reader = cardReaderConfigBody(false, '');
+    if (!reader.ok) throw new Error(reader.error);
+    expect(parseConfig('card_reader', reader.body)).toEqual({ enabled: false, model: null });
+    expect(cardReaderConfigBody(true, 'gpt-5')).toEqual({ ok: false, error: 'model' });
+    expect(numberConfigBody('later_link_days', '31', 1, 30)).toEqual({
+      ok: false,
+      error: 'later_link_days',
+    });
+    expect(numberConfigBody('later_link_days', '', 1, 30)).toEqual({ ok: true, body: {} });
   });
 });

@@ -7,6 +7,7 @@
  * choose (D1), so the page never disagrees with sign-up.
  */
 import { seal } from './brand';
+import { featuresOf } from './domain/billing';
 
 export type Lang = 'tr' | 'en';
 
@@ -151,6 +152,10 @@ const T = {
     managed: 'Arka ofisimizin incelemesi tanesi {p}',
     own_review: 'Kendi ekibinizin incelemesi',
     docs_res: 'İkametgâh ve nüfus kayıt belgesi',
+    layer1: 'Katman 1 · canlı yüz kontrolü',
+    layer2: 'Katman 2 · yüz ve kimlik kartı, otomatik',
+    layer3: 'Katman 3 · e-Devlet belgeleri ve arka ofis onayı',
+    layer_each: '{l}, tanesi {p}',
     seats: '{n} ekip üyesi',
     choose: 'Bu planla başlayın',
     ent_name: 'Kurumsal',
@@ -304,6 +309,10 @@ const T = {
     managed: 'Review by our back office, {p} each',
     own_review: 'Review by your own team',
     docs_res: 'Residence and population register documents',
+    layer1: 'Layer 1 · live face check',
+    layer2: 'Layer 2 · face and ID card, automatic',
+    layer3: 'Layer 3 · e-Devlet documents and back-office approval',
+    layer_each: '{l}, {p} each',
     seats: '{n} team members',
     choose: 'Start with this plan',
     ent_name: 'Enterprise',
@@ -387,7 +396,11 @@ function money(minor: number, currency: string, lang: Lang): string {
 }
 
 function planCard(p: LandingPlan, t: (k: Key) => string, lang: Lang, featured: boolean): string {
-  let prices: { session?: number; managed_review?: number } = {};
+  let prices: {
+    session?: number;
+    managed_review?: number;
+    layers?: Partial<Record<'1' | '2' | '3', number>>;
+  } = {};
   let features: { review_modes?: string[]; documents?: string[]; seats?: number } = {};
   try {
     prices = JSON.parse(p.prices) as typeof prices;
@@ -398,7 +411,22 @@ function planCard(p: LandingPlan, t: (k: Key) => string, lang: Lang, featured: b
   const lines: string[] = [
     t('incl').replace('{n}', p.included_sessions.toLocaleString(lang === 'tr' ? 'tr-TR' : 'en-GB')),
   ];
-  if (p.monthly_fee_minor > 0 && prices.session)
+  // Layers (CONTRACTS §26): what the plan verifies, each with its price when it has one.
+  const layers = featuresOf(features).layers;
+  const layerPrices = prices.layers ?? {};
+  const priced = layers.some((l) => layerPrices[String(l) as '1'] !== undefined);
+  for (const l of layers) {
+    const name = t(`layer${l}` as Key);
+    const price = layerPrices[String(l) as '1'];
+    lines.push(
+      price === undefined
+        ? name
+        : t('layer_each')
+            .replace('{l}', name)
+            .replace('{p}', money(price, p.currency, lang)),
+    );
+  }
+  if (p.monthly_fee_minor > 0 && prices.session && !priced)
     lines.push(t('over').replace('{p}', money(prices.session, p.currency, lang)));
   lines.push(t('own_review'));
   if (features.review_modes?.includes('managed') && prices.managed_review)

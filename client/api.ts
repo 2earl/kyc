@@ -26,6 +26,12 @@ const b64u = {
 export const qrHeader = (qr: string) => b64u.enc(enc.encode(qr));
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
 
+export interface HandoffStatus {
+  state: 'waiting' | 'opened' | 'finished' | 'expired';
+  tenant_name: string;
+  locale: 'tr' | 'en';
+}
+
 export class CaptureApi {
   private token = '';
   private pair: CryptoKeyPair | null = null;
@@ -51,6 +57,18 @@ export class CaptureApi {
     const body = (await r.json().catch(() => ({}))) as { token?: string; code?: string };
     if (!r.ok || !body.token) throw new ApiError(r.status, body.code ?? 'open_failed');
     this.token = body.token;
+  }
+
+  /** The desktop hand-off page asks whether a phone has opened the link (CONTRACTS §27). */
+  async handoffStatus(link: string): Promise<HandoffStatus> {
+    const r = await this.doFetch(`${this.origin}/c/v1/handoff`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ link }),
+    });
+    const body = (await r.json().catch(() => ({}))) as Partial<HandoffStatus> & { code?: string };
+    if (!r.ok || !body.state) throw new ApiError(r.status, body.code ?? 'handoff_failed');
+    return body as HandoffStatus;
   }
 
   async json<T = Record<string, unknown>>(

@@ -81,11 +81,16 @@ const TOOL = {
 
 export class CardReaderError extends Error {}
 
-export function claudeCardReader(env: Env, doFetch: typeof fetch = fetch): CardReader | null {
+/** `cfg` is the operator's configuration (CCR-19): it can switch the reader off or pin a model. */
+export function claudeCardReader(
+  env: Env,
+  doFetch: typeof fetch = fetch,
+  cfg: { enabled: boolean; model: string | null } = { enabled: true, model: null },
+): CardReader | null {
   const e = env as unknown as { ANTHROPIC_API_KEY?: string; CARD_READER_MODEL?: string };
   const key = e.ANTHROPIC_API_KEY;
-  if (!key) return null;
-  const model = e.CARD_READER_MODEL || DEFAULT_MODEL;
+  if (!key || !cfg.enabled) return null;
+  const model = cfg.model || e.CARD_READER_MODEL || DEFAULT_MODEL;
   return {
     async read(front, back) {
       const image = (b: Uint8Array) => ({

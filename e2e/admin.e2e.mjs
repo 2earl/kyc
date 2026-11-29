@@ -74,6 +74,23 @@ await legal.locator('input[name=address]').fill('Örnek Mah. 1, İstanbul');
 await legal.locator('button[type=submit]').click();
 step(`legal entity: ${await outcome(a)}`);
 await shot(a, '01b-admin-settings');
+// Configuration (CCR-19): defaults shown, an app target without its link refused, then saved.
+await a.goto(`${BASE}/admin#/config`);
+await a.waitForSelector('select[name=handoff]');
+step(`config defaults: ${await a.locator('select[name=handoff]').inputValue()}`);
+const cap = a.locator('form.settings-form').first();
+await cap.locator('select[name=handoff_target]').selectOption('app');
+await cap.locator('button[type=submit]').click();
+step(`app without link: ${await cap.locator('.form-error').textContent()}`);
+await cap.locator('input[name=app_link]').fill('https://app.2earl.com/kyc/{link}');
+await cap.locator('select[name=handoff]').selectOption('require');
+await cap.locator('button[type=submit]').click();
+step(`capture config: ${await outcome(a)}`);
+await cap.locator('select[name=handoff_target]').selectOption('browser');
+await cap.locator('select[name=handoff]').selectOption('offer');
+await cap.locator('button[type=submit]').click();
+await outcome(a);
+await shot(a, '01c-admin-config');
 await a.goto(`${BASE}/admin#/tenants`);
 await a.waitForSelector('table.data');
 // An organization that already exists on login (the stand-in knows it), connected.
@@ -209,6 +226,9 @@ const unexpected = problems.filter(
 );
 const expected = [
   'legal entity: toast: Saved.',
+  'config defaults: offer',
+  'app without link: The app link must start with https',
+  'capture config: toast: Saved.',
   'tenant create: toast: Created',
   'menu not clipped: true',
   'plan create: toast: Created',

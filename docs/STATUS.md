@@ -148,6 +148,9 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   (public key, JWKS URL, federated workload identity, secret), test or live chosen by the
   customer, step-up before changes, a public API reference at `/docs` and `/openapi.json`.
   Needs 2earl/login#115 deployed first. CONTRACTS.md §25.
+- CCR-19 (owner request 2026-11-29, implemented): operator configuration (`capture`,
+  `card_reader`, `webhooks`, `documents` keys; Admin → Configuration) and the desktop → phone
+  QR hand-off before `/open`, with `POST /c/v1/handoff`. No migration. CONTRACTS.md §27.
 - CCR-18 (owner request 2026-11-29, implemented): verification layers. 1 = face, 2 = face + ID
   card read automatically (Anthropic vision + server check digits), 3 = 2 + e-Devlet documents
   with their QR code + the operator's back office. Plans offer and price layers; a workflow has
@@ -200,6 +203,18 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   runs it on a synthetic PDF). It proves the PDF carries an e-Devlet code, not that the document
   is genuine: the operator still opens `qr_check_url`.
 - Not verified: a real card through the Anthropic API; a real e-Devlet PDF's QR (sizes vary).
+
+## Configuration and hand-off (CCR-19, 2026-11-29)
+
+- Admin → Configuration: hand-off mode and target (the app's universal link waits for the app),
+  card reader on/off and model, webhook secret overlap, follow-up link lifetime.
+- The card reader switch is the way to stop sending card images to Anthropic at once (e.g.
+  until counsel approves the transfer) without a deploy.
+- Desktop detection is by user agent and pointer: a touch laptop counts as a computer, an iPad
+  as a tablet. Not seen on real devices; seen in headless Chrome (`e2e/capture.e2e.mjs`).
+- `e2e/liveness.e2e.mjs` now runs as an Android phone; as a desktop it would stop at the QR.
+- Review gaps fixed: INTEGRATION.md (layers, callback/webhook, rotation), landing and dashboard
+  plan cards show layers and their prices.
 
 ## Notes for the next session
 

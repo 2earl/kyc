@@ -269,6 +269,16 @@ async function attempt() {
     }
   });
   await page.goto(link.replace(/^https?:\/\/[^/]+/, BASE));
+  // Headless Chrome is a computer: the page first offers the phone (CCR-19). Stay here, which
+  // also runs the real hand-off page against the Worker.
+  await page.waitForSelector('svg.qr, #consent', { timeout: 30000 });
+  if (await page.locator('svg.qr').count()) {
+    await page.waitForSelector('.tenant', { state: 'attached', timeout: 15000 }); // the hand-off answer named the company
+    await page
+      .getByRole('button', { name: /Continue on this computer|Bu bilgisayarda devam et/ })
+      .click();
+    step('hand-off: continued on the computer');
+  }
   await page.locator('#consent').check();
   await page.locator('button.btn.action').click();
   step('consent given');

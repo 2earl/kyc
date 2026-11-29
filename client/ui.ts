@@ -24,6 +24,7 @@ import {
   Lock,
   Pointer,
   ScanFace,
+  Smartphone,
   Smile,
   Sun,
   ThumbsUp,
@@ -31,7 +32,8 @@ import {
 } from 'lucide';
 import type { ChallengeType, ReasonCode } from '../src/contracts';
 import { seal } from '../src/brand';
-import type { Bytes } from './api';
+import type { Bytes, HandoffStatus } from './api';
+import type { HandoffUi } from './handoff';
 import {
   Cannot,
   type CameraProblem,
@@ -127,7 +129,7 @@ interface Stage {
  * one filled button per screen, a step bar, and the camera inside a framed stage with live
  * guidance. Every screen is a builder, so switching language redraws the current one.
  */
-export class DomUi implements Ui {
+export class DomUi implements Ui, HandoffUi {
   private t: Strings;
   private tenant: string | null = null;
   /** What this session verifies (CONTRACTS §26); the step bar and the welcome screen follow it. */
@@ -353,6 +355,110 @@ export class DomUi implements Ui {
 
   // ── Ui ───────────────────────────────────────────────────────────────────────────────────
   /** Before the session is open: Turnstile lives here, mostly invisible. */
+  // ── Desktop → phone hand-off (CCR-19) ───────────────────────────────────────────────────
+  private hand: Parameters<HandoffUi['handoff']>[0] | null = null;
+  private handState: HandoffStatus['state'] | 'stale' = 'waiting';
+
+  /** The link as a QR code, drawn as one SVG path (no canvas, nothing the CSP has to allow). */
+  private qr(modules: boolean[][]): SVGElement {
+    const n = modules.length;
+    const q = 4; // quiet zone, in modules
+    const box = svg('svg', {
+      viewBox: `0 0 ${n + 2 * q} ${n + 2 * q}`,
+      class: 'qr',
+      role: 'img',
+      'aria-label': this.t.handoff.qrLabel,
+      'shape-rendering': 'crispEdges',
+    });
+    let d = '';
+    modules.forEach((row, r) => {
+      row.forEach((on, c) => {
+        if (on) d += `M${c + q} ${r + q}h1v1h-1z`;
+      });
+    });
+    box.append(svg('rect', { width: '100%', height: '100%', fill: '#fff' }));
+    box.append(svg('path', { d, fill: '#000' }));
+    return box;
+  }
+
+  handoff(o: Parameters<HandoffUi['handoff']>[0]): void {
+    this.hand = o;
+    this.handState = 'waiting';
+    this.show(null, () => this.handoffScreen());
+  }
+
+  handoffStatus(s: HandoffStatus | 'stale'): void {
+    if (s !== 'stale') {
+      if (s.tenant_name !== this.tenant || (!storedLocale() && s.locale !== this.locale)) {
+        this.tenant = s.tenant_name;
+        if (!storedLocale() && s.locale !== this.locale) this.setLocale(s.locale);
+        this.chrome();
+      }
+      if (s.state === 'expired') {
+        this.finish('expired', null);
+        return;
+      }
+    }
+    const next = s === 'stale' ? 'stale' : s.state;
+    if (next === this.handState) {
+      if (next === 'waiting') this.redraw(); // the company's name or language may have arrived
+      return;
+    }
+    this.handState = next;
+    this.show(null, () => this.handoffScreen());
+  }
+
+  private handoffScreen(): Child[] {
+    const t = this.t.handoff;
+    const o = this.hand;
+    if (!o) return [];
+    if (this.handState === 'opened' || this.handState === 'finished') {
+      const done = this.handState === 'finished';
+      return [
+        h(
+          'div',
+          { class: `illus big ${done ? 'good' : 'wait'}` },
+          icon(done ? CircleCheck : Smartphone, 48),
+        ),
+        this.head(done ? t.finishedTitle : t.openedTitle, done ? t.finishedText : t.openedText),
+      ];
+    }
+    const steps = h(
+      'ol',
+      { class: 'plan handoff-steps' },
+      ...t.steps.map((s, i) =>
+        h('li', {}, h('span', { class: 'plan-ic num' }, String(i + 1)), h('span', {}, s)),
+      ),
+    );
+    const nodes: Child[] = [
+      this.head(
+        this.tenant ? fill(t.titleFor, { tenant: this.tenant }) : t.title,
+        o.target === 'app' ? t.ledeApp : t.lede,
+        t.eyebrow,
+      ),
+      h('div', { class: 'handoff' }, h('div', { class: 'qr-wrap' }, this.qr(o.modules)), steps),
+      this.handState === 'stale' ? this.callout('info', t.stale) : this.spinner(t.waiting),
+      h('p', { class: 'muted small' }, icon(Lock, 14), ' ', t.private),
+    ];
+    if (o.canStayHere) {
+      // The note sits with its button: actions are pushed to the bottom of the screen.
+      nodes.push(
+        h(
+          'div',
+          { class: 'actions stay' },
+          this.button(t.here, 'outline', () => {
+            this.hand = null;
+            o.onHere();
+          }),
+          h('p', { class: 'field-hint' }, t.hereNote),
+        ),
+      );
+    } else {
+      nodes.push(this.callout('info', t.required, Smartphone));
+    }
+    return nodes;
+  }
+
   connecting(): HTMLElement {
     const holder = h('div', { class: 'turnstile' });
     this.show(null, () => [h('div', { class: 'center' }, this.spinner(this.t.connecting)), holder]);

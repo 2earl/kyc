@@ -48,7 +48,7 @@ for (const [user, roles] of Object.entries(users)) {
     documents: { residence: 15000 },
   });
   sql += `INSERT INTO tenants (id, display_name, status, allowed_origins, kind, created_at, updated_at) VALUES ('acme', 'Acme', 'active', '[]', 'external', ${now}, ${now});\n`;
-  sql += `INSERT INTO workflows (id, tenant_id, name, is_default, created_at, updated_at) VALUES ('wfl_e2e', 'acme', 'default', 1, ${now}, ${now});\n`;
+  sql += `INSERT INTO workflows (id, tenant_id, name, is_default, created_at, updated_at) VALUES ('wfl_e2e00000000000000000000000', 'acme', 'default', 1, ${now}, ${now});\n`;
   sql += `INSERT INTO plans (id, code, version, name, monthly_fee_minor, included_sessions, prices, features, status, created_at) VALUES ('pln_e2e', 'pro', 1, 'Pro', 99900, 100, '${prices}', '${features}', 'active', ${now});\n`;
   sql += `INSERT INTO subscriptions (id, tenant_id, plan_id, status, quota_mode, billing, started_at) VALUES ('sub_e2e', 'acme', 'pln_e2e', 'active', 'hard', 'invoice', ${now});\n`;
   sql += `INSERT INTO tenant_members (tenant_id, user_id, role, created_at) VALUES ('acme', 'u_owner', 'owner', ${now});\n`;
@@ -62,7 +62,7 @@ for (const [user, roles] of Object.entries(users)) {
   rows.forEach(([state, decision, took], i) => {
     const id = `ses_e2e${String(i).padStart(23, '0')}`;
     const created = now - 3600 * (i + 1);
-    sql += `INSERT INTO sessions (id, tenant_id, workflow_id, mode, subject_ref, state, locale, link_token_hash, created_at, expires_at, completed_at, decision) VALUES ('${id}', 'acme', 'wfl_e2e', 'live', 'ref-${i}', '${state}', 'tr', '${id}', ${created}, ${created + 86400}, ${took === null ? 'NULL' : created + took}, ${decision === null ? 'NULL' : `'${decision}'`});\n`;
+    sql += `INSERT INTO sessions (id, tenant_id, workflow_id, mode, subject_ref, state, locale, link_token_hash, created_at, expires_at, completed_at, decision) VALUES ('${id}', 'acme', 'wfl_e2e00000000000000000000000', 'live', 'ref-${i}', '${state}', 'tr', '${id}', ${created}, ${created + 86400}, ${took === null ? 'NULL' : created + took}, ${decision === null ? 'NULL' : `'${decision}'`});\n`;
   });
 }
 // People with no customer yet, signed in to the customer area: one signs up, one is invited,

@@ -1,5 +1,6 @@
 import { systemRandom } from './adapters/system';
 import { b64u, sha256Hex } from './crypto';
+import { config } from './config';
 
 /**
  * Follow-up link for documents (WP-56): `/d/<session id>.<secret>` lets the person upload the
@@ -7,6 +8,7 @@ import { b64u, sha256Hex } from './crypto';
  * one replaces the old. Only the hash is stored, so a lost link is replaced, never shown again.
  */
 export const DOC_LINK = /^ses_[0-9a-z]{26}\.[A-Za-z0-9_-]{43}$/;
+/** The default lifetime; the operator's configuration `documents.later_link_days` decides. */
 export const DOC_LINK_TTL_S = 7 * 86400;
 
 export async function issueDocumentLink(
@@ -16,7 +18,7 @@ export async function issueDocumentLink(
   now: number,
 ): Promise<{ url: string; expires_at: number }> {
   const link = `${sessionId}.${b64u.enc(systemRandom.bytes(32))}`;
-  const expiresAt = now + DOC_LINK_TTL_S;
+  const expiresAt = now + (await config(env.DB, 'documents')).later_link_days * 86400;
   await env.DB.prepare(
     `INSERT INTO document_links (session_id, tenant_id, token_hash, created_at, expires_at)
      VALUES (?1, ?2, ?3, ?4, ?5)

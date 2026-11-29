@@ -799,3 +799,36 @@ one, and a workflow asks for exactly one layer. Pure rules: `src/domain/layers.t
   `X-2earl-Signature: t=…,v1=…,v1=…` may carry two `v1`; a receiver accepts if any matches.
   Every delivery carries `X-2earl-Delivery` (the delivery id, for de-duplication) and the
   ES256 attestation verifiable with `/.well-known/jwks.json`. Audit: `webhook.secret_rotated`.
+
+## 27. Operator configuration and the desktop hand-off (CCR-19, 2026-11-29)
+
+Owner request: a link opened on a computer offers a QR code to continue on the phone (the
+browser now, the mobile app later), and global switches live in one place under the admin.
+Code: `src/config.ts` (values, defaults, validation), `client/handoff.ts`.
+
+**Keys** in `platform_settings`, read and written with the existing
+`GET/PUT /admin/v1/settings/:key` (`kyc:operator.settings`; `GET` of an unset key answers the
+defaults with `default: true`). Values are strings, like every operator setting; an empty or
+absent field is the default.
+
+| Key           | Field                  | Values                                    | Default   |
+| ------------- | ---------------------- | ----------------------------------------- | --------- |
+| `capture`     | `handoff`              | `off`, `offer`, `require`                 | `offer`   |
+| `capture`     | `handoff_target`       | `browser`, `app`                          | `browser` |
+| `capture`     | `app_link`             | `https://…` with `{link}`, ≤ 300; needed for `app` | none |
+| `card_reader` | `enabled`              | `true`, `false` (false: no image is sent) | `true`    |
+| `card_reader` | `model`                | `claude-…`; empty: `CARD_READER_MODEL`, then built-in | none |
+| `webhooks`    | `secret_overlap_hours` | 1–168                                     | 24        |
+| `documents`   | `later_link_days`      | 1–30                                      | 7         |
+
+**Hand-off.** `/s/:link` carries `<meta name="capture-handoff" content="{mode,target,app_link}">`
+(`/d/:link` carries it empty: documents upload anywhere). On a computer (no phone or tablet in
+the user agent, no touch-first pointer; iPadOS counts as a tablet) and `mode` not `off`, the page
+shows the QR code of `https://kyc.2earl.com/s/<link>` (target `browser`) or of `app_link` with
+`{link}` replaced (target `app`) **before** `/c/v1/open`, because a link opens once. `offer` adds
+"continue on this computer"; `require` does not. The page polls
+
+`POST /c/v1/handoff { link }` → `{ state: 'waiting' | 'opened' | 'finished' | 'expired',
+tenant_name, locale }`, `404 not_found` (unknown link or wrong secret, the same answer),
+`422 invalid_field`, `429 rate_limited` (30 misses per address per 10 minutes; known links are
+not counted). Unsigned like `/open`, it opens nothing and returns no personal data.
