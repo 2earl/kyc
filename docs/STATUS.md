@@ -234,10 +234,11 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Capture quality (CCR-21, 2026-11-29)
 
-- Purpose: calibrate `max_face_gap_ms` (WP-32) on real phones instead of guessing. CI's drawn face
-  failed look_up/look_down with `LIVENESS_DISCONTINUOUS`; whether slow phones do the same for
-  honest people is now visible in Admin → Capture quality (rows over 300 ms). Decide after a few
-  hundred real answers; do not loosen the rule before.
+- Purpose: calibrate `max_face_gap_ms` and `max_step_deg` (WP-32) on real phones instead of
+  guessing. On CI the drawn face fails look_up/look_down with `LIVENESS_DISCONTINUOUS` while its
+  reading gaps stay at 250–270 ms: the cause is angle jumps over 25° between readings (tracker
+  jitter on pitch), not a slow camera [Muhtemel]. Whether real faces jump too shows in Admin →
+  Capture quality (jump and gap bands). Decide after a few hundred real answers.
 
 ## Notes for the next session
 

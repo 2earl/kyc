@@ -858,10 +858,11 @@ not counted). Unsigned like `/open`, it opens nothing and returns no personal da
   `outcome` (`accepted` or the reason code), `device` (browser family and system, e.g.
   `chrome_android`, from the User-Agent), `median_band` and `gap_band` (middle and longest
   interval between trace readings, in the bands `<100`, `100-200`, `200-300`, `300-500`,
-  `500-1000`, `1000+` ms), `n`. No session, tenant or person; one upsert per challenge answer,
+  `500-1000`, `1000+` ms), `step_band` (largest head-angle change between two readings with one
+  face: `<5`, `5-10`, `10-25`, `25+` degrees), `n`. No session, tenant or person; one upsert per challenge answer,
   made after the answer is sent.
 - **`GET /admin/v1/capture-stats?days=1..90`** (staff, `kyc:operator.read`) →
-  `{ window_days, since, by_day, by_device, by_gap, by_median, by_challenge, by_outcome }`, each
+  `{ window_days, since, by_day, by_device, by_gap, by_median, by_challenge, by_outcome, by_step }`, each
   a list of `{ k, total, accepted, discontinuous }`. Admin → Capture quality shows it.
 - **Overview** (`GET /console/v1/t/:tenant/overview`) adds `top_reasons: { reason, n }[]`: up to
   six reason codes (not informational ones) in live sessions of the last 30 days that ended in

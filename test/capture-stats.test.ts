@@ -1,6 +1,6 @@
 import { env, exports } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { deviceClass, gapBand, traceTiming } from '../src/domain/capture-stats';
+import { deviceClass, gapBand, stepBand, traceTiming } from '../src/domain/capture-stats';
 import { HOST, j } from './flow';
 import { bearer, seedStaff, seedTenant } from './helpers';
 import { passingTrace } from './fixtures/trace';
@@ -9,7 +9,10 @@ import { passingTrace } from './fixtures/trace';
 describe('capture quality figures', () => {
   it('times a trace and bands it, so no exact figure is kept', () => {
     const tr = passingTrace('turn_left'); // a reading every 75 ms
-    expect(traceTiming(tr)).toEqual({ samples: 20, median_ms: 75, max_gap_ms: 75 });
+    expect(traceTiming(tr)).toMatchObject({ samples: 20, median_ms: 75, max_gap_ms: 75 });
+    expect(traceTiming(tr).max_step_deg).toBeLessThan(10);
+    const jump = tr.map((x, i) => (i === 12 ? { ...x, pitch: x.pitch + 40 } : x));
+    expect(stepBand(traceTiming(jump).max_step_deg)).toBe('25+');
     const slow = tr.map((s, i) => ({ ...s, t: i === 10 ? s.t + 400 : i > 10 ? s.t + 400 : s.t }));
     expect(traceTiming(slow).max_gap_ms).toBe(475);
     expect([50, 150, 300, 301, 800, 1500].map(gapBand)).toEqual([
@@ -20,7 +23,7 @@ describe('capture quality figures', () => {
       '500-1000',
       '1000+',
     ]);
-    expect(traceTiming([])).toEqual({ samples: 0, median_ms: 0, max_gap_ms: 0 });
+    expect(traceTiming([])).toEqual({ samples: 0, median_ms: 0, max_gap_ms: 0, max_step_deg: 0 });
   });
 
   it('names a device by browser family and system only', () => {
@@ -47,8 +50,8 @@ describe('capture quality figures', () => {
     const today = new Date().toISOString().slice(0, 10);
     const add = (outcome: string, device: string, gap: string, n: number) =>
       env.DB.prepare(
-        `INSERT INTO capture_stats (day, challenge, outcome, device, median_band, gap_band, n)
-         VALUES (?, 'turn_left', ?, ?, '100-200', ?, ?)`,
+        `INSERT INTO capture_stats (day, challenge, outcome, device, median_band, gap_band, step_band, n)
+         VALUES (?, 'turn_left', ?, ?, '100-200', ?, '<5', ?)`,
       )
         .bind(today, outcome, device, gap, n)
         .run();

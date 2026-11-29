@@ -1128,7 +1128,9 @@ interface CaptureStats {
   by_median: StatRow[];
   by_challenge: StatRow[];
   by_outcome: StatRow[];
+  by_step?: StatRow[];
 }
+const STEP_ORDER = ['<5', '5-10', '10-25', '25+'];
 const GAP_ORDER = ['<100', '100-200', '200-300', '300-500', '500-1000', '1000+'];
 
 /**
@@ -1176,6 +1178,16 @@ async function captureTab(ctx: AdminCtx): Promise<Node[]> {
     dataTable(
       cols(t('cq_gap')),
       rows(byGap, (k) => `${k} ms`),
+      empty(),
+    ),
+    h('h2', { class: 'section-title' }, t('cq_by_step')),
+    h('p', { class: 'muted' }, t('cq_by_step_hint')),
+    dataTable(
+      cols(t('cq_step')),
+      rows(
+        [...(s.by_step ?? [])].sort((a, b) => STEP_ORDER.indexOf(a.k) - STEP_ORDER.indexOf(b.k)),
+        (k) => `${k}°`,
+      ),
       empty(),
     ),
     h('h2', { class: 'section-title' }, t('cq_by_device')),

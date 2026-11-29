@@ -250,13 +250,14 @@ admin.get('/capture-stats', requireStaff('kyc:operator.read'), async (c) => {
               SUM(CASE WHEN outcome = 'LIVENESS_DISCONTINUOUS' THEN n ELSE 0 END) AS discontinuous
        FROM capture_stats WHERE day >= ? GROUP BY ${by} ORDER BY total DESC LIMIT 60`,
     ).bind(since);
-  const [byDay, byDevice, byGap, byMedian, byChallenge, byOutcome] = await c.env.DB.batch([
+  const [byDay, byDevice, byGap, byMedian, byChallenge, byOutcome, byStep] = await c.env.DB.batch([
     q('day'),
     q('device'),
     q('gap_band'),
     q('median_band'),
     q('challenge'),
     q('outcome'),
+    q('step_band'),
   ]);
   type Row = { k: string; total: number; accepted: number; discontinuous: number };
   const rows = (r: D1Result | undefined) => ((r?.results ?? []) as Row[]).map((x) => ({ ...x }));
@@ -269,6 +270,7 @@ admin.get('/capture-stats', requireStaff('kyc:operator.read'), async (c) => {
     by_median: rows(byMedian),
     by_challenge: rows(byChallenge),
     by_outcome: rows(byOutcome),
+    by_step: rows(byStep),
   });
 });
 

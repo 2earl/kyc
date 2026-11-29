@@ -12,21 +12,46 @@ export interface TraceTiming {
   median_ms: number;
   /** Longest interval between readings, ms. */
   max_gap_ms: number;
+  /** Largest head-angle change between two readings with one face, degrees. */
+  max_step_deg: number;
 }
 
 export function traceTiming(trace: readonly TraceSample[]): TraceTiming {
   const gaps: number[] = [];
+  let step = 0;
   for (let i = 1; i < trace.length; i++) {
     const a = trace[i - 1];
     const b = trace[i];
     if (a && b && Number.isFinite(a.t) && Number.isFinite(b.t)) gaps.push(b.t - a.t);
+    if (a && b && a.faces === 1 && b.faces === 1) {
+      const d = Math.max(
+        Math.abs(b.yaw - a.yaw),
+        Math.abs(b.pitch - a.pitch),
+        Math.abs(b.roll - a.roll),
+      );
+      if (Number.isFinite(d)) step = Math.max(step, d);
+    }
   }
   gaps.sort((x, y) => x - y);
   return {
     samples: trace.length,
     median_ms: gaps.length ? Math.round(gaps[Math.floor((gaps.length - 1) / 2)] ?? 0) : 0,
     max_gap_ms: gaps.length ? Math.round(gaps[gaps.length - 1] ?? 0) : 0,
+    max_step_deg: Math.round(step),
   };
+}
+
+/**
+ * The largest jump in head angle between two readings: `max_step_deg` (25 by default) refuses a
+ * trace with a bigger one. A noisy face tracker, not only a slow camera, can cause that.
+ */
+export const STEP_BANDS = ['<5', '5-10', '10-25', '25+'] as const;
+export type StepBand = (typeof STEP_BANDS)[number];
+export function stepBand(deg: number): StepBand {
+  if (deg < 5) return '<5';
+  if (deg < 10) return '5-10';
+  if (deg <= 25) return '10-25';
+  return '25+';
 }
 
 /** Fixed bands, so rows aggregate and no exact figure can fingerprint a device. */

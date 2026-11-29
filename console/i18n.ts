@@ -93,6 +93,10 @@ const tr = {
   cq_by_gap_hint:
     'Kural 300 ms üstü aralığı kesinti sayar. 300 ms üstü satırlarda kabul oranı düşükse dürüst kişiler yavaş telefonları yüzünden takılıyor demektir.',
   cq_gap: 'Aralık',
+  cq_by_step: 'İki okuma arasındaki en büyük açı sıçraması',
+  cq_by_step_hint:
+    'Kural 25° üstü sıçramayı kesinti sayar. Sıçramalar yavaş kameradan değil, yüz takibinin titremesinden de gelebilir.',
+  cq_step: 'Sıçrama',
   cq_by_device: 'Cihaza göre',
   cq_device: 'Tarayıcı · sistem',
   cq_by_challenge: 'Harekete göre',
@@ -1138,6 +1142,10 @@ const en: Record<Key, string> = {
   cq_by_gap_hint:
     'The rule counts a gap over 300 ms as a break. A low acceptance rate in the rows over 300 ms means honest people are stopped by slow phones.',
   cq_gap: 'Gap',
+  cq_by_step: 'Largest jump in head angle between two readings',
+  cq_by_step_hint:
+    'The rule counts a jump over 25° as a break. Jumps can come from a jittery face tracker, not only from a slow camera.',
+  cq_step: 'Jump',
   cq_by_device: 'By device',
   cq_device: 'Browser · system',
   cq_by_challenge: 'By movement',

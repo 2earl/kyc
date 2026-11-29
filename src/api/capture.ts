@@ -1,5 +1,5 @@
 import { config } from '../config';
-import { deviceClass, gapBand, traceTiming } from '../domain/capture-stats';
+import { deviceClass, gapBand, stepBand, traceTiming } from '../domain/capture-stats';
 import { isActive } from '../domain/session';
 import { Hono } from 'hono';
 import { systemClock, todayUtc } from '../adapters/system';
@@ -425,13 +425,23 @@ capture.post('/challenges/:id', async (c) => {
       device: deviceClass(c.req.header('user-agent') ?? ''),
       median_band: gapBand(timing.median_ms),
       gap_band: gapBand(timing.max_gap_ms),
+      step_band: stepBand(timing.max_step_deg),
     };
     const write = c.env.DB.prepare(
-      `INSERT INTO capture_stats (day, challenge, outcome, device, median_band, gap_band, n)
-       VALUES (?, ?, ?, ?, ?, ?, 1)
-       ON CONFLICT (day, challenge, outcome, device, median_band, gap_band) DO UPDATE SET n = n + 1`,
+      `INSERT INTO capture_stats (day, challenge, outcome, device, median_band, gap_band, step_band, n)
+       VALUES (?, ?, ?, ?, ?, ?, ?, 1)
+       ON CONFLICT (day, challenge, outcome, device, median_band, gap_band, step_band)
+       DO UPDATE SET n = n + 1`,
     )
-      .bind(row.day, row.challenge, row.outcome, row.device, row.median_band, row.gap_band)
+      .bind(
+        row.day,
+        row.challenge,
+        row.outcome,
+        row.device,
+        row.median_band,
+        row.gap_band,
+        row.step_band,
+      )
       .run()
       .catch(() => undefined);
     try {
