@@ -126,10 +126,10 @@ describe('layer 2: the server reads the ID card', () => {
     // The reader got the two photos and nothing else about the person.
     expect(cardCalls).toHaveLength(1);
     const body = JSON.parse(cardCalls[0]!.body) as {
-      tool_choice: { name: string };
+      tools: { name: string }[];
       messages: { content: { type: string; text?: string }[] }[];
     };
-    expect(body.tool_choice.name).toBe('report_card');
+    expect(body.tools.map((t) => t.name)).toEqual(['report_card']);
     const parts = body.messages[0]!.content;
     expect(parts.filter((p) => p.type === 'image')).toHaveLength(2);
     expect(JSON.stringify(parts.filter((p) => p.type === 'text'))).not.toContain(person(0).tckn);

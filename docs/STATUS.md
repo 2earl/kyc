@@ -252,6 +252,12 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - Even with the API answering, a vision model miscounts `<` fillers, so the MRZ failed its 30-
   character shape and the person was asked for new photos every time [Muhtemel]. Repaired now.
 - The card is photographed with the back camera at up to 1920×1080 (was 1280×720).
+- Root cause found by the deploy's live test (2026-11-29): the API answered 400 to every read.
+  Claude 5 models refuse a forced `tool_choice` ("tool"/"any") and sampling settings [Kesin, API
+  docs]. The request now offers the tool with `tool_choice: auto`, asks for `effort: medium`
+  (Claude 5 only), leaves 8192 tokens for adaptive thinking, and drops `minItems`/`maxItems`.
+  A refused call keeps its stable code and carries the API's error type (`api_error` in the
+  Worker log; the live test prints the API's message).
 
 ## Notes for the next session
 

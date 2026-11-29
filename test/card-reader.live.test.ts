@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:workers';
 import { describe, expect, it } from 'vitest';
-import { claudeCardReader } from '../src/adapters/card-reader';
+import { CardReaderError, claudeCardReader } from '../src/adapters/card-reader';
 import { completeFront } from '../src/domain/card-read';
 import { checkDocument } from '../src/domain/document';
 import { parseTd1 } from '../src/domain/mrz';
@@ -20,7 +20,14 @@ describe.skipIf(!live.LIVE_ANTHROPIC_API_KEY)('live card reader', () => {
       fetch,
       { enabled: true, model: live.LIVE_CARD_READER_MODEL || null },
     );
-    const read = await reader!.read(bytes(CARD_FRONT_JPEG_B64), bytes(CARD_BACK_JPEG_B64));
+    const read = await reader!
+      .read(bytes(CARD_FRONT_JPEG_B64), bytes(CARD_BACK_JPEG_B64))
+      .catch((e: unknown) => {
+        // Surface the API's reason (a refused parameter, a bad key) in the deploy log.
+        if (e instanceof CardReaderError)
+          throw new Error(`${e.message} (${e.detail ?? 'no detail'})`);
+        throw e;
+      });
     const p = person(3);
     // What went wrong, without anything about a real person (the card is synthetic).
     const report = JSON.stringify({ ...read, model: reader!.model });

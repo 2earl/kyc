@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { claudeCardReader } from '../src/adapters/card-reader';
+import { CardReaderError, claudeCardReader } from '../src/adapters/card-reader';
 import { completeFront, fillFront, parseCardRead } from '../src/domain/card-read';
 import { checkDocument } from '../src/domain/document';
 import { parseTd1 } from '../src/domain/mrz';
@@ -181,7 +181,7 @@ describe('the Claude API call', () => {
   const ok = () => Response.json(cardAnswer(person(0)));
   const img = new Uint8Array([0xff, 0xd8, 0xff, 0xe0]);
 
-  it('sends both images and forces the report tool, without sampling settings', async () => {
+  it('sends both images and offers the report tool the way Claude 5 models accept it', async () => {
     const calls: { body: string; headers: Headers }[] = [];
     const reader = claudeCardReader(env, (_u, init) => {
       calls.push({ body: init?.body as string, headers: new Headers(init?.headers) });
@@ -190,8 +190,17 @@ describe('the Claude API call', () => {
     const r = await reader!.read(img, img);
     expect(r.is_turkish_national_id).toBe(true);
     const body = JSON.parse(calls[0]!.body) as Record<string, unknown>;
+    // Claude 5 models answer 400 to a forced tool, to sampling settings, and to a disabled thinking.
     expect(body).not.toHaveProperty('temperature');
-    expect(body.tool_choice).toEqual({ type: 'tool', name: 'report_card' });
+    expect(body).not.toHaveProperty('top_p');
+    expect(body).not.toHaveProperty('top_k');
+    expect(body).not.toHaveProperty('thinking');
+    expect(body.tool_choice).toEqual({ type: 'auto' });
+    expect(body.output_config).toEqual({ effort: 'medium' });
+    // Adaptive thinking spends from max_tokens before the tool call.
+    expect(body.max_tokens).toBeGreaterThanOrEqual(4096);
+    const schema = JSON.stringify((body.tools as { input_schema: unknown }[])[0]!.input_schema);
+    expect(schema).not.toMatch(/minItems|maxItems|minLength|maxLength/);
     expect(calls[0]!.headers.get('x-api-key')).toBe('sk-test');
     const content = (body.messages as { content: { type: string }[] }[])[0]!.content;
     expect(content.filter((c) => c.type === 'image')).toHaveLength(2);
@@ -230,5 +239,53 @@ describe('the Claude API call', () => {
     });
     await expect(reader!.read(img, img)).rejects.toThrow('card_reader_http_400');
     expect(n).toBe(1);
+  });
+
+  it("keeps the API's reason apart from the stable error code", async () => {
+    const reader = claudeCardReader(env, () =>
+      Promise.resolve(
+        Response.json(
+          { type: 'error', error: { type: 'invalid_request_error', message: 'bad field' } },
+          { status: 400 },
+        ),
+      ),
+    );
+    const e = await reader!.read(img, img).catch((x: unknown) => x);
+    expect(e).toBeInstanceOf(CardReaderError);
+    expect((e as CardReaderError).message).toBe('card_reader_http_400');
+    expect((e as CardReaderError).detail).toBe('invalid_request_error – bad field');
+  });
+
+  it('finds the tool call after thinking blocks, and names a missing one', async () => {
+    const answer = cardAnswer(person(0)) as { content: unknown[] };
+    const thinking = {
+      ...answer,
+      content: [{ type: 'thinking', thinking: '…' }, ...answer.content],
+    };
+    const reader = claudeCardReader(env, () => Promise.resolve(Response.json(thinking)));
+    expect((await reader!.read(img, img)).is_turkish_national_id).toBe(true);
+    const silent = claudeCardReader(env, () =>
+      Promise.resolve(
+        Response.json({ stop_reason: 'max_tokens', content: [{ type: 'text', text: 'hm' }] }),
+      ),
+    );
+    const e = await silent!.read(img, img).catch((x: unknown) => x);
+    expect((e as CardReaderError).message).toBe('card_reader_no_answer');
+    expect((e as CardReaderError).detail).toBe('max_tokens');
+  });
+
+  it('sends no Claude 5 effort setting to an older model the operator pinned', async () => {
+    let body: Record<string, unknown> = {};
+    const reader = claudeCardReader(
+      env,
+      (_u, init) => {
+        body = JSON.parse(init?.body as string) as Record<string, unknown>;
+        return Promise.resolve(ok());
+      },
+      { enabled: true, model: 'claude-sonnet-4-5' },
+    );
+    await reader!.read(img, img);
+    expect(body.model).toBe('claude-sonnet-4-5');
+    expect(body).not.toHaveProperty('output_config');
   });
 });
