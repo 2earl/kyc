@@ -37,6 +37,7 @@ import type { HandoffUi } from './handoff';
 import {
   Cannot,
   type CameraProblem,
+  type CardCamera,
   type CardHint,
   type CardSide,
   type DocumentOffer,
@@ -49,7 +50,7 @@ import {
 } from './flow';
 import { DOC_CONSENT_VERSION, fill, locales, type Locale, type Strings } from './i18n';
 import { readPdfQr } from './qr';
-import type { FaceTick, Facing } from './vision';
+import type { CardTick, FaceTick, Facing } from './vision';
 
 type Child = Node | string | null | undefined | false;
 const SVG = 'http://www.w3.org/2000/svg';
@@ -120,6 +121,8 @@ const ALL_PHASES: Exclude<Phase, null>[] = ['consent', 'face', 'card', 'docs'];
 interface Stage {
   root: HTMLElement;
   ring: SVGElement | null;
+  /** The card stage's hold bar (CCR-23). */
+  bar: HTMLElement | null;
   chip: HTMLElement;
   chipText: HTMLElement;
 }
@@ -348,7 +351,13 @@ export class DomUi implements Ui, HandoffUi {
     const chipText = h('span', {});
     const chip = h('div', { class: 'chip', role: 'status' }, chipText);
     box.append(this.video, overlay, chip);
-    this.stage = { root: box, ring, chip, chipText };
+    // The card's hold before the photo takes itself, as a bar under the frame (CCR-23).
+    let bar: HTMLElement | null = null;
+    if (kind === 'card') {
+      bar = h('span', {});
+      box.append(h('div', { class: 'scanbar', 'aria-hidden': 'true' }, bar));
+    }
+    this.stage = { root: box, ring, bar, chip, chipText };
     void this.video.play().catch(() => undefined);
     return box;
   }
@@ -699,15 +708,32 @@ export class DomUi implements Ui, HandoffUi {
     ]);
   }
 
-  cardPhoto(side: CardSide, take: () => Promise<Bytes>, facing: Facing): Promise<Bytes> {
+  cardPhoto(side: CardSide, camera: CardCamera, facing: Facing): Promise<Bytes> {
     return new Promise((resolve, reject) => {
       const t = () => this.t;
       let photo: Bytes | null = null;
       let url: string | null = null;
       let failed = false;
+      let auto: AbortController | null = null;
+      let slow: ReturnType<typeof setTimeout> | null = null;
+      let light = false;
       const retryNote = this.notice;
       this.notice = null;
+      const stopAuto = () => {
+        auto?.abort();
+        auto = null;
+        if (slow) clearTimeout(slow);
+        slow = null;
+      };
+      const show = (b: Bytes) => {
+        stopAuto();
+        photo = b;
+        if (url) URL.revokeObjectURL(url);
+        url = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' }));
+        review();
+      };
       const capture = () => {
+        const hint = h('div', {});
         this.show('card', () => [
           this.head(
             t().cardTitle[side],
@@ -718,36 +744,63 @@ export class DomUi implements Ui, HandoffUi {
           this.stageFor('card', false),
           failed ? this.callout('alert', t().photoFailed) : null,
           retryNote ? this.callout(retryNote.kind, retryNote.text) : null,
+          hint,
           h(
             'div',
             { class: 'actions' },
             this.button(t().shutter, 'action', () => {
-              void take()
-                .then((b) => {
-                  photo = b;
-                  if (url) URL.revokeObjectURL(url);
-                  url = URL.createObjectURL(new Blob([b], { type: 'image/jpeg' }));
-                  review();
-                })
+              stopAuto();
+              void camera
+                .take()
+                .then(show)
                 .catch(() => {
                   failed = true;
                   capture();
                 });
             }),
+            camera.torch
+              ? this.button(light ? t().torchOff : t().torchOn, 'outline', () => {
+                  void camera.setTorch(!light).then((on) => {
+                    light = on;
+                    capture();
+                  });
+                })
+              : null,
           ),
           this.cannotControl(() => {
+            stopAuto();
             if (url) URL.revokeObjectURL(url);
             reject(new Cannot());
           }),
         ]);
-        this.stage?.chipText.replaceChildren(icon(Camera, 16), ' ', t().cardChip);
+        this.cardTick({ issue: 'no_card', progress: 0 });
+        // The photo takes itself when the card is clear; the shutter is always there too.
+        stopAuto();
+        const ctl = new AbortController();
+        auto = ctl;
+        slow = setTimeout(() => {
+          hint.replaceChildren(this.callout('info', t().cardAutoSlow));
+        }, 15_000);
+        camera
+          .auto({
+            signal: ctl.signal,
+            onTick: (tk) => {
+              if (auto === ctl) this.cardTick(tk);
+            },
+          })
+          .then((b) => {
+            if (auto === ctl) show(b);
+          })
+          .catch(() => {
+            // Aborted (shutter, retake, "I can't") or no camera frame: the shutter remains.
+          });
       };
       const review = () => {
         this.show('card', () => [
-          this.head(t().reviewTitle, t().reviewText),
+          this.head(t().reviewTitle, t().reviewCardText[side]),
           h(
             'div',
-            { class: 'stage card still' },
+            { class: 'stage card still shot' },
             h('img', { src: url ?? '', alt: t().cardTitle[side], class: 'feed' }),
           ),
           h(
@@ -766,6 +819,19 @@ export class DomUi implements Ui, HandoffUi {
       };
       capture();
     });
+  }
+
+  /** The card stage follows what the camera sees (CCR-23). */
+  private cardTick(tk: CardTick): void {
+    const s = this.stage;
+    if (!s) return;
+    const ok = tk.issue === null;
+    s.root.classList.toggle('ok', ok);
+    s.root.classList.toggle('warn', !ok && tk.issue !== 'no_card');
+    const text = ok ? this.t.cardIssue.ok : this.t.cardIssue[tk.issue ?? 'no_card'];
+    if (s.chipText.textContent !== ` ${text}`)
+      s.chipText.replaceChildren(icon(Camera, 16), ' ', text);
+    if (s.bar) s.bar.style.width = `${Math.round(tk.progress * 100)}%`;
   }
 
   working(): void {

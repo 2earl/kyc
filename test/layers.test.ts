@@ -6,7 +6,7 @@ import { parseFeatures, parsePrices, statementLines } from '../src/domain/billin
 import { decide } from '../src/domain/decision';
 import type { CheckDraft } from '../src/domain/document';
 import { deliver } from '../src/queue';
-import { cardAnswer } from './fixtures/card';
+import { cardAnswer, mrzAnswer } from './fixtures/card';
 import { mrzOf, person } from './fixtures/people';
 import { Browser, HOST, JPEG, j, newSession, runLiveness } from './flow';
 import { bearer } from './helpers';
@@ -158,6 +158,38 @@ describe('layer 2: the server reads the ID card', () => {
     expect(await read(s.b)).toMatchObject({ status: 'retry', hint: 'glare' });
     cardReply = () => Response.json(cardAnswer(person(0)));
     expect((await read(s.b)).status).toBe('accepted');
+  });
+
+  it('a misread MRZ is read once more, alone, and accepted when it passes (CCR-23)', async () => {
+    const s = await started(2);
+    const bad = mrzOf(person(0)).map((l, i) => (i === 1 ? `${l.slice(0, 6)}0${l.slice(7)}` : l));
+    let n = 0;
+    cardReply = () =>
+      Response.json(n++ === 0 ? cardAnswer(person(0), { mrz: bad }) : mrzAnswer(mrzOf(person(0))));
+    expect((await read(s.b)).status).toBe('accepted');
+    expect(cardCalls).toHaveLength(2);
+    const second = JSON.parse(cardCalls[1]!.body) as {
+      tools: { name: string }[];
+      messages: { content: { type: string }[] }[];
+    };
+    expect(second.tools.map((t) => t.name)).toEqual(['report_mrz']);
+    // Only the back goes the second time.
+    expect(second.messages[0]!.content.filter((p) => p.type === 'image')).toHaveLength(1);
+  });
+
+  it('a second reading that fails too asks again for the back only (CCR-23)', async () => {
+    const s = await started(2);
+    const bad = mrzOf(person(0)).map((l, i) => (i === 1 ? `${l.slice(0, 6)}0${l.slice(7)}` : l));
+    let n = 0;
+    cardReply = () =>
+      Response.json(n++ === 0 ? cardAnswer(person(0), { mrz: bad }) : mrzAnswer(bad));
+    expect(await read(s.b)).toMatchObject({ status: 'retry', retake: ['back'] });
+    // A front without its fields: the front only.
+    cardReply = () => Response.json(cardAnswer(person(0), { front: { surname: 'X' } }));
+    expect(await read(s.b)).toMatchObject({ status: 'retry', retake: ['front'] });
+    // Not a T.C. card: both.
+    cardReply = () => Response.json(cardAnswer(person(0), { is_turkish_national_id: false }));
+    expect(await read(s.b)).toMatchObject({ status: 'retry', retake: ['front', 'back'] });
   });
 
   it('check digits that pass outrank the reader calling a photo unreadable (CCR-22)', async () => {

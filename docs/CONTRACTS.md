@@ -773,7 +773,7 @@ one, and a workflow asks for exactly one layer. Pure rules: `src/domain/layers.t
   `prices.session`; included sessions cover the dearest layer first.
 - **Card reading (layers 2–3).** `POST /c/v1/document/read` `{ front_evidence_id,
   back_evidence_id }` (evidence of kinds `doc_front`, `doc_back`) →
-  `{ status: 'accepted' }` | `{ status: 'retry', hint, attempts_left }` |
+  `{ status: 'accepted' }` | `{ status: 'retry', hint, attempts_left, retake }` (§31) |
   `{ status: 'unavailable' }` | `{ status: 'failed', reason, state, return_url }`.
   `hint`: `not_id_card | glare | blur | cropped | dark | unreadable`. Attempts share
   `policy.limits.document_attempts_per_side`; the last unreadable attempt is accepted for review
@@ -889,3 +889,32 @@ not counted). Unsigned like `/open`, it opens nothing and returns no personal da
 - **Live test** `test/card-reader.live.test.ts`: the real API on photo-like JPEGs of a synthetic
   card (`scripts/make-card-fixture.mjs`, marked ÖRNEK / SPECIMEN); runs in the deploy with the
   production key and fails the deploy if any server check fails on what was read.
+
+## 31. Card capture by itself, flattened photos, per-side retake, second MRZ read (CCR-23, 2026-11-29)
+
+- **Capture app** (`client/vision/card-scan.ts`, pure, `test/card-scan.test.ts`): about 8 times a
+  second the drawn frame's area is analysed in grayscale; the four card edges are looked for near
+  the frame's sides (8 segments per side, a line through at least 6 that agree), corners where
+  they meet. The photo is taken by itself when the card spans ≥ 72 % of the frame's width, edges
+  within 9° and opposite sides within 12 %, mean brightness ≥ 60, near-white share ≤ 1.2 %,
+  sharpness ≥ 80 % of the sharpest frame in the last 2 s, and the corners held within 1.5 % of
+  the frame's width for 600 ms. These are client UX settings, not policy; the server's checks
+  are unchanged. The shutter stays available; after 15 s a hint says so.
+- **Photo**: the card cut out of the full-size frame and flattened to the ID-1 shape (85.6 ×
+  53.98 mm) with a projective warp, 2 % outside its edges, up to 1600 px wide, JPEG within the
+  card photo limit. The shutter photo is flattened the same way when the card is seen, else it is
+  the drawn frame's area. Back camera: continuous focus, exposure and white balance where the
+  browser allows; a light toggle where the camera has one.
+- **Vision** (`client/vision.ts`): `still()` is replaced by `scanCard(maxBytes, hooks)` and
+  `cardStill(maxBytes)`; `hasTorch()`, `setTorch(on)` added.
+- **`POST /c/v1/document/read` retry** adds `retake: ('front' | 'back')[]`: the photos to take
+  again. Front fields incomplete → front; MRZ failures → back; an ID number failing its own check
+  digits → that side; plus any side the reader reported a problem on; otherwise both. Clients
+  that ignore `retake` take both again.
+- **Card reader**: the report tool has `front_problems` and `back_problems` instead of one
+  `problems` list (an answer with `problems` counts for both sides). When the MRZ fails its check
+  digits or its shape, the server asks the model once more for the back's MRZ alone (tool
+  `report_mrz`: `readable`, `lines`); the lines are repaired and must pass the same check digits.
+  New `card_reads` outcomes: `mrz_second_read_ok`, `mrz_second_read_failed` (counted besides the
+  reading's final outcome); `retry_tckn_misread_front`, `retry_tckn_misread_back` replace
+  `retry_tckn_misread`.

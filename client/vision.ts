@@ -28,6 +28,22 @@ export interface FaceTick {
   progress: number;
 }
 
+/** What the person should change about the card in the frame (CCR-23). */
+export type CardIssue =
+  'no_card' | 'too_far' | 'not_straight' | 'dark' | 'glare' | 'blur' | 'hold_still' | null;
+
+export interface CardTick {
+  issue: CardIssue;
+  /** 0..1 of the short hold before the photo is taken by itself. */
+  progress: number;
+}
+
+export interface CardHooks {
+  /** Aborted when the person takes the photo themselves or leaves the step. */
+  signal?: AbortSignal;
+  onTick?(tick: CardTick): void;
+}
+
 export interface StepHooks {
   /** Aborted when the person presses "I can't do this"; the step then throws `Cannot`. */
   signal?: AbortSignal;
@@ -71,8 +87,21 @@ export interface Vision {
   cardReader(): boolean;
   /** Switches camera; resolves with the facing actually in use (a laptop has only one). */
   useCamera(facing: Facing): Promise<Facing>;
-  /** A JPEG of the current frame, at most `maxBytes`. */
-  still(maxBytes: number): Promise<Bytes>;
+  /**
+   * Watches the card in the frame and takes its photo by itself once it is whole, straight, lit,
+   * without glare, sharp and held still (CCR-23). The photo is the card alone, flattened to the
+   * ID-1 shape, at most `maxBytes`. Rejects with an `AbortError` when `hooks.signal` aborts.
+   */
+  scanCard(maxBytes: number, hooks?: CardHooks): Promise<Bytes>;
+  /**
+   * The person pressed the shutter: the card in the current frame, flattened like `scanCard`'s
+   * photo when it is seen, otherwise the area of the drawn frame. At most `maxBytes`.
+   */
+  cardStill(maxBytes: number): Promise<Bytes>;
+  /** Whether the camera in use has a light the page can switch (most phones' back camera). */
+  hasTorch(): boolean;
+  /** Switches that light; resolves with whether it is on. */
+  setTorch(on: boolean): Promise<boolean>;
   scanBack(): Promise<{ image: Bytes; mrz: [string, string, string] }>;
   scanFront(): Promise<{
     front: Bytes;

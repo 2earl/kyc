@@ -16,12 +16,25 @@ import type { Bytes } from '../api';
 import {
   CameraError,
   Cannot,
+  type CardHooks,
   ModelsMissing,
   type Facing,
   type FrontFields,
   type StepHooks,
   type Vision,
 } from '../vision';
+import {
+  CardWatch,
+  type Quad,
+  analysisRegion,
+  findCard,
+  grow,
+  guideInVideo,
+  outputSize,
+  toGray,
+  toVideo,
+  warp,
+} from './card-scan';
 import {
   CLIENT_POLICY,
   GESTURE_LABEL,
@@ -38,6 +51,9 @@ const HOLD_MS = 700;
 /** Keep watching this long after the client sees the action done, so the server sees it too. */
 const TAIL_MS = 450;
 const LIVE_MAX_BYTES = 190 * 1024;
+/** The card is looked for ~8 times a second, in a picture of the frame about this wide. */
+const CARD_SCAN_MS = 120;
+const CARD_SCAN_WIDTH = 400;
 
 interface Seen {
   faces: number;
@@ -64,6 +80,7 @@ export class MediaPipeVision implements Vision {
   private lastTs = 0;
   private base = { yaw: 0, pitch: 0 };
   private reference: Promise<Bytes> | null = null;
+  private torchOn = false;
 
   constructor(
     private readonly video: HTMLVideoElement,
@@ -154,8 +171,23 @@ export class MediaPipeVision implements Vision {
             : 'denied',
       );
     }
-    const reported = this.stream.getVideoTracks()[0]?.getSettings().facingMode;
+    const track = this.stream.getVideoTracks()[0];
+    const reported = track?.getSettings().facingMode;
     this.facing = reported === 'environment' ? 'environment' : 'user';
+    this.torchOn = false;
+    // CCR-23: keep focus, exposure and white balance following the card where the camera lets
+    // the page ask (Chrome on Android); elsewhere this is a no-op.
+    if (track && this.facing === 'environment') {
+      const caps = (track.getCapabilities?.() ?? {}) as Record<string, unknown>;
+      const want: Record<string, string> = {};
+      for (const k of ['focusMode', 'exposureMode', 'whiteBalanceMode'])
+        if (Array.isArray(caps[k]) && (caps[k] as string[]).includes('continuous'))
+          want[k] = 'continuous';
+      if (Object.keys(want).length)
+        await track
+          .applyConstraints({ advanced: [want as MediaTrackConstraintSet] })
+          .catch(() => undefined);
+    }
     this.video.srcObject = this.stream;
     await this.video.play();
     // Wait for real dimensions: a still taken before the first frame is empty.
@@ -361,8 +393,149 @@ export class MediaPipeVision implements Vision {
     return false;
   }
 
-  still(maxBytes: number): Promise<Bytes> {
-    return this.snapshot(maxBytes, 1600);
+  hasTorch(): boolean {
+    const t = this.stream?.getVideoTracks()[0];
+    const caps = (t?.getCapabilities?.() ?? {}) as { torch?: boolean };
+    return caps.torch === true;
+  }
+
+  async setTorch(on: boolean): Promise<boolean> {
+    const t = this.stream?.getVideoTracks()[0];
+    if (!t || !this.hasTorch()) return false;
+    try {
+      await t.applyConstraints({ advanced: [{ torch: on } as MediaTrackConstraintSet] });
+      this.torchOn = on;
+    } catch {
+      // The light is busy or refused: leave it as it was.
+    }
+    return this.torchOn;
+  }
+
+  /**
+   * The drawn frame's area of the current video frame as a small grayscale picture, and where the
+   * frame lies in it (card-scan.ts works in those pixels).
+   */
+  private cardFrame(canvas: HTMLCanvasElement) {
+    const v = this.video;
+    const vw = v.videoWidth;
+    const vh = v.videoHeight;
+    if (vw === 0 || vh === 0) return null;
+    // The stage is 4:3 (style.css); its displayed size decides what cover cuts off.
+    const sw = v.clientWidth || 400;
+    const sh = v.clientHeight || 300;
+    const guide = guideInVideo(vw, vh, sw, sh);
+    const region = analysisRegion(guide, vw, vh);
+    const scale = Math.min(1, CARD_SCAN_WIDTH / region.w);
+    canvas.width = Math.max(1, Math.round(region.w * scale));
+    canvas.height = Math.max(1, Math.round(region.h * scale));
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.drawImage(v, region.x, region.y, region.w, region.h, 0, 0, canvas.width, canvas.height);
+    const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+    return {
+      gray: toGray(img.data, canvas.width, canvas.height),
+      guide: {
+        x: (guide.x - region.x) * scale,
+        y: (guide.y - region.y) * scale,
+        w: guide.w * scale,
+        h: guide.h * scale,
+      },
+      videoGuide: guide,
+      region,
+      scale,
+    };
+  }
+
+  scanCard(maxBytes: number, hooks: CardHooks = {}): Promise<Bytes> {
+    const watch = new CardWatch();
+    const canvas = document.createElement('canvas');
+    return new Promise<Bytes>((resolve, reject) => {
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const abort = () => {
+        if (timer) clearTimeout(timer);
+        reject(new DOMException('aborted', 'AbortError'));
+      };
+      if (hooks.signal?.aborted) return abort();
+      hooks.signal?.addEventListener('abort', abort, { once: true });
+      const tick = () => {
+        timer = null;
+        if (hooks.signal?.aborted) return;
+        const f = this.cardFrame(canvas);
+        if (!f) {
+          timer = setTimeout(tick, CARD_SCAN_MS);
+          return;
+        }
+        const t = watch.feed(f.gray, f.guide, performance.now());
+        hooks.onTick?.({ issue: t.issue, progress: t.progress });
+        if (t.ready && t.found) {
+          hooks.signal?.removeEventListener('abort', abort);
+          this.flatCard(toVideo(t.found.quad, f.region, f.scale), maxBytes).then(resolve, reject);
+          return;
+        }
+        timer = setTimeout(tick, CARD_SCAN_MS);
+      };
+      tick();
+    });
+  }
+
+  async cardStill(maxBytes: number): Promise<Bytes> {
+    const f = this.cardFrame(document.createElement('canvas'));
+    if (!f) throw new CameraError('busy');
+    const found = findCard(f.gray, f.guide);
+    const g = f.videoGuide;
+    const quad: Quad = found
+      ? toVideo(found.quad, f.region, f.scale)
+      : [
+          [g.x, g.y],
+          [g.x + g.w, g.y],
+          [g.x + g.w, g.y + g.h],
+          [g.x, g.y + g.h],
+        ];
+    return this.flatCard(quad, maxBytes);
+  }
+
+  /**
+   * The card cut out of the full-size video frame and flattened to the ID-1 shape (card-scan.ts
+   * `warp`), a little outside its edges so that the rounded corners stay in, as a JPEG.
+   */
+  private async flatCard(quadInVideo: Quad, maxBytes: number): Promise<Bytes> {
+    const v = this.video;
+    if (v.videoWidth === 0) throw new CameraError('busy');
+    const q = grow(quadInVideo, 0.02);
+    const x0 = Math.max(0, Math.floor(Math.min(...q.map((p) => p[0]))));
+    const y0 = Math.max(0, Math.floor(Math.min(...q.map((p) => p[1]))));
+    const x1 = Math.min(v.videoWidth, Math.ceil(Math.max(...q.map((p) => p[0]))));
+    const y1 = Math.min(v.videoHeight, Math.ceil(Math.max(...q.map((p) => p[1]))));
+    const src = document.createElement('canvas');
+    src.width = Math.max(1, x1 - x0);
+    src.height = Math.max(1, y1 - y0);
+    const sctx = src.getContext('2d', { willReadFrequently: true });
+    if (!sctx) throw new CameraError('busy');
+    sctx.drawImage(v, x0, y0, src.width, src.height, 0, 0, src.width, src.height);
+    const pixels = sctx.getImageData(0, 0, src.width, src.height).data;
+    const local = q.map(([x, y]) => [x - x0, y - y0]) as Quad;
+    let { w, h } = outputSize(local);
+    for (let attempt = 0; attempt < 6; attempt++) {
+      const out = document.createElement('canvas');
+      out.width = w;
+      out.height = h;
+      const octx = out.getContext('2d');
+      if (!octx) break;
+      octx.putImageData(
+        new ImageData(warp(pixels, src.width, src.height, local, w, h), w, h),
+        0,
+        0,
+      );
+      for (const quality of [0.92, 0.85, 0.78]) {
+        const blob = await new Promise<Blob | null>((r) => {
+          out.toBlob(r, 'image/jpeg', quality);
+        });
+        if (blob && blob.size <= maxBytes) return new Uint8Array(await blob.arrayBuffer());
+      }
+      w = Math.round(w * 0.85);
+      h = Math.round(h * 0.85);
+    }
+    throw new CameraError('busy');
   }
 
   /** A JPEG of the current frame, scaled to `maxSide` and re-encoded until it fits `maxBytes`. */
