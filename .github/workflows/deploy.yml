@@ -100,6 +100,16 @@ jobs:
             echo "::warning::ANTHROPIC_API_KEY is not set: the card reader stays off (cards go to a person)."
             exit 0
           fi
+          # The key and the model the reader uses must answer before the key goes to the Worker.
+          code=$(curl -sS -o /tmp/claude.json -w '%{http_code}' https://api.anthropic.com/v1/messages \
+            -H "x-api-key: $ANTHROPIC_API_KEY" -H 'anthropic-version: 2023-06-01' \
+            -H 'content-type: application/json' \
+            -d '{"model":"claude-sonnet-5-5","max_tokens":1,"messages":[{"role":"user","content":"ok"}]}')
+          if [ "$code" != "200" ]; then
+            echo "::error::Card reader check failed: HTTP $code $(jq -r '.error.type // empty' /tmp/claude.json)"
+            exit 1
+          fi
+          echo "Card reader key and model answer."
           printf '%s' "$ANTHROPIC_API_KEY" | pnpm exec wrangler secret put ANTHROPIC_API_KEY
 
       # GitHub's runners are datacenter addresses that Cloudflare sometimes challenges before the
