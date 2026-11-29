@@ -177,6 +177,8 @@ export async function acceptDocument(
     type: string;
     contentType: string | null;
     consent: string | null;
+    /** `X-Document-QR`: the QR code read from the PDF in the person's browser, base64url. */
+    qr: string | null;
     body: Uint8Array;
     stateOk: boolean;
   },
@@ -199,6 +201,10 @@ export async function acceptDocument(
   const consent = a.consent;
   if (meta.sensitive === 1 && (consent === null || !/^[A-Za-z0-9._-]{1,32}$/.test(consent)))
     return { status: 422, error: 'consent_required' };
+  // Every catalogue document is an e-Devlet document with a QR code that checks it at the source
+  // (owner, 2026-11-29): a PDF without one is not one of them.
+  const qr = decodeQr(a.qr);
+  if (qr === null) return { status: 422, error: 'qr_missing' };
   if (meta.mode === 'sandbox') return { status: 200, body: { ok: true, stored: false } };
 
   const now = systemClock.now();
@@ -218,12 +224,14 @@ export async function acceptDocument(
   const stored = await storeEvidence(env, tenantId, sessionId, `supp_${type}`, null, body);
   if (prev?.evidence_id) await deleteEvidence(env, tenantId, sessionId, prev.evidence_id, now);
   const id = prev?.id ?? newId('dcr', systemClock, systemRandom);
+  // The QR text may carry the barcode and the person's ID number: sealed like identity data.
+  const qrSealed = await Keyring.parse(env.MASTER_KEY).seal(tenantId, 'document_qr', qr);
   await env.DB.prepare(
-    `INSERT INTO document_requests (id, tenant_id, session_id, type, status, evidence_id, consent_version, created_at)
-     VALUES (?1, ?2, ?3, ?4, 'uploaded', ?5, ?6, ?7)
-     ON CONFLICT (session_id, type) DO UPDATE SET evidence_id = ?5, consent_version = ?6, status = 'uploaded'`,
+    `INSERT INTO document_requests (id, tenant_id, session_id, type, status, evidence_id, consent_version, created_at, qr_sealed)
+     VALUES (?1, ?2, ?3, ?4, 'uploaded', ?5, ?6, ?7, ?8)
+     ON CONFLICT (session_id, type) DO UPDATE SET evidence_id = ?5, consent_version = ?6, status = 'uploaded', qr_sealed = ?8`,
   )
-    .bind(id, tenantId, sessionId, type, stored.evidenceId, consent, now)
+    .bind(id, tenantId, sessionId, type, stored.evidenceId, consent, now, qrSealed)
     .run();
   await appendAudit(env.DB, {
     tenant_id: tenantId,
@@ -233,6 +241,34 @@ export async function acceptDocument(
     target: safeId(id),
   });
   return { status: 201, body: { id, type, status: 'uploaded' } };
+}
+
+/** The QR text from `X-Document-QR` (base64url of UTF-8), or null when absent or not text. */
+export function decodeQr(raw: string | null): string | null {
+  if (!raw || raw.length > 2048 || !/^[A-Za-z0-9_-]+$/.test(raw)) return null;
+  try {
+    const bin = atob(raw.replace(/-/g, '+').replace(/_/g, '/'));
+    const text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(
+      Uint8Array.from(bin, (ch) => ch.charCodeAt(0)),
+    );
+    // Printable text only: a QR code that decodes to control characters is not a document's.
+    const printable = Array.from(text).every(
+      (ch) => ch.charCodeAt(0) >= 0x20 && ch.charCodeAt(0) !== 0x7f,
+    );
+    return text.length > 0 && text.length <= 1024 && printable ? text : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Where a document's QR code points, when it is e-Devlet's own document check. */
+export function edevletCheckUrl(qr: string): string | null {
+  try {
+    const u = new URL(qr);
+    return u.protocol === 'https:' && /(^|\.)turkiye\.gov\.tr$/.test(u.hostname) ? u.href : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The operator's back-office settings (`platform_settings` key `backoffice`), with defaults. */

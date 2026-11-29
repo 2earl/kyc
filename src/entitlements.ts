@@ -2,9 +2,11 @@ import {
   type PlanFeatures,
   type PlanPrices,
   type Usage,
+  featuresOf,
   periodBounds,
   periodOf,
 } from './domain/billing';
+import { isLayer } from './domain/layers';
 
 export interface ActivePlan {
   subscription_id: string;
@@ -36,7 +38,7 @@ export async function activePlan(db: D1Database, tenantId: string): Promise<Acti
   if (!r) return null;
   return {
     ...r,
-    features: JSON.parse(r.features) as PlanFeatures,
+    features: featuresOf(JSON.parse(r.features)),
     prices: JSON.parse(r.prices) as PlanPrices,
   };
 }
@@ -48,14 +50,17 @@ export async function usageOf(db: D1Database, tenantId: string, period: string):
   if (!b) return out;
   const rows = await db
     .prepare(
-      `SELECT kind, item, COUNT(*) AS n FROM usage_events
-       WHERE tenant_id = ? AND mode = 'live' AND at >= ? AND at < ? GROUP BY kind, item`,
+      `SELECT kind, item, layer, COUNT(*) AS n FROM usage_events
+       WHERE tenant_id = ? AND mode = 'live' AND at >= ? AND at < ? GROUP BY kind, item, layer`,
     )
     .bind(tenantId, b.from, b.to)
-    .all<{ kind: string; item: string | null; n: number }>();
+    .all<{ kind: string; item: string | null; layer: number | null; n: number }>();
   for (const r of rows.results) {
-    if (r.kind === 'session_completed') out.sessions += r.n;
-    else if (r.kind === 'managed_review') out.managed_reviews += r.n;
+    if (r.kind === 'session_completed') {
+      out.sessions += r.n;
+      if (isLayer(r.layer))
+        out.layers = { ...out.layers, [r.layer]: (out.layers?.[r.layer] ?? 0) + r.n };
+    } else if (r.kind === 'managed_review') out.managed_reviews += r.n;
     else if (r.kind === 'document_verified' && r.item) out.documents[r.item] = r.n;
   }
   return out;

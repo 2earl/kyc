@@ -11,6 +11,7 @@ import { chromium } from 'playwright-core';
 import { createServer } from 'node:http';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
+import { qrPdf } from './qr-pdf.mjs';
 
 const ROOT = 'public';
 const withModels = existsSync('public/capture/models/face_landmarker.f16.v1.task');
@@ -27,6 +28,7 @@ const CSP = [...cspBlock.matchAll(/"([^"]+)"|'([^']+)'/g)]
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript',
+  '.mjs': 'text/javascript',
   '.css': 'text/css',
   '.woff2': 'font/woff2',
   '.wasm': 'application/wasm',
@@ -88,7 +90,7 @@ async function run({ name, viewport, locale, sessionLocale, scheme }) {
     }),
   );
   let cannots = 0;
-  const api = { challenges: 0 };
+  const api = { challenges: 0, reads: 0, qr: null };
   await page.route('**/c/v1/**', async (r) => {
     const u = new URL(r.request().url());
     const p = u.pathname.replace('/c/v1', '');
@@ -100,6 +102,7 @@ async function run({ name, viewport, locale, sessionLocale, scheme }) {
         locale: sessionLocale,
         tenant_name: 'Örnek Katılım Bankası',
         progress: null,
+        layer: 3,
       });
     if (p === '/consent' || p === '/device') return json({ ok: true });
     if (p === '/evidence')
@@ -131,6 +134,13 @@ async function run({ name, viewport, locale, sessionLocale, scheme }) {
             },
       );
     }
+    // Layer 3 (CONTRACTS §26): the server read the card, then the e-Devlet documents.
+    if (p === '/document/read') {
+      api.reads++;
+      return json({ status: 'accepted' });
+    }
+    if (p === '/complete')
+      return json({ state: 'review', return_url: 'https://bank.example.com/done' });
     if (p === '/documents')
       return json({
         data: [
@@ -146,7 +156,11 @@ async function run({ name, viewport, locale, sessionLocale, scheme }) {
           },
         ],
       });
-    if (p.startsWith('/documents/')) return json({ id: 'doc_1' }, 201);
+    if (p.startsWith('/documents/')) {
+      const h = r.request().headers()['x-document-qr'];
+      api.qr = h ? Buffer.from(h, 'base64url').toString('utf8') : null;
+      return json({ id: 'doc_1' }, 201);
+    }
     return json({ code: 'not_found' }, 404);
   });
 
@@ -206,17 +220,30 @@ async function run({ name, viewport, locale, sessionLocale, scheme }) {
   }
   step(`${name}: card photographed`);
 
-  // Documents.
+  // Documents. A PDF without a QR code is not an e-Devlet document: refused before upload.
   await page.waitForSelector('.drop');
+  if (api.reads !== 1) problems.push(`${name}: card read ${api.reads} times, expected once`);
   await shot('6-document');
+  await page.locator('#doc-file').setInputFiles({
+    name: 'tarama.pdf',
+    mimeType: 'application/pdf',
+    buffer: Buffer.from('%PDF-1.4\n% synthetic, no QR\n'),
+  });
+  await page.waitForFunction(() => document.querySelector('.field-msg')?.textContent, null, {
+    timeout: 20000,
+  });
+  await shot('6b-document-no-qr');
+  const QR_TEXT = 'https://www.turkiye.gov.tr/belge-dogrulama?belgeNo=SYNTH-0000-0000';
   await page.locator('#doc-file').setInputFiles({
     name: 'ikametgah.pdf',
     mimeType: 'application/pdf',
-    buffer: Buffer.from('%PDF-1.4\n% synthetic\n'),
+    buffer: qrPdf(QR_TEXT),
   });
+  await page.waitForSelector('.callout.good', { timeout: 20000 });
   await page.locator('button.btn.action').click();
 
   await page.waitForSelector('.illus.big');
+  if (api.qr !== QR_TEXT) problems.push(`${name}: QR not read from the PDF (${api.qr})`);
   await shot('7-finish');
   const finishText = await page.locator('.screen').textContent();
   if (!finishText?.includes('Örnek Katılım Bankası'))

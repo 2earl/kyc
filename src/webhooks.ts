@@ -20,12 +20,21 @@ export async function emitEvent(
   now: number,
 ): Promise<number> {
   const endpoints = await env.DB.prepare(
-    "SELECT id, events FROM webhook_endpoints WHERE tenant_id = ? AND status = 'active'",
+    "SELECT id, events, purpose FROM webhook_endpoints WHERE tenant_id = ? AND status = 'active'",
   )
     .bind(tenantId)
-    .all<{ id: string; events: string }>();
-  const targets = endpoints.results.filter((e) =>
-    (JSON.parse(e.events) as string[]).includes(type),
+    .all<{ id: string; events: string; purpose: string }>();
+  // Layers 1–2 tell the customer's callback, layer 3 its webhook; older endpoints hear both.
+  const layer = await env.DB.prepare(
+    'SELECT w.layer FROM sessions s JOIN workflows w ON w.id = s.workflow_id WHERE s.tenant_id = ? AND s.id = ?',
+  )
+    .bind(tenantId, sessionId)
+    .first<{ layer: number }>();
+  const wanted = (layer?.layer ?? 2) === 3 ? 'webhook' : 'callback';
+  const targets = endpoints.results.filter(
+    (e) =>
+      (e.purpose === 'any' || e.purpose === wanted) &&
+      (JSON.parse(e.events) as string[]).includes(type),
   );
   const rows = targets.map((e) => ({
     delivery_id: newId('whd', systemClock, systemRandom),

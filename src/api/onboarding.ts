@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { systemClock } from '../adapters/system';
+import { featuresOf } from '../domain/billing';
 import { appendAudit, safeId, safeKey } from '../audit';
 import { csrfOk, isUnsafe, readSession, type ConsoleSession } from '../auth/session';
 import { sha256Hex } from '../crypto';
@@ -39,7 +40,7 @@ onboarding.get('/plans', async (c) => {
     "SELECT value FROM platform_settings WHERE key = 'legal_entity' ORDER BY version DESC LIMIT 1",
   ).first<{ value: string }>();
   return c.json({
-    data: rows.results.map((p) => ({ ...p, features: JSON.parse(p.features) as unknown })),
+    data: rows.results.map((p) => ({ ...p, features: featuresOf(JSON.parse(p.features)) })),
     payments: {
       development_mode: cfg.developmentMode,
       provider: cfg.provider.kind,

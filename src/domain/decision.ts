@@ -1,5 +1,6 @@
 import type { AssuranceLevel, CheckKind, Decision, ReasonCode } from '../contracts';
 import type { CheckDraft } from './document';
+import { type Layer, claimRequired, serverRequired } from './layers';
 import { isHard, needsReview } from './reasons';
 
 export interface DecisionInput {
@@ -8,6 +9,8 @@ export interface DecisionInput {
   required_level: AssuranceLevel;
   /** Kinds this workflow adds to the server-required list (supplementary documents). */
   also_required?: readonly CheckKind[];
+  /** What the workflow verifies (CONTRACTS §26); 2 when absent, as before layers. */
+  layer?: Layer;
 }
 
 export interface DecisionResult {
@@ -22,17 +25,8 @@ export interface DecisionResult {
 const LEVELS: readonly AssuranceLevel[] = ['AL1', 'AL2', 'AL3', 'AL4'];
 export const levelRank = (l: AssuranceLevel) => LEVELS.indexOf(l);
 
-/** Checks only the server (or a reviewer) may vouch for: a client's pass does not count (rule 4). */
-const SERVER_REQUIRED: readonly CheckKind[] = [
-  'consent',
-  'liveness_protocol',
-  'document_mrz',
-  'document_fields',
-  'document_expiry',
-  'age',
-];
 /** Checks the browser may report in AL1; AL2 recomputes them on the server. */
-const CLAIM_REQUIRED: readonly CheckKind[] = ['liveness_presentation', 'face_match'];
+const CLAIM_KINDS: readonly CheckKind[] = ['liveness_presentation', 'face_match'];
 
 function achievedLevel(checks: readonly CheckDraft[]): AssuranceLevel {
   const pass = (kind: CheckKind, source?: string) =>
@@ -76,7 +70,7 @@ export function withoutSupersededClaims(checks: readonly CheckDraft[]): CheckDra
   return checks.filter(
     (c) =>
       c.source !== 'client' ||
-      !CLAIM_REQUIRED.includes(c.kind) ||
+      !CLAIM_KINDS.includes(c.kind) ||
       !checks.some((s) => s.kind === c.kind && s.source === 'server'),
   );
 }
@@ -109,10 +103,12 @@ export function decide(input: DecisionInput): DecisionResult {
       c.status === 'inconclusive' ||
       (c.status !== 'not_performed' && c.reasons.some(needsReview)),
   );
-  const serverMissing = [...SERVER_REQUIRED, ...(input.also_required ?? [])].some(
+  // Rule 4, per layer: what the server (or a reviewer) must have passed, and what a claim may cover.
+  const layer = input.layer ?? 2;
+  const serverMissing = [...serverRequired(layer), ...(input.also_required ?? [])].some(
     (k) => !checks.some((c) => c.kind === k && c.status === 'pass' && c.source !== 'client'),
   );
-  const claimMissing = CLAIM_REQUIRED.some(
+  const claimMissing = claimRequired(layer).some(
     (k) => !checks.some((c) => c.kind === k && c.status === 'pass'),
   );
   const levelUnmet = levelRank(level) < levelRank(input.required_level);

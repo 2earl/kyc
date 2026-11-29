@@ -4,6 +4,7 @@ import { signAttestation } from './attestation';
 import type { AssuranceLevel, ExtractedIdentity, ReasonCode } from './contracts';
 import { Keyring } from './crypto';
 import { decide, withInformational } from './domain/decision';
+import type { Layer } from './domain/layers';
 import type { CheckDraft } from './domain/document';
 import { newId } from './domain/ids';
 import { type CheckRow } from './resource';
@@ -78,7 +79,7 @@ export async function finalize(
   opts: { reviewPolicy?: 'always' | 'auto' } = {},
 ) {
   const s = await env.DB.prepare(
-    `SELECT s.subject_ref, s.mode, s.identity_sealed, w.review_policy, w.required_level, w.retention, w.review_mode, w.documents
+    `SELECT s.subject_ref, s.mode, s.identity_sealed, w.review_policy, w.required_level, w.retention, w.review_mode, w.documents, w.layer
      FROM sessions s JOIN workflows w ON w.id = s.workflow_id WHERE s.tenant_id = ? AND s.id = ?`,
   )
     .bind(tenantId, sessionId)
@@ -91,6 +92,7 @@ export async function finalize(
       retention: keyof typeof RETENTION_DAYS;
       review_mode: 'auto' | 'tenant' | 'managed';
       documents: string;
+      layer: Layer;
     }>();
   if (!s) throw new Error('session vanished');
 
@@ -104,6 +106,7 @@ export async function finalize(
     required_level: s.required_level,
     // A workflow with documents can never be approved without them, not even by a reviewer.
     also_required: s.documents === '[]' ? [] : ['supplementary_documents'],
+    layer: s.layer,
   });
 
   let attestation: string | null = null;
@@ -196,7 +199,7 @@ export async function finalize(
   });
   if (final) {
     await env.DB.prepare(
-      'INSERT INTO usage_events (id, tenant_id, session_id, mode, kind, at) VALUES (?, ?, ?, ?, ?, ?)', // item: none
+      'INSERT INTO usage_events (id, tenant_id, session_id, mode, kind, at, layer) VALUES (?, ?, ?, ?, ?, ?, ?)', // item: none
     )
       .bind(
         newId('whd', systemClock, systemRandom),
@@ -205,6 +208,7 @@ export async function finalize(
         s.mode,
         'session_completed',
         now,
+        s.layer,
       )
       .run();
   }

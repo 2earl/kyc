@@ -1,3 +1,4 @@
+import { QR_HEADER } from './fixtures/card';
 import { env, exports } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Browser, HOST, j, mockTurnstile, newSession, now, runDocument, runLiveness } from './flow';
@@ -14,7 +15,7 @@ const later = (link: string, path: string, method = 'GET', body?: BodyInit, h = 
     headers: { authorization: `Later ${link}`, ...h },
     ...(body === undefined ? {} : { body }),
   });
-const pdf = { 'content-type': 'application/pdf' };
+const pdf = { 'content-type': 'application/pdf', 'x-document-qr': QR_HEADER };
 
 /** A session that skipped its documents and ended in review. */
 async function skipped(documents: string[]) {

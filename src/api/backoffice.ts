@@ -5,7 +5,12 @@ import { appendAudit, safeCode, safeId, safeKey } from '../audit';
 import { requireStaff, type StaffRole } from '../auth/staff';
 import type { ExtractedIdentity, ReasonCode } from '../contracts';
 import { Keyring } from '../crypto';
-import { backOfficeSettings, deleteEvidence, syncDocumentsCheck } from '../documents';
+import {
+  backOfficeSettings,
+  deleteEvidence,
+  edevletCheckUrl,
+  syncDocumentsCheck,
+} from '../documents';
 import { agree, sampled } from '../domain/quality';
 import { newId } from '../domain/ids';
 import { REASON_CLASS } from '../domain/reasons';
@@ -384,21 +389,39 @@ backoffice.get('/tasks/:id', async (c) => {
   };
   if (t.kind === 'document') {
     const r = await c.env.DB.prepare(
-      `SELECT r.type, r.evidence_id, d.name_tr, d.finding, d.max_age_days, d.sensitive
+      `SELECT r.type, r.evidence_id, r.qr_sealed, d.name_tr, d.finding, d.max_age_days, d.sensitive
        FROM document_requests r JOIN document_types d ON d.code = r.type WHERE r.id = ?`,
     )
       .bind(t.document_request_id)
       .first<{
         type: string;
         evidence_id: string;
+        qr_sealed: string | null;
         name_tr: string;
         finding: string;
         max_age_days: number;
         sensitive: number;
       }>();
+    // The QR code the person's browser read from the PDF (CONTRACTS §26): the reviewer checks the
+    // document at e-Devlet with it, by following the link it holds or with the barcode on the PDF.
+    const qr = r?.qr_sealed
+      ? await Keyring.parse(c.env.MASTER_KEY).unseal(t.tenant_id, 'document_qr', r.qr_sealed)
+      : null;
+    const document = r
+      ? {
+          type: r.type,
+          evidence_id: r.evidence_id,
+          name_tr: r.name_tr,
+          finding: r.finding,
+          max_age_days: r.max_age_days,
+          sensitive: r.sensitive,
+        }
+      : null;
     return c.json({
       ...base,
-      document: r,
+      document,
+      qr,
+      qr_check_url: qr ? edevletCheckUrl(qr) : null,
       // The e-Devlet lookup takes the barcode on the PDF and this number; the name is for comparing.
       person: {
         tckn: identity.tckn ?? null,

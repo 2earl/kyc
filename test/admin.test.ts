@@ -313,24 +313,27 @@ describe('entitlements (ADMIN §7)', () => {
       plan: {
         features: {
           review_modes: ['tenant'],
-          documents: ['residence'],
+          documents: [],
           sensitive_documents: false,
+          layers: [1, 2],
         },
       },
     });
     const patch = (b: object) => call(`/v1/workflows/${t.workflow}`, bearer(t.client), 'PATCH', b);
-    expect(await code(await patch({ review_mode: 'managed' }))).toBe('not_in_plan');
-    expect(await code(await patch({ documents: ['criminal_record'] }))).toBe('not_in_plan');
-    expect(await code(await patch({ documents: ['nope'] }))).toBe('not_in_plan');
-    const ok = await j<{ documents: string[]; review_mode: string }>(
-      await patch({ documents: ['residence'] }),
-    );
-    expect(ok).toMatchObject({ documents: ['residence'], review_mode: 'tenant' });
+    // CONTRACTS §26: layer 3 is not in this plan, and documents belong to layer 3 only.
+    expect(await code(await patch({ layer: 3, documents: ['residence'] }))).toBe('not_in_plan');
+    expect(await code(await patch({ documents: ['residence'] }))).toBe('documents_need_layer_3');
+    const one = await j<{ layer: number; documents: string[] }>(await patch({ layer: 1 }));
+    expect(one).toMatchObject({ layer: 1, documents: [] });
 
     const full = await seedTenant();
     const p2 = (b: object) =>
       call(`/v1/workflows/${full.workflow}`, bearer(full.client), 'PATCH', b);
-    expect(await code(await p2({ documents: ['criminal_record'] }))).toBe('sensitive_not_approved');
+    expect(await code(await p2({ layer: 3 }))).toBe('documents_required');
+    expect(await code(await p2({ layer: 3, documents: ['nope'] }))).toBe('not_in_plan');
+    expect(await code(await p2({ layer: 3, documents: ['criminal_record'] }))).toBe(
+      'sensitive_not_approved',
+    );
     const comp = await seedStaff(`cmp${rnd()}`, ['compliance']);
     const adminH = await seedStaff(`adm${rnd()}`, ['platform_admin']);
     const approve = (h: object, b: object) =>
@@ -338,17 +341,24 @@ describe('entitlements (ADMIN §7)', () => {
     expect((await approve(adminH, { legal_basis: 'x' })).status).toBe(403); // admins cannot self-approve
     expect(await code(await approve(comp, {}))).toBe('invalid_field'); // a basis must be recorded
     expect((await approve(comp, { legal_basis: 'Açık rıza; sözleşme md. 4' })).status).toBe(200);
-    expect((await p2({ documents: ['criminal_record'] })).status).toBe(200);
+    expect((await p2({ layer: 3, documents: ['criminal_record'] })).status).toBe(200);
   });
 
-  it('review_mode and review_policy stay in step, and auto still needs the typed sentence', async () => {
+  it('the layer decides the review settings (CONTRACTS §26)', async () => {
     const t = await seedTenant();
     const patch = (b: object) => call(`/v1/workflows/${t.workflow}`, bearer(t.client), 'PATCH', b);
-    expect(await code(await patch({ review_mode: 'auto' }))).toBe('confirmation_required');
-    const m = await j<{ review_mode: string; review_policy: string }>(
-      await patch({ review_mode: 'managed' }),
+    // Layer 3 always ends with the operator's back office; 1 and 2 decide automatically.
+    const three = await j<{ review_mode: string; review_policy: string; layer: number }>(
+      await patch({ layer: 3, documents: ['residence'] }),
     );
-    expect(m).toMatchObject({ review_mode: 'managed', review_policy: 'always' });
+    expect(three).toMatchObject({ layer: 3, review_mode: 'managed', review_policy: 'always' });
+    // An older client changing the review settings alone cannot move a workflow off its layer.
+    const kept = await j<{ review_mode: string }>(await patch({ review_mode: 'tenant' }));
+    expect(kept.review_mode).toBe('managed');
+    const two = await j<{ review_mode: string; review_policy: string; documents: string[] }>(
+      await patch({ layer: 2 }),
+    );
+    expect(two).toMatchObject({ review_mode: 'tenant', review_policy: 'auto', documents: [] });
   });
 });
 

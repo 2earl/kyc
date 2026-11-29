@@ -13,15 +13,6 @@ import { browserScopes } from '../src/authz';
 import { MEMBER_PERMISSIONS } from './helpers';
 import { AUTO_CONFIRMATION as SERVER_CONFIRMATION } from '../src/api/workflows';
 
-const plan = { max_level: 'AL1', review_modes: ['tenant', 'managed'], documents: ['residence'] };
-const wf = {
-  name: 'Belgeli',
-  level: 'AL1',
-  mode: 'managed',
-  documents: ['residence'],
-  confirm: '',
-};
-
 describe('customer dashboard (WP-55)', () => {
   it('shows a tab only when the role has what the API checks behind it', () => {
     for (const [role, permissions] of Object.entries(MEMBER_PERMISSIONS)) {
@@ -35,51 +26,44 @@ describe('customer dashboard (WP-55)', () => {
     }
   });
 
-  it('builds workflows inside the plan only', () => {
-    expect(workflowBody(wf, plan)).toEqual({
+  it('builds workflows from a layer, inside the plan only (CONTRACTS §26)', () => {
+    const plan = {
+      max_level: 'AL1',
+      review_modes: ['auto', 'tenant', 'managed'],
+      documents: ['residence'],
+      layers: [1, 2, 3],
+    };
+    expect(workflowBody({ name: 'Belgeli', layer: 3, documents: ['residence'] }, plan)).toEqual({
       ok: true,
-      body: {
-        name: 'Belgeli',
-        required_level: 'AL1',
-        review_mode: 'managed',
-        documents: ['residence'],
-      },
+      body: { name: 'Belgeli', layer: 3, documents: ['residence'] },
     });
-    expect(workflowBody({ ...wf, mode: 'auto' }, plan)).toEqual({
-      ok: false,
-      error: 'review_mode',
-    });
-    expect(workflowBody({ ...wf, documents: ['criminal_record'] }, plan)).toEqual({
+    // Layer 3 needs a document; layers 1 and 2 never carry one.
+    expect(workflowBody({ name: 'x', layer: 3, documents: [] }, plan)).toEqual({
       ok: false,
       error: 'documents',
     });
-    expect(workflowBody({ ...wf, level: 'AL2' }, plan)).toEqual({
-      ok: false,
-      error: 'required_level',
+    expect(workflowBody({ name: 'x', layer: 2, documents: ['residence'] }, plan)).toEqual({
+      ok: true,
+      body: { name: 'x', layer: 2, documents: [] },
     });
-    expect(workflowBody({ ...wf, name: ' ' }, plan)).toEqual({ ok: false, error: 'name' });
-    // No subscription: own team or automatic, no documents.
-    expect(workflowBody({ ...wf, mode: 'managed', documents: [] }, null)).toEqual({
+    expect(workflowBody({ name: 'x', layer: 3, documents: ['criminal_record'] }, plan)).toEqual({
       ok: false,
-      error: 'review_mode',
+      error: 'documents',
     });
-    expect(workflowBody({ ...wf, mode: 'tenant', documents: [] }, null).ok).toBe(true);
+    expect(workflowBody({ name: ' ', layer: 1, documents: [] }, plan)).toEqual({
+      ok: false,
+      error: 'name',
+    });
+    // Without a subscription: the face check and the card, nothing the operator does.
+    expect(workflowBody({ name: 'x', layer: 3, documents: ['residence'] }, null)).toEqual({
+      ok: false,
+      error: 'layer',
+    });
+    expect(workflowBody({ name: 'x', layer: 1, documents: [] }, null).ok).toBe(true);
   });
 
-  it('asks for the same typed sentence as the server before going automatic', () => {
+  it('keeps the typed sentence the server wants for the old automatic mode', () => {
     expect(AUTO_CONFIRMATION).toBe(SERVER_CONFIRMATION);
-    const auto = { ...wf, mode: 'auto', documents: [] };
-    expect(workflowBody(auto, null)).toEqual({ ok: false, error: 'confirm' });
-    expect(workflowBody({ ...auto, confirm: ` ${AUTO_CONFIRMATION} ` }, null)).toEqual({
-      ok: true,
-      body: {
-        name: 'Belgeli',
-        required_level: 'AL1',
-        review_mode: 'auto',
-        documents: [],
-        confirm: AUTO_CONFIRMATION,
-      },
-    });
   });
 
   it('checks webhook endpoints before sending', () => {

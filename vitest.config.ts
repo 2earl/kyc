@@ -238,6 +238,9 @@ export default defineConfig(async () => {
             TURNSTILE_SECRET: '1x0000000000000000000000000000000AA',
             // No containers in tests (test/face-verifier.test.ts stubs the verifier).
             VERIFIER: 'off',
+            // The card reader's requests are answered by a stub in the tests that use it
+            // (test/card-reader.test.ts); nothing reaches Anthropic from a test.
+            ANTHROPIC_API_KEY: 'test-key',
           },
           workers: [loginStandIn],
         },

@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { systemClock, todayUtc } from '../adapters/system';
-import { appendAudit, safeId, safeToken } from '../audit';
+import { appendAudit, safeId, safeKey, safeToken } from '../audit';
 import { requireCapture } from '../capture/auth';
 import type { ChallengeSubmission, ReasonCode, TraceSample } from '../contracts';
 import { Keyring, sha256Hex } from '../crypto';
@@ -9,6 +9,9 @@ import { parseTd1, type MrzData } from '../domain/mrz';
 import { type Policy, resolvePolicy } from '../domain/policy';
 import { isHard } from '../domain/reasons';
 import { serverFaceChecks } from '../face-verifier';
+import { CardReaderError, claudeCardReader } from '../adapters/card-reader';
+import { type CardRead, completeFront, retakeHint } from '../domain/card-read';
+import { readEvidence } from './data';
 import { finalize, putCheck } from '../finalize';
 import { ApiError, type AppEnv, isObject, problem } from '../http';
 import { sessionStub } from '../session-do';
@@ -77,12 +80,13 @@ interface Ctx2 {
   locale: 'tr' | 'en';
   display_name: string;
   expires_at: number;
+  layer: 1 | 2 | 3;
 }
 
 async function context(env: Env, tenantId: string, sessionId: string): Promise<Ctx2> {
   const r = await env.DB.prepare(
     `SELECT s.subject_ref, s.expect_sealed, s.identity_sealed, s.wrapped_key, s.return_url, s.locale, s.expires_at,
-            w.policy, w.min_age, t.display_name
+            w.policy, w.min_age, w.layer, t.display_name
      FROM sessions s JOIN workflows w ON w.id = s.workflow_id JOIN tenants t ON t.id = s.tenant_id
      WHERE s.tenant_id = ? AND s.id = ?`,
   )
@@ -162,6 +166,7 @@ capture.get('/session', async (c) => {
     state: sum?.state,
     locale: ctx.locale,
     tenant_name: ctx.display_name,
+    layer: ctx.layer,
     expires_at: new Date(ctx.expires_at * 1000).toISOString(),
     progress: sum ? { cursor: sum.cursor, total: sum.total } : null,
   });
@@ -516,6 +521,65 @@ async function endDocument(
   });
 }
 
+/**
+ * The card's text against the server's rules (DESIGN §6): front against MRZ, the ID number's
+ * check digits, expiry, age, the tenant's expectation, a duplicate person. Stores the identity
+ * sealed and returns the checks; the caller stores them and ends a hard failure.
+ */
+async function judgeIdentity(
+  env: Env,
+  ctx: Ctx2,
+  ring: Keyring,
+  mrz: MrzData,
+  fields: FrontFields,
+  now: number,
+): Promise<CheckDraft[]> {
+  const { tenantId, sessionId } = ctx;
+  const expect = ctx.expect_sealed
+    ? (JSON.parse(await ring.unseal(tenantId, 'expect', ctx.expect_sealed)) as Record<
+        string,
+        string
+      >)
+    : null;
+  const verdict = checkDocument(mrz, fields, {
+    today: todayUtc(now),
+    min_age: ctx.min_age,
+    expiry_margin_days: ctx.policy.expiry_margin_days,
+    expect,
+  });
+  const checks = [...verdict.checks];
+  if (verdict.identity) {
+    const tcknHash = await ring.keyedHash(tenantId, 'tckn', verdict.identity.tckn);
+    await env.DB.prepare(
+      'UPDATE sessions SET identity_sealed = ?, tckn_hash = ? WHERE tenant_id = ? AND id = ?',
+    )
+      .bind(
+        await ring.seal(tenantId, 'identity', JSON.stringify(verdict.identity)),
+        tcknHash,
+        tenantId,
+        sessionId,
+      )
+      .run();
+    const dup = await env.DB.prepare(
+      "SELECT 1 AS ok FROM sessions WHERE tenant_id = ? AND tckn_hash = ? AND id != ? AND subject_ref != ? AND decision = 'approved' LIMIT 1",
+    )
+      .bind(tenantId, tcknHash, sessionId, ctx.subject_ref)
+      .first();
+    checks.push(
+      dup
+        ? {
+            kind: 'duplicate_person',
+            status: 'inconclusive',
+            source: 'server',
+            score: null,
+            reasons: ['DUPLICATE_PERSON'],
+          }
+        : { kind: 'duplicate_person', status: 'pass', source: 'server', score: null, reasons: [] },
+    );
+  }
+  return checks;
+}
+
 const FIELD_RE: Record<keyof FrontFields, RegExp> = {
   tckn: /^[0-9]{11}$/,
   document_number: /^[A-Z0-9 ]{9,12}$/i,
@@ -566,48 +630,165 @@ capture.post('/document/front', async (c) => {
   const attempt = await stub.documentAttempt('front');
   if (!attempt.ok) return problem(c, attempt.status, attempt.code);
 
-  const expect = ctx.expect_sealed
-    ? (JSON.parse(await ring.unseal(tenantId, 'expect', ctx.expect_sealed)) as Record<
-        string,
-        string
-      >)
-    : null;
-  const verdict = checkDocument(staged.mrz, fields, {
-    today: todayUtc(now),
-    min_age: ctx.min_age,
-    expiry_margin_days: ctx.policy.expiry_margin_days,
-    expect,
-  });
-  const checks = [...verdict.checks];
-  if (verdict.identity) {
-    const tcknHash = await ring.keyedHash(tenantId, 'tckn', verdict.identity.tckn);
-    await c.env.DB.prepare(
-      'UPDATE sessions SET identity_sealed = ?, tckn_hash = ? WHERE tenant_id = ? AND id = ?',
+  const checks = await judgeIdentity(c.env, ctx, ring, staged.mrz, fields, now);
+  for (const ch of checks) await putCheck(c.env.DB, tenantId, sessionId, ch, now);
+  const hard = checks.find((ch) => ch.status === 'fail' && ch.reasons.some(isHard));
+  if (hard) return endDocument(c, tenantId, sessionId, hard, now);
+  return c.json({ status: 'accepted' });
+});
+
+/**
+ * Layer 2 and 3 (CONTRACTS §26): the server reads both photos of the card itself and checks what
+ * it read. A reading the check digits do not confirm is a misreading until shown otherwise: the
+ * person takes the photos again, and after the last try a person reviews it. Nothing the reader
+ * alone says declines anyone, except a card that is not a T.C. ID card after every try.
+ *
+ * Answers `{ status: 'accepted' }`, `{ status: 'retry', hint, attempts_left }`,
+ * `{ status: 'unavailable' }` (no reader: the session goes on and ends in review), or
+ * `{ status: 'failed', reason, state, return_url }`.
+ */
+capture.post('/document/read', async (c) => {
+  const { tenantId, sessionId } = { tenantId: c.get('tenantId'), sessionId: c.get('sessionId') };
+  const b = json({ body: c.get('body') });
+  if (
+    !isObject(b) ||
+    typeof b.front_evidence_id !== 'string' ||
+    typeof b.back_evidence_id !== 'string'
+  )
+    return problem(c, 422, 'invalid_field');
+  for (const [eid, kind] of [
+    [b.front_evidence_id, 'doc_front'],
+    [b.back_evidence_id, 'doc_back'],
+  ] as const) {
+    const ev = await c.env.DB.prepare(
+      'SELECT 1 AS ok FROM evidence WHERE tenant_id = ? AND session_id = ? AND id = ? AND kind = ?',
     )
-      .bind(
-        await ring.seal(tenantId, 'identity', JSON.stringify(verdict.identity)),
-        tcknHash,
-        tenantId,
-        sessionId,
-      )
-      .run();
-    const dup = await c.env.DB.prepare(
-      "SELECT 1 AS ok FROM sessions WHERE tenant_id = ? AND tckn_hash = ? AND id != ? AND subject_ref != ? AND decision = 'approved' LIMIT 1",
-    )
-      .bind(tenantId, tcknHash, sessionId, ctx.subject_ref)
+      .bind(tenantId, sessionId, eid, kind)
       .first();
-    checks.push(
-      dup
-        ? {
-            kind: 'duplicate_person',
-            status: 'inconclusive',
-            source: 'server',
-            score: null,
-            reasons: ['DUPLICATE_PERSON'],
-          }
-        : { kind: 'duplicate_person', status: 'pass', source: 'server', score: null, reasons: [] },
+    if (!ev) return problem(c, 422, 'unknown_evidence');
+  }
+  const now = systemClock.now();
+  const ctx = await context(c.env, tenantId, sessionId);
+  const stub = sessionStub(c.env, sessionId);
+  const attempt = await stub.documentAttempt('back');
+  if (!attempt.ok && attempt.code !== 'attempts_exhausted')
+    return problem(c, attempt.status, attempt.code);
+  const last = !attempt.ok || attempt.left === 0;
+  const unreadable = async () => {
+    await putCheck(
+      c.env.DB,
+      tenantId,
+      sessionId,
+      {
+        kind: 'document_mrz',
+        status: 'inconclusive',
+        source: 'server',
+        score: null,
+        reasons: ['DOC_UNREADABLE'],
+      },
+      now,
+    );
+    return c.json({ status: 'accepted', review: true });
+  };
+  if (!attempt.ok) return unreadable();
+
+  const reader = claudeCardReader(c.env);
+  const open = async (id: string) => {
+    const r = await readEvidence(c.env, tenantId, sessionId, id);
+    return r instanceof Uint8Array ? r : null;
+  };
+  const [front, back] = await Promise.all([open(b.front_evidence_id), open(b.back_evidence_id)]);
+  let read: CardRead | null = null;
+  let failure: string | null = reader ? null : 'card_reader_off';
+  if (reader && front && back) {
+    try {
+      read = await reader.read(front, back);
+    } catch (e) {
+      failure = e instanceof CardReaderError ? e.message : 'card_reader_error';
+    }
+  }
+  if (!read) {
+    log('warn', 'card_reader_unavailable', {
+      session: safeId(sessionId),
+      error: safeKey(failure ?? 'card_reader_no_image'),
+    });
+    await putCheck(
+      c.env.DB,
+      tenantId,
+      sessionId,
+      {
+        kind: 'document_mrz',
+        status: 'inconclusive',
+        source: 'server',
+        score: null,
+        reasons: ['CARD_READER_UNAVAILABLE'],
+      },
+      now,
+    );
+    return c.json({ status: 'unavailable' });
+  }
+  const retry = () =>
+    c.json({ status: 'retry', hint: retakeHint(read), attempts_left: attempt.left });
+
+  if (!read.is_id_card || !read.is_turkish_national_id) {
+    if (!last) return retry();
+    return endDocument(
+      c,
+      tenantId,
+      sessionId,
+      {
+        kind: 'document_mrz',
+        status: 'fail',
+        source: 'server',
+        score: null,
+        reasons: ['DOC_TYPE_UNSUPPORTED'],
+      },
+      now,
     );
   }
+  const fields = completeFront(read.front);
+  const parsed = read.mrz ? parseTd1(read.mrz, todayUtc(now)) : null;
+  // The MRZ check digits are what makes a reading trustworthy; without them, take it again.
+  if (!read.readable || !fields || !parsed?.ok) return last ? unreadable() : retry();
+  if (parsed.value.nationality !== 'TUR')
+    return endDocument(
+      c,
+      tenantId,
+      sessionId,
+      {
+        kind: 'document_mrz',
+        status: 'fail',
+        source: 'server',
+        score: null,
+        reasons: ['DOC_NOT_NATIONAL'],
+      },
+      now,
+    );
+  const ring = Keyring.parse(c.env.MASTER_KEY);
+  const checks = await judgeIdentity(c.env, ctx, ring, parsed.value, fields, now);
+  // Front and back that disagree are more often a misread than a forgery: once more, then a person.
+  const mismatch = checks.some((ch) => ch.reasons.includes('DOC_FRONT_BACK_MISMATCH'));
+  if (mismatch && !last) return retry();
+  // One side's ID number failing its check digits while the other passes is a misreading too.
+  const tcknBad = checks.some((ch) => ch.reasons.includes('DOC_TCKN_INVALID'));
+  if (tcknBad && parsed.value.tckn !== fields.tckn) return last ? unreadable() : retry();
+  checks.push(
+    read.screen_or_print || read.signs_of_editing
+      ? {
+          kind: 'document_authenticity',
+          status: 'inconclusive',
+          source: 'server',
+          score: null,
+          reasons: ['DOC_SUSPICIOUS'],
+        }
+      : {
+          kind: 'document_authenticity',
+          status: 'pass',
+          source: 'server',
+          score: null,
+          reasons: ['AUTHENTICITY_VISUAL_ONLY'],
+        },
+  );
   for (const ch of checks) await putCheck(c.env.DB, tenantId, sessionId, ch, now);
   const hard = checks.find((ch) => ch.status === 'fail' && ch.reasons.some(isHard));
   if (hard) return endDocument(c, tenantId, sessionId, hard, now);
@@ -725,6 +906,7 @@ capture.put('/documents/:type', async (c) => {
     type: c.req.param('type'),
     contentType: c.req.header('content-type') ?? null,
     consent: c.req.header('x-document-consent') ?? null,
+    qr: c.req.header('x-document-qr') ?? null,
     body: c.get('body'),
     stateOk: sum?.state === 'document',
   });

@@ -22,6 +22,8 @@ const b64u = {
       .replaceAll('/', '_')
       .replaceAll('=', ''),
 };
+/** The QR text as a header value: base64url of its UTF-8 (CONTRACTS §26). */
+export const qrHeader = (qr: string) => b64u.enc(enc.encode(qr));
 const hex = (b: Uint8Array) => [...b].map((x) => x.toString(16).padStart(2, '0')).join('');
 
 export class CaptureApi {
@@ -74,9 +76,15 @@ export class CaptureApi {
   }
 
   /** An e-Devlet PDF. A sensitive document carries its own consent version (ADMIN §6.4). */
-  async putPdf<T = { id: string }>(type: string, pdf: Bytes, consent: string | null): Promise<T> {
+  async putPdf<T = { id: string }>(
+    type: string,
+    pdf: Bytes,
+    consent: string | null,
+    qr: string,
+  ): Promise<T> {
     return this.send<T>('PUT', `/c/v1/documents/${type}`, pdf, {
       'content-type': 'application/pdf',
+      'x-document-qr': qrHeader(qr),
       ...(consent ? { 'x-document-consent': consent } : {}),
     });
   }
@@ -139,11 +147,12 @@ export class LaterApi {
     return this.call<T>('GET', '/documents');
   }
 
-  putPdf(type: string, pdf: Bytes, consent: string | null): Promise<unknown> {
+  putPdf(type: string, pdf: Bytes, consent: string | null, qr: string): Promise<unknown> {
     return this.call('PUT', `/documents/${type}`, {
       body: pdf as BodyInit,
       headers: {
         'content-type': 'application/pdf',
+        'x-document-qr': qrHeader(qr),
         ...(consent ? { 'x-document-consent': consent } : {}),
       },
     });

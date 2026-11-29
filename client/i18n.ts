@@ -4,7 +4,11 @@
 import type { ChallengeType, ReasonCode } from '../src/contracts';
 
 export const NOTICE_VERSION = 'notice-2026-11-draft';
-export const CONSENT_VERSION = 'consent-2026-11-draft';
+export const CONSENT_VERSION = 'consent-2026-11b-draft';
+/** Layer 1 asks only for the face: its consent names no card and no transfer abroad. */
+export const CONSENT_FACE_VERSION = 'consent-face-2026-11-draft';
+export const consentVersion = (layer: 1 | 2 | 3) =>
+  layer === 1 ? CONSENT_FACE_VERSION : CONSENT_VERSION;
 /** Separate consent for a special-category document (criminal record), COMPLIANCE §6a. */
 export const DOC_CONSENT_VERSION = 'docconsent-2026-11-draft';
 
@@ -36,7 +40,8 @@ const tr = {
   privacyTitle: 'Kişisel verileriniz',
   noticeDraft: 'TASLAK: Aydınlatma metni (KVKK m.10) hukuk danışmanı tarafından yazılacaktır.',
   consent:
-    'Yüzümün ve kimlik kartımın görüntülerinin, kimlik doğrulama amacıyla işlenmesine açık rıza veriyorum.',
+    'Yüzümün ve kimlik kartımın görüntülerinin, kimlik doğrulama amacıyla işlenmesine açık rıza veriyorum. Kimlik kartımın fotoğraflarının, okunması için yurt dışındaki bir hizmet sağlayıcıya (Anthropic) aktarılmasına da açık rıza veriyorum.',
+  consentFace: 'Yüzümün görüntülerinin, kimlik doğrulama amacıyla işlenmesine açık rıza veriyorum.',
   accept: 'Onaylıyorum, başla',
   decline: 'Şimdi değil',
   needConsent: 'Devam etmek için kutuyu işaretleyin.',
@@ -126,6 +131,20 @@ const tr = {
   cardRetry: 'Fotoğraf kabul edilmedi. Lütfen yeniden çekin.',
 
   working: 'Gönderiliyor…',
+  readingTitle: 'Kimlik kartınız kontrol ediliyor',
+  readingText:
+    'Kartın gerçek bir T.C. kimlik kartı olduğunu ve bilgilerinin tutarlı olduğunu kontrol ediyoruz.',
+  reading: 'Birkaç saniye sürer…',
+  cardProblem: {
+    not_id_card:
+      'Bu bir T.C. kimlik kartı gibi görünmüyor. Kartınızın önce ön, sonra arka yüzünü çekin.',
+    glare: 'Kartta parlama var. Işığa göre açıyı biraz değiştirip yeniden çekin.',
+    blur: 'Fotoğraf bulanık. Kartı sabit tutun, netleşince çekin.',
+    cropped: 'Kartın bir kısmı görünmüyor. Kartın tamamı çerçevenin içinde olsun.',
+    dark: 'Fotoğraf çok karanlık. Daha aydınlık bir yerde yeniden çekin.',
+    unreadable:
+      'Kartın yazıları okunamadı. Kartı düz tutup yazılar net çıkacak şekilde yeniden çekin.',
+  },
 
   docStep: 'Belge {i} / {n}',
   docHow:
@@ -140,6 +159,10 @@ const tr = {
   docTooBig: 'Dosya çok büyük (en fazla 650 KB).',
   docNotPdf: 'Bu bir PDF dosyası değil.',
   docRejected: 'Dosya kabul edilmedi. Başka bir dosya deneyin.',
+  docQrReading: 'Belgenin karekodu okunuyor…',
+  docQrOk: 'e-Devlet karekodu okundu.',
+  docNoQr:
+    'Bu PDF’te e-Devlet karekodu bulunamadı. Belgeyi e-Devlet’ten indirdiğiniz hâliyle, değiştirmeden yükleyin.',
   docSensitiveDraft: 'TASLAK: Bu rıza metni hukuk danışmanı tarafından yazılacaktır.',
   docSensitiveConsent:
     'Bu belge özel nitelikli kişisel veri içerir. Yalnızca bu doğrulama için ve yalnızca kayıt olup olmadığı bilgisiyle sınırlı olarak işlenmesine ayrıca açık rıza veriyorum.',
@@ -215,7 +238,9 @@ const en: Strings = {
   privacyTitle: 'Your personal data',
   noticeDraft: 'DRAFT: The privacy notice (KVKK art. 10) is to be written by counsel.',
   consent:
-    'I explicitly consent to the processing of images of my face and ID card for identity verification.',
+    'I explicitly consent to the processing of images of my face and ID card for identity verification, including the transfer of my ID card photos to a service provider abroad (Anthropic) to read them.',
+  consentFace:
+    'I explicitly consent to the processing of images of my face for identity verification.',
   accept: 'I agree, start',
   decline: 'Not now',
   needConsent: 'Tick the box to continue.',
@@ -305,6 +330,18 @@ const en: Strings = {
   cardRetry: 'The photo was not accepted. Please take it again.',
 
   working: 'Sending…',
+  readingTitle: 'Checking your ID card',
+  readingText: 'We check that this is a genuine Turkish ID card and that its details agree.',
+  reading: 'This takes a few seconds…',
+  cardProblem: {
+    not_id_card:
+      'This does not look like a Turkish ID card. Photograph the front of your card, then the back.',
+    glare: 'There is glare on the card. Tilt it a little away from the light and take it again.',
+    blur: 'The photo is blurred. Hold the card still and take it when it is sharp.',
+    cropped: 'Part of the card is missing. Keep the whole card inside the frame.',
+    dark: 'The photo is too dark. Take it again somewhere brighter.',
+    unreadable: 'The text on the card could not be read. Hold it flat so the text comes out sharp.',
+  },
 
   docStep: 'Document {i} of {n}',
   docHow:
@@ -319,6 +356,10 @@ const en: Strings = {
   docTooBig: 'The file is too large (at most 650 KB).',
   docNotPdf: 'This is not a PDF file.',
   docRejected: 'The file was not accepted. Try another file.',
+  docQrReading: 'Reading the document’s QR code…',
+  docQrOk: 'e-Devlet QR code found.',
+  docNoQr:
+    'This PDF has no e-Devlet QR code. Upload the document exactly as you downloaded it from e-Devlet.',
   docSensitiveDraft: 'DRAFT: This consent text is to be written by counsel.',
   docSensitiveConsent:
     'This document contains special-category personal data. I give separate explicit consent to its processing for this verification only, limited to whether a record exists.',

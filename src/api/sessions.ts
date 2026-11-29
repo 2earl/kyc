@@ -7,6 +7,7 @@ import { issueDocumentLink } from '../doc-links';
 import { backOfficeFull, requiredDocuments } from '../documents';
 import { type AssuranceLevel } from '../contracts';
 import { type ReviewMode, notInPlan } from '../domain/billing';
+import type { Layer } from '../domain/layers';
 import { activePlan, liveSessionsStarted } from '../entitlements';
 import { LIMITS, hit, peek, secondsToUtcMidnight } from '../limits';
 import { newId } from '../domain/ids';
@@ -148,8 +149,8 @@ sessions.post('/', requireScope('kyc:sessions.write'), async (c) => {
 
   const wf = await c.env.DB.prepare(
     req.workflow_id === null
-      ? 'SELECT id, policy, required_level, review_mode, documents FROM workflows WHERE tenant_id = ? AND is_default = 1'
-      : 'SELECT id, policy, required_level, review_mode, documents FROM workflows WHERE tenant_id = ? AND id = ?',
+      ? 'SELECT id, policy, required_level, review_mode, documents, layer FROM workflows WHERE tenant_id = ? AND is_default = 1'
+      : 'SELECT id, policy, required_level, review_mode, documents, layer FROM workflows WHERE tenant_id = ? AND id = ?',
   )
     .bind(...(req.workflow_id === null ? [tenantId] : [tenantId, req.workflow_id]))
     .first<{
@@ -158,6 +159,7 @@ sessions.post('/', requireScope('kyc:sessions.write'), async (c) => {
       required_level: string;
       review_mode: string;
       documents: string;
+      layer: Layer;
     }>();
   if (!wf) throw new ApiError(422, 'workflow_not_found');
 
@@ -171,6 +173,7 @@ sessions.post('/', requireScope('kyc:sessions.write'), async (c) => {
       required_level: wf.required_level as AssuranceLevel,
       review_mode: wf.review_mode as ReviewMode,
       documents: JSON.parse(wf.documents) as string[],
+      layer: wf.layer,
     });
     if (lacking) return problem(c, 409, 'workflow_not_in_plan', lacking);
     if (

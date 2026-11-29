@@ -85,6 +85,10 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 - CCR-13: enter the operator's IBAN (Admin → Operator → Payments) so lira customers see where to
   pay; until then the payment page says an invoice with the details follows.
 - WP-31: have a lawyer read `/legal/agreement` (v1, 2026-11-28); a change is a new version.
+- CCR-18: GitHub secret `ANTHROPIC_API_KEY` in the `production` environment of 2earl/kyc (the
+  deploy pushes it to the Worker). Without it layers 2–3 send every card to a person
+  (`CARD_READER_UNAVAILABLE`). A lawyer must approve the cross-border transfer of card images to
+  Anthropic (KVKK art. 9) and the consent text `consent_version` of layers 2–3 before live use.
 
 ## Contract change requests
 
@@ -144,6 +148,11 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   (public key, JWKS URL, federated workload identity, secret), test or live chosen by the
   customer, step-up before changes, a public API reference at `/docs` and `/openapi.json`.
   Needs 2earl/login#115 deployed first. CONTRACTS.md §25.
+- CCR-18 (owner request 2026-11-29, implemented): verification layers. 1 = face, 2 = face + ID
+  card read automatically (Anthropic vision + server check digits), 3 = 2 + e-Devlet documents
+  with their QR code + the operator's back office. Plans offer and price layers; a workflow has
+  one layer; callbacks (1–2) and webhooks (3) are separate endpoint purposes; secret rotation
+  with a 24 h overlap. Migration 0013. CONTRACTS.md §26.
 - CCR-14 (owner 2026-11-28, implemented): PayPal first; public paid plans in EUR; a plan paid with
   test money runs no live sessions (`plan_paid_in_test_mode`); PayPal connection check.
   CONTRACTS.md §22.
@@ -177,6 +186,20 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 - e2e for the capture app, security review, legal texts, calibration, Emanet.
 - Pushed to `github.com/2earl/kyc` (2026-11-28). The earlier denial was a missing repo authorization for the session.
+
+## Verification layers (CCR-18, 2026-11-29)
+
+- Owner report: a finished session did not appear in the back office [Kesin]: its workflow used
+  `review_mode: tenant`, so it went to the customer's own queue. Only layer 3 now reaches the
+  operator's back office; layers 1–2 decide automatically.
+- Existing workflows were migrated (0013): with documents or managed review → 3, else → 2. Layer
+  2 workflows now decide automatically instead of always asking a person.
+- WP-19/WP-20: the card is now read on the server (`src/adapters/card-reader.ts`,
+  `src/domain/card-read.ts`), not in the browser. The on-device MRZ route stays for later.
+- The QR code is read in the browser (pdf.js + jsQR, under the page CSP; `e2e/capture.e2e.mjs`
+  runs it on a synthetic PDF). It proves the PDF carries an e-Devlet code, not that the document
+  is genuine: the operator still opens `qr_check_url`.
+- Not verified: a real card through the Anthropic API; a real e-Devlet PDF's QR (sizes vary).
 
 ## Notes for the next session
 

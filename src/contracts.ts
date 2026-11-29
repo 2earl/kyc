@@ -88,7 +88,10 @@ export type ReasonCode =
   | 'REGISTRY_NOT_PERFORMED'
   | 'SUPP_DOC_PENDING'
   | 'SUPP_DOC_MISSING'
-  | 'SUPP_DOC_REJECTED';
+  | 'SUPP_DOC_REJECTED'
+  | 'DOC_SUSPICIOUS'
+  | 'AUTHENTICITY_VISUAL_ONLY'
+  | 'CARD_READER_UNAVAILABLE';
 
 export type ChallengeOutcome =
   | { status: 'accepted'; next: 'challenge' | 'document' }
@@ -166,6 +169,8 @@ export interface SessionResource {
   mode: 'live' | 'sandbox';
   state: SessionState;
   workflow_id: string;
+  /** Verification layer of the workflow (CONTRACTS §26). */
+  layer: 1 | 2 | 3;
   subject_ref: string;
   locale: 'tr' | 'en';
   url?: string;

@@ -230,40 +230,39 @@ export interface PlanLimits {
   max_level: string;
   review_modes: string[];
   documents: string[];
+  /** Verification layers the plan offers (CONTRACTS §26). */
+  layers?: number[];
 }
 const LEVEL_ORDER = ['AL1', 'AL2', 'AL3', 'AL4'];
 /** Levels a plan allows, lowest first. AL1 is the only level the product can deliver today. */
 export const levelsUpTo = (max: string): string[] =>
   LEVEL_ORDER.slice(0, Math.max(1, LEVEL_ORDER.indexOf(max) + 1));
 
+/** Layers a customer may choose: the plan's, or without a plan the face check and the card. */
+export const layersOf = (plan: PlanLimits | null): number[] => plan?.layers ?? [1, 2];
+
+/**
+ * A workflow is its layer (CONTRACTS §26): 1 the face, 2 and the ID card, 3 and e-Devlet
+ * documents checked by the operator. Documents only with layer 3, which needs at least one.
+ */
 export function workflowBody(
-  f: { name: string; level: string; mode: string; documents: string[]; confirm: string },
+  f: { name: string; layer: number; documents: string[] },
   plan: PlanLimits | null,
 ): Made {
   const name = f.name.trim();
   if (name === '' || name.length > 80) return bad('name');
-  const levels = plan ? levelsUpTo(plan.max_level) : ['AL1'];
-  if (!levels.includes(f.level)) return bad('required_level');
-  // Without a subscription only the modes that cost nothing extra are open.
-  const modes = plan ? plan.review_modes : ['auto', 'tenant'];
-  if (!modes.includes(f.mode)) return bad('review_mode');
+  if (!layersOf(plan).includes(f.layer)) return bad('layer');
   const allowed = plan ? plan.documents : [];
-  if (f.documents.length > 10 || !f.documents.every((d) => allowed.includes(d)))
+  const documents = f.layer === 3 ? [...new Set(f.documents)] : [];
+  if (f.layer === 3 && documents.length === 0) return bad('documents');
+  if (documents.length > 10 || !documents.every((d) => allowed.includes(d)))
     return bad('documents');
-  if (f.mode === 'auto' && f.confirm.trim() !== AUTO_CONFIRMATION) return bad('confirm');
-  return {
-    ok: true,
-    body: {
-      name,
-      required_level: f.level,
-      review_mode: f.mode,
-      documents: [...new Set(f.documents)],
-      ...(f.mode === 'auto' ? { confirm: AUTO_CONFIRMATION } : {}),
-    },
-  };
+  return { ok: true, body: { name, layer: f.layer, documents } };
 }
 
-export function webhookBody(url: string, events: string[]): Made {
+/** Where an endpoint's events come from (CONTRACTS §26): results of layers 1–2, or of layer 3. */
+export type EndpointPurpose = 'callback' | 'webhook';
+export function webhookBody(url: string, events: string[], purpose?: EndpointPurpose): Made {
   const u = url.trim();
   let parsed: URL;
   try {
@@ -278,7 +277,7 @@ export function webhookBody(url: string, events: string[]): Made {
     !events.every((e) => (WEBHOOK_EVENTS as readonly string[]).includes(e))
   )
     return bad('events');
-  return { ok: true, body: { url: u, events } };
+  return { ok: true, body: { url: u, events, ...(purpose ? { purpose } : {}) } };
 }
 
 /** "73 %" or "–". */
@@ -352,6 +351,13 @@ export interface PlanFields {
   sessionPrice: string;
   reviewPrice: string;
   documentPrices: Record<string, string>;
+  /**
+   * Verification layers the plan offers (CONTRACTS §26) and the price of a session beyond the
+   * included ones at each. With layers the review modes follow them and the plain session price
+   * is the cheapest layer's (for sessions from before layers).
+   */
+  layers?: number[];
+  layerPrices?: Record<string, string>;
   /** TRY, EUR or USD; PayPal takes EUR and USD (CCR-13). */
   currency?: string;
   /** Customers may choose it themselves (sign-up, invitation, change of plan). */
@@ -369,16 +375,29 @@ export function planFromFields(f: PlanFields): Made {
   if (fee === null) return bad('monthly_fee_minor');
   const included = wholeNumber(f.included);
   if (included === null) return bad('included_sessions');
-  if (f.modes.length === 0) return bad('review_modes');
+  const layers = f.layers ? [1, 2, 3].filter((l) => f.layers?.includes(l)) : null;
+  if (layers !== null && layers.length === 0) return bad('layers');
+  const layerPrices: Record<string, number> = {};
+  for (const l of layers ?? []) {
+    const p = parseLira(f.layerPrices?.[String(l)] ?? '');
+    if (p === null) return bad(`prices.layers.${l}`);
+    layerPrices[String(l)] = p;
+  }
+  // Layers 1–2 decide on their own (exceptions to the customer's queue); 3 is the operator's.
+  const modes = layers ? ['auto', 'tenant', ...(layers.includes(3) ? ['managed'] : [])] : f.modes;
+  if (modes.length === 0) return bad('review_modes');
+  // Documents live in layer 3 only.
+  if (layers && !layers.includes(3) && f.documents.length > 0) return bad('documents');
   const sla = wholeNumber(f.slaHours, 720);
   if (sla === null || sla < 1) return bad('sla_hours');
   const seats = wholeNumber(f.seats, 10000);
   if (seats === null || seats < 1) return bad('seats');
   const maxOpen = f.maxOpen.trim() === '' ? null : wholeNumber(f.maxOpen, 100000);
   if (maxOpen === 0 || (f.maxOpen.trim() !== '' && maxOpen === null)) return bad('max_open_tasks');
-  const session = parseLira(f.sessionPrice);
+  const session = layers ? Math.min(...Object.values(layerPrices)) : parseLira(f.sessionPrice);
   if (session === null) return bad('prices.session');
-  const managed = f.modes.includes('managed') ? parseLira(f.reviewPrice) : 0;
+  // With layers the operator's review is in the layer 3 price.
+  const managed = !layers && modes.includes('managed') ? parseLira(f.reviewPrice) : 0;
   if (managed === null) return bad('prices.managed_review');
   const documents: Record<string, number> = {};
   for (const d of f.documents) {
@@ -403,14 +422,20 @@ export function planFromFields(f: PlanFields): Made {
       included_sessions: included,
       features: {
         max_level: 'AL1',
-        review_modes: f.modes,
+        review_modes: modes,
+        ...(layers ? { layers } : {}),
         documents: f.documents,
         sensitive_documents: f.sensitive,
         sla_hours: sla,
         seats,
         ...(maxOpen === null ? {} : { max_open_tasks: maxOpen }),
       },
-      prices: { session, managed_review: managed, documents },
+      prices: {
+        session,
+        managed_review: managed,
+        documents,
+        ...(layers ? { layers: layerPrices } : {}),
+      },
     },
   };
 }

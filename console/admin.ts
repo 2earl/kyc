@@ -724,12 +724,13 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
     const sla = text('sla_hours', '8', { inputmode: 'numeric' });
     const seats = text('seats', '5', { inputmode: 'numeric' });
     const maxOpen = text('max_open_tasks', '', { inputmode: 'numeric' });
-    const sessionPrice = money('session_price');
-    const reviewPrice = money('review_price');
-    const modes = (['auto', 'tenant', 'managed'] as const).map((m) => ({
-      m,
-      ...check(`mode_${m}`, t(`d_mode_${m}`), m === 'tenant'),
-    }));
+    // Verification layers (CONTRACTS §26): what the plan offers and what a session costs at each.
+    const layers = ([1, 2, 3] as const).map((l) => {
+      const c = check(`layer_${l}`, t(`layer_${l}`), l !== 3);
+      const price = money(`layer_price_${l}`);
+      price.setAttribute('aria-label', `${t(`layer_${l}`)} · ${t('a_layer_price')}`);
+      return { l, ...c, price };
+    });
     const sensitive = check('sensitive', t('a_sensitive_docs'));
     const docs = types.map((d) => {
       const c = check(
@@ -743,6 +744,24 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
     });
     const group = (title: string, ...kids: Node[]) =>
       h('fieldset', { class: 'group' }, h('legend', {}, title), ...kids);
+    // e-Devlet documents belong to layer 3: shown only while the plan offers it.
+    const docGroup = group(
+      t('a_layer3_documents'),
+      docs.length === 0
+        ? h('p', { class: 'muted' }, t('a_none'))
+        : h(
+            'div',
+            { class: 'doc-prices' },
+            ...docs.map((x) => h('div', { class: 'doc-price' }, x.el, x.price)),
+          ),
+      sensitive.el,
+    );
+    const layer3 = layers[2];
+    const syncDocs = () => {
+      docGroup.hidden = !layer3?.box.checked;
+    };
+    layer3?.box.addEventListener('change', syncDocs);
+    syncDocs();
     openDrawer(
       ctx,
       t('a_new_plan'),
@@ -764,13 +783,27 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
             field(t('a_currency'), currency, t('a_currency_hint')),
             field(t('a_fee_tl'), fee),
             field(t('a_included'), included),
-            field(t('a_session_price'), sessionPrice),
-            field(t('a_review_price'), reviewPrice, t('a_review_price_hint')),
           ),
         ),
-        group(t('d_mode'), ...modes.map((x) => x.el)),
         group(
-          t('d_documents'),
+          t('a_layers'),
+          h('p', { class: 'field-hint' }, t('a_layers_hint')),
+          h(
+            'div',
+            { class: 'doc-prices' },
+            ...layers.map((x) =>
+              h(
+                'div',
+                { class: 'doc-price' },
+                h('div', {}, x.el, h('p', { class: 'field-hint' }, t(`layer_${x.l}_hint`))),
+                x.price,
+              ),
+            ),
+          ),
+        ),
+        docGroup,
+        group(
+          t('a_plan_limits'),
           docs.length === 0
             ? h('p', { class: 'muted' }, t('a_none'))
             : h(
@@ -800,14 +833,18 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
             name: name.value,
             fee: fee.value,
             included: included.value,
-            modes: modes.filter((x) => x.box.checked).map((x) => x.m),
-            documents: docs.filter((x) => x.box.checked).map((x) => x.d.code),
+            modes: [],
+            layers: layers.filter((x) => x.box.checked).map((x) => x.l),
+            layerPrices: Object.fromEntries(layers.map((x) => [String(x.l), x.price.value])),
+            documents: layer3?.box.checked
+              ? docs.filter((x) => x.box.checked).map((x) => x.d.code)
+              : [],
             sensitive: sensitive.box.checked,
             slaHours: sla.value,
             seats: seats.value,
             maxOpen: maxOpen.value,
-            sessionPrice: sessionPrice.value,
-            reviewPrice: reviewPrice.value,
+            sessionPrice: '',
+            reviewPrice: '',
             documentPrices: Object.fromEntries(docs.map((x) => [x.d.code, x.price.value])),
             currency: currency.value,
             offered: offered.box.checked,

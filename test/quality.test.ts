@@ -1,3 +1,4 @@
+import { QR_HEADER } from './fixtures/card';
 import { env, exports } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agree, capacityLeft, sampled } from '../src/domain/quality';
@@ -50,7 +51,10 @@ async function inReview(documents: string[], mode: 'auto' | 'managed' = 'auto', 
   await runLiveness(b);
   await runDocument(b);
   for (const d of documents)
-    await b.call('PUT', `/c/v1/documents/${d}`, PDF, { 'content-type': 'application/pdf' });
+    await b.call('PUT', `/c/v1/documents/${d}`, PDF, {
+      'content-type': 'application/pdf',
+      'x-document-qr': QR_HEADER,
+    });
   await b.call('POST', '/c/v1/complete', {});
   return s;
 }

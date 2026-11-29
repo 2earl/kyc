@@ -61,6 +61,10 @@ interface DocTask {
   document: { type: string; name_tr: string; finding: string; evidence_id: string };
   person: { tckn: string | null; surname: string | null; given_names: string | null };
   verify_at: string;
+  /** The e-Devlet QR code the person's browser read from the PDF (CONTRACTS §26). */
+  qr: string | null;
+  /** The QR code's own e-Devlet check link, when it is one. */
+  qr_check_url: string | null;
 }
 interface IdentityTask {
   id: string;
@@ -734,6 +738,30 @@ async function documentView(
           h('span', { class: 'field-label' }, t('tckn')),
           copyable(t, task.person.tckn ?? ''),
         ),
+      ]),
+      // The document's QR code: one click to its record at e-Devlet, or the code to copy.
+      card(t('qr_title'), [
+        task.qr
+          ? h(
+              'div',
+              { class: 'id-block' },
+              h('span', { class: 'field-label' }, t('qr_read')),
+              copyable(t, task.qr),
+            )
+          : h('p', { class: 'muted' }, t('qr_none')),
+        task.qr_check_url
+          ? h(
+              'a',
+              {
+                class: 'btn secondary block',
+                href: task.qr_check_url,
+                target: '_blank',
+                rel: 'noopener noreferrer',
+              },
+              icon(ExternalLink),
+              t('qr_open'),
+            )
+          : null,
       ]),
       card(t('q_how'), [
         // The check is a real sequence: number it.

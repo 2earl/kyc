@@ -20,6 +20,7 @@ import {
 import { DOC_CONSENT_VERSION } from '../client/i18n';
 import { CameraError, ModelsMissing, type Vision } from '../client/vision';
 import type { ChallengeType } from '../src/contracts';
+import { cardAnswer } from './fixtures/card';
 import { mrzOf, person } from './fixtures/people';
 import { passingTrace } from './fixtures/trace';
 import { bearer, seedTenant } from './helpers';
@@ -27,12 +28,21 @@ import { bearer, seedTenant } from './helpers';
 const HOST = 'https://kyc.2earl.com';
 const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 9, 9, 9, 9]);
 
+/** What the card reader (Claude API, stubbed) answers in the next test; reset before each. */
+let cardReply: () => Response = () => Response.json(cardAnswer(person(0)));
+const cardCalls: unknown[] = [];
 beforeEach(() => {
+  cardReply = () => Response.json(cardAnswer(person(0)));
+  cardCalls.length = 0;
   const real = globalThis.fetch;
   vi.spyOn(globalThis, 'fetch').mockImplementation((input, init) => {
     const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
     if (url.startsWith('https://challenges.cloudflare.com/'))
       return Promise.resolve(Response.json({ success: true }));
+    if (url.startsWith('https://api.anthropic.com/')) {
+      cardCalls.push(JSON.parse((init?.body as string | undefined) ?? '{}'));
+      return Promise.resolve(cardReply());
+    }
     return real(input, init);
   });
 });
@@ -122,16 +132,19 @@ class FakeVision implements Vision {
 }
 
 const PDF = new TextEncoder().encode('%PDF-1.7\n% test\n') as Uint8Array<ArrayBuffer>;
+/** What an e-Devlet document's QR code holds (synthetic barcode). */
+const QR = 'https://www.turkiye.gov.tr/belge-dogrulama?belgeNo=NV03-TEST-TEST-TEST';
 
 class FakeUi implements Ui {
   log: string[] = [];
   /** What the person does at each document: a pick, or null to skip. Consumed in order. */
-  picks: (DocumentPick | null)[] = [];
+  picks: ((Omit<DocumentPick, 'qr'> & { qr?: string }) | null)[] = [];
   offers: DocumentOffer[] = [];
   documentStep(offer: DocumentOffer, i: number, n: number) {
     this.offers.push(offer);
     this.log.push(`document:${offer.code}:${i + 1}/${n}`);
-    return Promise.resolve(this.picks.shift() ?? null);
+    const pick = this.picks.shift() ?? null;
+    return Promise.resolve(pick ? { ...pick, qr: pick.qr ?? QR } : null);
   }
   documentProblem(kind: PdfProblem) {
     this.log.push(`docproblem:${kind}`);
@@ -178,6 +191,12 @@ class FakeUi implements Ui {
     this.log.push('retry');
   }
   working() {}
+  reading() {
+    this.log.push('reading');
+  }
+  cardProblem(hint: string) {
+    this.log.push(`cardproblem:${hint}`);
+  }
   cameraProblem(kind: CameraProblem) {
     this.log.push(`camera:${kind}`);
     return Promise.resolve(this.cameraAnswers.shift() ?? 'cannot');
