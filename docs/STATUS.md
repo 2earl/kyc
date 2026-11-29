@@ -148,6 +148,10 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   (public key, JWKS URL, federated workload identity, secret), test or live chosen by the
   customer, step-up before changes, a public API reference at `/docs` and `/openapi.json`.
   Needs 2earl/login#115 deployed first. CONTRACTS.md §25.
+- CCR-23 (owner 2026-11-29: camera and ID card improvements, "detecting the card and taking
+  automatic picture when the card is clear", "photo of card is not professional", improve the
+  Claude process; implemented): card found and photographed by itself, flattened card photos,
+  per-side retake, second MRZ-only read. CONTRACTS.md §31.
 - CCR-22 (owner 2026-11-29: "TC ID card validation definitely doesn't work", implemented): MRZ
   shape repair, tolerant front fields, retry on a busy API, anonymous `card_reads` outcomes
   (migration 0015), live test in the deploy. CONTRACTS.md §30.
@@ -260,6 +264,11 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   Worker log; the live test prints the API's message).
 
 ## Notes for the next session
+
+2026-11-29, CCR-23: the automatic card photo's thresholds (`LIMITS` in
+`client/vision/card-scan.ts`) are set on synthetic frames and the synthetic card in headless
+Chrome (e2e `phone-tr` takes both sides by itself) [Tahmin for real phones]. Tune them from
+device tests; the shutter always works. Card photos are now the flattened card, not the frame.
 
 2026-11-28, CCR-15: login only lets people into KYC for organizations it enrolled there; the
 test stand-ins (vitest.config.ts, e2e/login-stub) now refuse permissions otherwise, which is why

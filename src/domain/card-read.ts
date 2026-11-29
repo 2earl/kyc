@@ -12,7 +12,10 @@ export interface CardRead {
   is_id_card: boolean;
   is_turkish_national_id: boolean;
   readable: boolean;
+  /** Both sides' problems together. */
   problems: CardProblem[];
+  /** Which photo each problem is in (CCR-23): only that side is taken again. */
+  side_problems: Record<CardSide, CardProblem[]>;
   front: Partial<FrontFields> | null;
   mrz: [string, string, string] | null;
   screen_or_print: boolean;
@@ -29,6 +32,7 @@ export const CARD_PROBLEMS = [
   'obstructed',
 ] as const;
 export type CardProblem = (typeof CARD_PROBLEMS)[number];
+export type CardSide = 'front' | 'back';
 
 const FIELD_RE: Record<keyof FrontFields, RegExp> = {
   tckn: /^[1-9][0-9]{10}$/,
@@ -57,6 +61,7 @@ export function parseCardRead(v: unknown): CardRead {
     is_turkish_national_id: false,
     readable: false,
     problems: [],
+    side_problems: { front: [], back: [] },
     front: null,
     mrz: null,
     screen_or_print: false,
@@ -64,9 +69,17 @@ export function parseCardRead(v: unknown): CardRead {
   };
   if (!isObj(v)) return none;
   const bool = (k: string) => v[k] === true;
-  const problems = Array.isArray(v.problems)
-    ? (v.problems.filter((p) => (CARD_PROBLEMS as readonly unknown[]).includes(p)) as CardProblem[])
-    : [];
+  const list = (x: unknown) =>
+    Array.isArray(x)
+      ? (x.filter((p) => (CARD_PROBLEMS as readonly unknown[]).includes(p)) as CardProblem[])
+      : [];
+  // `problems` without a side (an older answer) counts for both.
+  const either = list(v.problems);
+  const side_problems = {
+    front: [...new Set([...list(v.front_problems), ...either])],
+    back: [...new Set([...list(v.back_problems), ...either])],
+  };
+  const problems = [...new Set([...side_problems.front, ...side_problems.back])];
   let mrz: CardRead['mrz'] = null;
   if (Array.isArray(v.mrz) && v.mrz.length === 3 && v.mrz.every((l) => typeof l === 'string')) {
     // Miscounted fillers and O-for-0 put right; the check digits still decide (CCR-22).
@@ -94,11 +107,39 @@ export function parseCardRead(v: unknown): CardRead {
     is_turkish_national_id: bool('is_turkish_national_id'),
     readable: bool('readable'),
     problems,
+    side_problems,
     front,
     mrz,
     screen_or_print: bool('screen_or_print'),
     signs_of_editing: bool('signs_of_editing'),
   };
+}
+
+/**
+ * The second, MRZ-only reading (CCR-23): three lines, repaired like the first reading's, or null
+ * when the model said it could not read them. The check digits still decide.
+ */
+export function parseMrzRead(v: unknown): [string, string, string] | null {
+  if (!isObj(v) || v.readable !== true) return null;
+  const lines = v.lines;
+  if (!Array.isArray(lines) || lines.length !== 3 || !lines.every((l) => typeof l === 'string'))
+    return null;
+  return repairTd1(lines);
+}
+
+/**
+ * Which photos to take again (CCR-23), from why the reading was not usable (`why`, the outcome
+ * code of src/api/capture.ts) and the sides the reader saw problems on. Unsure: both.
+ */
+export function retakeSides(r: CardRead, why: string): CardSide[] {
+  const seen = (['front', 'back'] as const).filter((s) => r.side_problems[s].length > 0);
+  const add = (s: CardSide[]) =>
+    (['front', 'back'] as const).filter((x) => s.includes(x) || seen.includes(x));
+  if (why === 'front_incomplete') return add(['front']);
+  if (why.startsWith('mrz_')) return add(['back']);
+  if (why === 'tckn_misread_front') return add(['front']);
+  if (why === 'tckn_misread_back') return add(['back']);
+  return ['front', 'back'];
 }
 
 /**

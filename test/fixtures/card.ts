@@ -11,6 +11,8 @@ export function cardAnswer(
     is_turkish_national_id: boolean;
     readable: boolean;
     problems: string[];
+    front_problems: string[];
+    back_problems: string[];
     mrz: string[];
     front: Record<string, string>;
     screen_or_print: boolean;
@@ -32,7 +34,8 @@ export function cardAnswer(
           is_id_card: true,
           is_turkish_national_id: true,
           readable: true,
-          problems: [],
+          front_problems: [],
+          back_problems: [],
           front: {
             tckn: p.tckn,
             surname: p.surname,
@@ -46,6 +49,25 @@ export function cardAnswer(
           signs_of_editing: false,
           ...over,
         },
+      },
+    ],
+  };
+}
+
+/** The second, MRZ-only reading (CCR-23): `lines`, or "could not read" when null. */
+export function mrzAnswer(lines: string[] | null) {
+  return {
+    id: 'msg_test_mrz',
+    type: 'message',
+    role: 'assistant',
+    model: 'test',
+    stop_reason: 'tool_use',
+    content: [
+      {
+        type: 'tool_use',
+        id: 'toolu_test_mrz',
+        name: 'report_mrz',
+        input: lines ? { readable: true, lines } : { readable: false },
       },
     ],
   };

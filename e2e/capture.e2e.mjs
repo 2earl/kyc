@@ -73,7 +73,55 @@ const step = (s) => console.log('—', s);
 const LINK = `ses_${'a'.repeat(26)}.${'b'.repeat(43)}`;
 const DOC_URL = `${BASE.replace('http:', 'https:')}/d/${'c'.repeat(40)}`;
 
-async function run({ name, viewport, locale, sessionLocale, scheme }) {
+// CCR-23: the synthetic card (test/fixtures/card-images.ts, "ÖRNEK / SPECIMEN", no real person)
+// shown to the back camera, so that the real card finder must take both photos by itself.
+const fixture = readFileSync('test/fixtures/card-images.ts', 'utf8');
+const CARD_IMAGES = ['CARD_FRONT_JPEG_B64', 'CARD_BACK_JPEG_B64'].map(
+  (k) => new RegExp(`${k} =\\s*'([^']+)'`).exec(fixture)?.[1] ?? '',
+);
+
+/** Replaces the back camera with a canvas showing the card where the drawn frame is. */
+function cardCamera(images) {
+  const orig = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+  const blobs = images.map((b64) => {
+    const bin = atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return URL.createObjectURL(new Blob([bytes], { type: 'image/jpeg' }));
+  });
+  window.__cardSide = 0;
+  navigator.mediaDevices.getUserMedia = async (c) => {
+    if (!JSON.stringify(c?.video ?? '').includes('environment')) return orig(c);
+    const imgs = await Promise.all(
+      blobs.map(async (src) => {
+        const img = new Image();
+        img.src = src;
+        await img.decode();
+        return img;
+      }),
+    );
+    const canvas = document.createElement('canvas');
+    canvas.width = 1280;
+    canvas.height = 720;
+    const g = canvas.getContext('2d');
+    // The fixture's card is 1120 px wide in a 1600 × 1000 picture; the stage shows the middle
+    // 960 × 720 of this 16:9 video, and the frame is 84 % of that: the card fills 94 % of it.
+    const scale = (0.94 * 0.84 * 960) / 1120;
+    const draw = () => {
+      g.fillStyle = '#2e2620';
+      g.fillRect(0, 0, 1280, 720);
+      const img = imgs[window.__cardSide] ?? imgs[0];
+      const w = 1600 * scale;
+      const h = 1000 * scale;
+      g.drawImage(img, 640 - w / 2, 360 - h / 2, w, h);
+    };
+    draw();
+    setInterval(draw, 66);
+    return canvas.captureStream(15);
+  };
+}
+
+async function run({ name, viewport, locale, sessionLocale, scheme, autoCard = false }) {
   const ctx = await browser.newContext({
     viewport,
     locale,
@@ -82,6 +130,7 @@ async function run({ name, viewport, locale, sessionLocale, scheme }) {
     permissions: ['camera'],
   });
   const page = await ctx.newPage();
+  if (autoCard) await page.addInitScript(cardCamera, CARD_IMAGES);
   page.on('pageerror', (e) => problems.push(`${name}: page error ${e.message}`));
   page.on('console', (m) => {
     // MediaPipe's usage metrics to Google are refused by the CSP on purpose; anything else is not.
@@ -217,17 +266,46 @@ async function run({ name, viewport, locale, sessionLocale, scheme }) {
     await page.locator('button.btn.action').click();
   }
 
-  // Card photos with the fake camera.
-  for (const side of ['front', 'back']) {
+  // Card photos: the fake camera's pattern is no card, so the shutter; the synthetic card is
+  // found and photographed by itself (CCR-23).
+  for (const [i, side] of ['front', 'back'].entries()) {
     await page.waitForSelector('.stage.card video', { timeout: 15000 });
-    await page.waitForTimeout(600);
-    await shot(`4-card-${side}`);
-    await page.locator('button.btn.action').click();
-    await page.waitForSelector('.stage.still img');
+    if (autoCard) {
+      await page.evaluate((n) => (window.__cardSide = n), i);
+      await page
+        .waitForSelector('.stage.card.ok', { timeout: 15000 })
+        .then(() => shot(`4-card-${side}-found`))
+        .catch(() => undefined);
+      const took = await page
+        .waitForSelector('.stage.still.shot img', { timeout: 20000 })
+        .then(() => true)
+        .catch(() => false);
+      if (!took) {
+        const chip = await page.locator('.stage.card .chip').textContent();
+        problems.push(`${name}: the ${side} was not photographed by itself (chip: "${chip}")`);
+        await shot(`4-card-${side}-missed`);
+        await page.locator('button.btn.action').click();
+        await page.waitForSelector('.stage.still img');
+      }
+      // The photo is the card alone, flattened to the ID-1 shape.
+      const size = await page.evaluate(async () => {
+        const img = document.querySelector('.stage.still img');
+        await img.decode();
+        return { w: img.naturalWidth, h: img.naturalHeight };
+      });
+      step(`${name}: ${side} photo ${size.w}×${size.h}`);
+      if (took && Math.abs(size.w / size.h - 85.6 / 53.98) > 0.02)
+        problems.push(`${name}: the ${side} photo is ${size.w}×${size.h}, not card-shaped`);
+    } else {
+      await page.waitForTimeout(600);
+      await shot(`4-card-${side}`);
+      await page.locator('button.btn.action').click();
+      await page.waitForSelector('.stage.still img');
+    }
     await shot(`5-card-${side}-review`);
     await page.locator('button.btn.action').click();
   }
-  step(`${name}: card photographed`);
+  step(`${name}: card photographed${autoCard ? ' by itself' : ''}`);
 
   // Documents. A PDF without a QR code is not an e-Devlet document: refused before upload.
   await page.waitForSelector('.drop');
@@ -414,6 +492,7 @@ try {
     locale: 'en-US',
     sessionLocale: 'tr',
     scheme: 'light',
+    autoCard: true,
   });
   await run({
     name: 'desktop-en-dark',

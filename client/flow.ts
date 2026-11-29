@@ -10,6 +10,7 @@ import {
   CameraError,
   Cannot,
   ModelsMissing,
+  type CardHooks,
   type Facing,
   type FaceTick,
   type Vision,
@@ -77,10 +78,11 @@ export interface Ui {
   /** Card reader present: the camera reads a side on its own. */
   scan(side: CardSide): void;
   /**
-   * No card reader: the person photographs a side. `take` captures the current frame; the
-   * promise resolves with the photo the person kept, or rejects with `Cannot`.
+   * The person photographs one side (CCR-23): the camera takes the photo by itself once the card
+   * is clear (`camera.auto`), or the person presses the shutter (`camera.take`). Resolves with the
+   * photo the person kept, or rejects with `Cannot`.
    */
-  cardPhoto(side: CardSide, take: () => Promise<Bytes>, facing: Facing): Promise<Bytes>;
+  cardPhoto(side: CardSide, camera: CardCamera, facing: Facing): Promise<Bytes>;
   working(): void;
   /** The server is reading the card (layer 2 and 3: several seconds). */
   reading(): void;
@@ -126,6 +128,14 @@ export function checkPdf(bytes: Uint8Array): 'ok' | 'too_big' | 'not_pdf' {
 const CHALLENGE_MS = 8000;
 /** Room left before the server's deadline for the frame upload and the submission. */
 const UPLOAD_MARGIN_MS = 1500;
+/** What the card screen may ask of the camera (CCR-23). */
+export interface CardCamera {
+  auto(hooks: CardHooks): Promise<Bytes>;
+  take(): Promise<Bytes>;
+  torch: boolean;
+  setTorch(on: boolean): Promise<boolean>;
+}
+
 /** The server's limit for a card photo (KIND_LIMITS in src/api/capture.ts), with room to spare. */
 export const CARD_MAX_BYTES = 580 * 1024;
 
@@ -508,7 +518,7 @@ async function faceOnly(api: CaptureApi, vision: Vision): Promise<string> {
 
 type ReadAnswer =
   | { status: 'accepted' | 'unavailable' }
-  | { status: 'retry'; hint: CardHint; attempts_left: number }
+  | { status: 'retry'; hint: CardHint; attempts_left: number; retake?: CardSide[] }
   | { status: 'failed'; reason: string; state?: string; return_url?: string | null };
 
 /**
@@ -526,11 +536,19 @@ async function photographCard(
   if (cameraOk) {
     try {
       const facing = await vision.useCamera('environment');
+      const camera: CardCamera = {
+        auto: (hooks) => vision.scanCard(CARD_MAX_BYTES, hooks),
+        take: () => vision.cardStill(CARD_MAX_BYTES),
+        torch: vision.hasTorch(),
+        setTorch: (on) => vision.setTorch(on),
+      };
+      const ids: Partial<Record<CardSide, string>> = {};
+      // Both sides first; after that only the side(s) the server could not use (CCR-23).
+      let sides: CardSide[] = ['front', 'back'];
       for (let round = 0; round < 8; round++) {
-        const ids: Partial<Record<CardSide, string>> = {};
-        for (const side of ['front', 'back'] as const) {
+        for (const side of sides) {
           for (let attempt = 0; ; attempt++) {
-            const photo = await ui.cardPhoto(side, () => vision.still(CARD_MAX_BYTES), facing);
+            const photo = await ui.cardPhoto(side, camera, facing);
             ui.working();
             try {
               ids[side] = (await api.putImage(`doc_${side}`, photo)).evidence_id;
@@ -563,6 +581,10 @@ async function photographCard(
         }
         if (r.status !== 'retry') break;
         ui.cardProblem(r.hint);
+        const again = (r.retake ?? []).filter((x) => x === 'front' || x === 'back');
+        sides = again.length
+          ? (['front', 'back'] as const).filter((x) => again.includes(x))
+          : ['front', 'back'];
       }
     } catch (e) {
       if (e instanceof ApiError) throw e;

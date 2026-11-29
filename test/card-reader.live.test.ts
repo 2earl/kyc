@@ -48,5 +48,13 @@ describe.skipIf(!live.LIVE_ANTHROPIC_API_KEY)('live card reader', () => {
       report,
     ).toEqual([]);
     expect(v.identity).toMatchObject({ tckn: p.tckn, birth_date: p.birth_date });
-  }, 90_000);
+    // CCR-23: the second, MRZ-only reading must be accepted by the API and pass on its own.
+    const lines = await reader!.readMrz(bytes(CARD_BACK_JPEG_B64)).catch((e: unknown) => {
+      if (e instanceof CardReaderError)
+        throw new Error(`${e.message} (${e.detail ?? 'no detail'})`);
+      throw e;
+    });
+    expect(lines, report).not.toBeNull();
+    expect(parseTd1(lines!, '2026-11-29'), JSON.stringify(lines)).toMatchObject({ ok: true });
+  }, 150_000);
 });

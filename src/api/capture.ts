@@ -13,7 +13,14 @@ import { type Policy, resolvePolicy } from '../domain/policy';
 import { isHard } from '../domain/reasons';
 import { serverFaceChecks } from '../face-verifier';
 import { CardReaderError, claudeCardReader } from '../adapters/card-reader';
-import { type CardRead, completeFront, fillFront, retakeHint } from '../domain/card-read';
+import {
+  type CardRead,
+  completeFront,
+  fillFront,
+  retakeHint,
+  retakeSides,
+} from '../domain/card-read';
+import { validTckn } from '../domain/tckn';
 import { readEvidence } from './data';
 import { finalize, putCheck } from '../finalize';
 import { ApiError, type AppEnv, isObject, problem } from '../http';
@@ -841,7 +848,13 @@ capture.post('/document/read', async (c) => {
   }
   const retry = (why: string) => {
     note(`retry_${why}`);
-    return c.json({ status: 'retry', hint: retakeHint(read), attempts_left: attempt.left });
+    // Only the photo(s) that need it are taken again (CCR-23).
+    return c.json({
+      status: 'retry',
+      hint: retakeHint(read),
+      attempts_left: attempt.left,
+      retake: retakeSides(read, why),
+    });
   };
   const giveUp = (why: string) => {
     note(`review_${why}`);
@@ -865,7 +878,23 @@ capture.post('/document/read', async (c) => {
       now,
     );
   }
-  const parsed = read.mrz ? parseTd1(read.mrz, todayUtc(now)) : null;
+  let parsed = read.mrz ? parseTd1(read.mrz, todayUtc(now)) : null;
+  // CCR-23: an MRZ that failed its check digits or its shape is read once more, alone, before the
+  // person is asked for new photos. The second reading must pass the same check digits.
+  if (
+    reader &&
+    back &&
+    !parsed?.ok &&
+    (!parsed || parsed.reason === 'DOC_MRZ_CHECK_DIGIT' || parsed.reason === 'DOC_UNREADABLE')
+  ) {
+    const lines = await reader.readMrz(back).catch(() => null);
+    const again = lines ? parseTd1(lines, todayUtc(now)) : null;
+    if (lines && again?.ok) {
+      read.mrz = lines;
+      parsed = again;
+      note('mrz_second_read_ok');
+    } else note('mrz_second_read_failed');
+  }
   // A hologram over part of the front is normal: what it hides comes from the checked MRZ.
   const fields =
     completeFront(read.front) ?? (parsed?.ok ? fillFront(read.front, parsed.value) : null);
@@ -902,8 +931,11 @@ capture.post('/document/read', async (c) => {
   if (mismatch && !last) return retry('front_back_mismatch');
   // One side's ID number failing its check digits while the other passes is a misreading too.
   const tcknBad = checks.some((ch) => ch.reasons.includes('DOC_TCKN_INVALID'));
-  if (tcknBad && parsed.value.tckn !== fields.tckn)
-    return last ? giveUp('tckn_misread') : retry('tckn_misread');
+  if (tcknBad && parsed.value.tckn !== fields.tckn) {
+    // The side whose number fails its own check digits is the one misread.
+    const why = validTckn(fields.tckn) ? 'tckn_misread_back' : 'tckn_misread_front';
+    return last ? giveUp(why) : retry(why);
+  }
   checks.push(
     read.screen_or_print || read.signs_of_editing
       ? {

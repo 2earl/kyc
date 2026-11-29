@@ -1,10 +1,16 @@
 import { describe, expect, it, vi } from 'vitest';
 import { CardReaderError, claudeCardReader } from '../src/adapters/card-reader';
-import { completeFront, fillFront, parseCardRead } from '../src/domain/card-read';
+import {
+  completeFront,
+  fillFront,
+  parseCardRead,
+  parseMrzRead,
+  retakeSides,
+} from '../src/domain/card-read';
 import { checkDocument } from '../src/domain/document';
 import { parseTd1 } from '../src/domain/mrz';
 import { repairTd1 } from '../src/domain/mrz-repair';
-import { cardAnswer } from './fixtures/card';
+import { cardAnswer, mrzAnswer } from './fixtures/card';
 import { PEOPLE, TODAY, type Person, mrzOf, person } from './fixtures/people';
 
 // ID card reading (CCR-22): what a vision model gets slightly wrong, and that the check digits
@@ -176,6 +182,44 @@ describe('a real card layout (CCR-22)', () => {
   });
 });
 
+describe('which side to take again, and the second MRZ reading (CCR-23)', () => {
+  const input = (over: object) =>
+    (cardAnswer(person(0), over as never) as { content: { input: unknown }[] }).content[0]!.input;
+
+  it('keeps each side’s problems apart; an answer without sides counts for both', () => {
+    const r = parseCardRead(input({ front_problems: ['glare', 'nonsense'], back_problems: [] }));
+    expect(r.side_problems).toEqual({ front: ['glare'], back: [] });
+    expect(r.problems).toEqual(['glare']);
+    const old = parseCardRead(input({ problems: ['blur'] }));
+    expect(old.side_problems).toEqual({ front: ['blur'], back: ['blur'] });
+  });
+
+  it('names the side from why the reading failed, plus any side with a problem', () => {
+    const clean = parseCardRead(input({}));
+    expect(retakeSides(clean, 'front_incomplete')).toEqual(['front']);
+    expect(retakeSides(clean, 'mrz_doc_mrz_check_digit')).toEqual(['back']);
+    expect(retakeSides(clean, 'mrz_unreadable')).toEqual(['back']);
+    expect(retakeSides(clean, 'tckn_misread_front')).toEqual(['front']);
+    expect(retakeSides(clean, 'tckn_misread_back')).toEqual(['back']);
+    expect(retakeSides(clean, 'front_back_mismatch')).toEqual(['front', 'back']);
+    expect(retakeSides(clean, 'not_id_card')).toEqual(['front', 'back']);
+    const glareFront = parseCardRead(input({ front_problems: ['glare'] }));
+    expect(retakeSides(glareFront, 'mrz_unreadable')).toEqual(['front', 'back']);
+  });
+
+  it('a second reading counts only when the model says it read all three lines', () => {
+    const lines = mrzOf(person(1));
+    expect(parseMrzRead({ readable: true, lines })).toEqual(lines);
+    // Miscounted fillers are put right, as in the first reading.
+    expect(
+      parseMrzRead({ readable: true, lines: lines.map((l) => l.replace(/<+$/, '<<')) }),
+    ).toEqual(lines);
+    expect(parseMrzRead({ readable: false, lines })).toBeNull();
+    expect(parseMrzRead({ readable: true, lines: lines.slice(0, 2) })).toBeNull();
+    expect(parseMrzRead('nonsense')).toBeNull();
+  });
+});
+
 describe('the Claude API call', () => {
   const env = { ANTHROPIC_API_KEY: ' sk-test \n' } as unknown as Env;
   const ok = () => Response.json(cardAnswer(person(0)));
@@ -272,6 +316,23 @@ describe('the Claude API call', () => {
     const e = await silent!.read(img, img).catch((x: unknown) => x);
     expect((e as CardReaderError).message).toBe('card_reader_no_answer');
     expect((e as CardReaderError).detail).toBe('max_tokens');
+  });
+
+  it('asks for the MRZ alone with its own tool and the back image only (CCR-23)', async () => {
+    let body: Record<string, unknown> = {};
+    const lines = mrzOf(person(2));
+    const reader = claudeCardReader(env, (_u, init) => {
+      body = JSON.parse(init?.body as string) as Record<string, unknown>;
+      return Promise.resolve(Response.json(mrzAnswer(lines)));
+    });
+    expect(await reader!.readMrz(img)).toEqual(lines);
+    expect((body.tools as { name: string }[]).map((t) => t.name)).toEqual(['report_mrz']);
+    expect(body.tool_choice).toEqual({ type: 'auto' });
+    const content = (body.messages as { content: { type: string }[] }[])[0]!.content;
+    expect(content.filter((c) => c.type === 'image')).toHaveLength(1);
+    // A report_card answer is not an MRZ answer.
+    const wrong = claudeCardReader(env, () => Promise.resolve(ok()));
+    await expect(wrong!.readMrz(img)).rejects.toThrow('card_reader_no_answer');
   });
 
   it('sends no Claude 5 effort setting to an older model the operator pinned', async () => {

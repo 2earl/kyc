@@ -11,6 +11,7 @@ import {
   type DocumentPick,
   type FinalState,
   type CameraProblem,
+  type CardCamera,
   type CardSide,
   type PdfProblem,
   type SessionInfo,
@@ -22,7 +23,7 @@ import {
 import { DOC_CONSENT_VERSION, NOTICE_VERSION, consentVersion } from '../client/i18n';
 import { CameraError, ModelsMissing, type Vision } from '../client/vision';
 import type { ChallengeType } from '../src/contracts';
-import { cardAnswer } from './fixtures/card';
+import { cardAnswer, mrzAnswer } from './fixtures/card';
 import { mrzOf, person } from './fixtures/people';
 import { passingTrace } from './fixtures/trace';
 import { bearer, seedTenant } from './helpers';
@@ -80,9 +81,19 @@ class FakeVision implements Vision {
   useCamera(): Promise<'user'> {
     return Promise.resolve('user');
   }
-  still() {
+  scanCard() {
     this.stills++;
     return Promise.resolve(new Uint8Array(JPEG));
+  }
+  cardStill() {
+    this.stills++;
+    return Promise.resolve(new Uint8Array(JPEG));
+  }
+  hasTorch() {
+    return false;
+  }
+  setTorch() {
+    return Promise.resolve(false);
   }
   start() {
     this.starts++;
@@ -186,9 +197,9 @@ class FakeUi implements Ui {
   scan(side: 'back' | 'front') {
     this.log.push(`scan:${side}`);
   }
-  cardPhoto(side: CardSide, take: () => Promise<Uint8Array<ArrayBuffer>>) {
+  cardPhoto(side: CardSide, camera: CardCamera) {
     this.log.push(`photo:${side}`);
-    return this.refuseCard ? Promise.reject(new Cannot()) : take();
+    return this.refuseCard ? Promise.reject(new Cannot()) : camera.auto({});
   }
   retry() {
     this.log.push('retry');
@@ -608,6 +619,29 @@ describe('capture without a card reader (live build)', () => {
     expect(ev).toContain('doc_back');
     const r = await read(t, id);
     expect(r.decision).toBe('review');
+  });
+
+  it('takes again only the side the server could not use (CCR-23)', async () => {
+    const { link } = await session(true);
+    const bad = mrzOf(person(0)).map((l, i) => (i === 1 ? `${l.slice(0, 6)}0${l.slice(7)}` : l));
+    let n = 0;
+    // First reading: MRZ fails; the second, MRZ-only reading cannot read it; then a good card.
+    cardReply = () =>
+      Response.json(
+        n++ === 0
+          ? cardAnswer(person(0), { mrz: bad })
+          : n === 2
+            ? mrzAnswer(null)
+            : cardAnswer(person(0)),
+      );
+    const ui = new FakeUi();
+    await runCapture(api(), new FakeVision({ cardReader: false }), ui, link, 'good');
+    expect(ui.log.filter((l) => l.startsWith('photo:'))).toEqual([
+      'photo:front',
+      'photo:back',
+      'photo:back',
+    ]);
+    expect(cardCalls).toHaveLength(3);
   });
 
   it('a person who cannot photograph the card still ends in review, never in an error', async () => {
