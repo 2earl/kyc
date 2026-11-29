@@ -807,11 +807,13 @@ capture.post('/document/read', async (c) => {
   const [front, back] = await Promise.all([open(b.front_evidence_id), open(b.back_evidence_id)]);
   let read: CardRead | null = null;
   let failure: string | null = reader ? null : 'card_reader_off';
+  let apiType: string | undefined;
   if (reader && front && back) {
     try {
       read = await reader.read(front, back);
     } catch (e) {
       failure = e instanceof CardReaderError ? e.message : 'card_reader_error';
+      apiType = e instanceof CardReaderError ? e.apiType : undefined;
     }
   }
   if (!read) {
@@ -819,6 +821,8 @@ capture.post('/document/read', async (c) => {
     log('warn', 'card_reader_unavailable', {
       session: safeId(sessionId),
       error: safeKey(failure ?? 'card_reader_no_image'),
+      // The API's error type (e.g. invalid_request_error) says why a call was refused.
+      ...(apiType && /^[a-z][a-z0-9_]{0,39}$/.test(apiType) ? { api_error: safeKey(apiType) } : {}),
     });
     await putCheck(
       c.env.DB,
