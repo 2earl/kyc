@@ -327,7 +327,13 @@ export function backofficeBody(maxOpen: string, percent: string): Made {
  * Operator configuration forms (CCR-19, CONTRACTS §27). The same rules as `src/config.ts`; the
  * server checks again. Empty fields mean "the default".
  */
-export function captureConfigBody(handoff: string, target: string, appLink: string): Made {
+export function captureConfigBody(
+  handoff: string,
+  target: string,
+  appLink: string,
+  /** CCR-26: the automatic card photo and the light button; absent keeps the default. */
+  switches: { auto_capture?: boolean; torch?: boolean } = {},
+): Made {
   const link = appLink.trim();
   if (!['off', 'offer', 'require'].includes(handoff)) return bad('handoff');
   if (!['browser', 'app'].includes(target)) return bad('handoff_target');
@@ -344,13 +350,79 @@ export function captureConfigBody(handoff: string, target: string, appLink: stri
   if (target === 'app' && link === '') return bad('app_link');
   return {
     ok: true,
-    body: { handoff, handoff_target: target, ...(link === '' ? {} : { app_link: link }) },
+    body: {
+      handoff,
+      handoff_target: target,
+      ...(link === '' ? {} : { app_link: link }),
+      ...switches,
+    },
   };
 }
-export function cardReaderConfigBody(enabled: boolean, model: string): Made {
+export function cardReaderConfigBody(
+  enabled: boolean,
+  model: string,
+  more: { second_read?: boolean; effort?: string } = {},
+): Made {
   const m = model.trim();
   if (m !== '' && !/^claude-[a-z0-9][a-z0-9.-]{1,60}$/.test(m)) return bad('model');
-  return { ok: true, body: { enabled, ...(m === '' ? {} : { model: m }) } };
+  if (more.effort !== undefined && !['low', 'medium', 'high'].includes(more.effort))
+    return bad('effort');
+  return { ok: true, body: { enabled, ...(m === '' ? {} : { model: m }), ...more } };
+}
+
+/** Evidence kept for "standard" and "short" workflows (CCR-26); empty is the default. */
+export function retentionBody(standard: string, short: string): Made {
+  const a = numberConfigBody('standard_days', standard, 1, 365);
+  if (!a.ok) return a;
+  const b = numberConfigBody('short_days', short, 1, 30);
+  if (!b.ok) return b;
+  const s = Number(standard.trim() || 30);
+  const t = Number(short.trim() || 7);
+  if (t > s) return bad('short_days');
+  return { ok: true, body: { ...a.body, ...b.body } };
+}
+
+/** The operator's floor under every workflow (CCR-26). Kinds and bounds as src/config.ts. */
+export const FLOOR_FIELDS = [
+  { key: 'match_min', kind: 'share' },
+  { key: 'uncertain_min', kind: 'share' },
+  { key: 'same_face_min', kind: 'share' },
+  { key: 'copy_min', kind: 'share' },
+  { key: 'head_challenges', kind: 'int', min: 0, max: 4 },
+  { key: 'gesture_challenges', kind: 'int', min: 0, max: 2 },
+  { key: 'liveness_attempts', kind: 'int', min: 1, max: 5 },
+  { key: 'document_attempts_per_side', kind: 'int', min: 1, max: 8 },
+  { key: 'min_age', kind: 'int', min: 0, max: 99 },
+  { key: 'expiry_margin_days', kind: 'int', min: 0, max: 365 },
+] as const;
+export function floorBody(values: Record<string, string>): Made {
+  const body: Record<string, string> = {};
+  for (const f of FLOOR_FIELDS) {
+    const v = (values[f.key] ?? '').trim().replace(',', '.');
+    if (v === '') continue;
+    if (f.kind === 'share') {
+      if (!/^(0(\.\d{1,3})?|1(\.0{1,3})?)$/.test(v)) return bad(f.key);
+    } else if (!/^\d{1,3}$/.test(v) || Number(v) < f.min || Number(v) > f.max) return bad(f.key);
+    body[f.key] = v;
+  }
+  if (
+    body.match_min !== undefined &&
+    body.uncertain_min !== undefined &&
+    Number(body.uncertain_min) > Number(body.match_min)
+  )
+    return bad('uncertain_min');
+  return { ok: true, body };
+}
+
+/** What changed between two versions of a setting, field by field (CCR-26). */
+export function settingChanges(
+  before: Record<string, string | null> | null,
+  after: Record<string, string | null>,
+): { field: string; from: string | null; to: string | null }[] {
+  const keys = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after)])];
+  return keys
+    .filter((k) => (before?.[k] ?? null) !== (after[k] ?? null))
+    .map((k) => ({ field: k, from: before?.[k] ?? null, to: after[k] ?? null }));
 }
 export function numberConfigBody(field: string, raw: string, min: number, max: number): Made {
   const v = raw.trim();

@@ -123,3 +123,58 @@ export function resolvePolicy(overrides: unknown): Policy {
     expiry_margin_days: Math.max(0, num(o.expiry_margin_days, DEFAULT_POLICY.expiry_margin_days)),
   };
 }
+
+/** The operator's floor (CCR-26, src/config.ts `policy_floor`): null fields are no floor. */
+export interface PolicyFloor {
+  match_min: number | null;
+  uncertain_min: number | null;
+  same_face_min: number | null;
+  copy_min: number | null;
+  head_challenges: number | null;
+  gesture_challenges: number | null;
+  liveness_attempts: number | null;
+  document_attempts_per_side: number | null;
+  min_age: number | null;
+  expiry_margin_days: number | null;
+}
+
+const atLeast = (v: number, f: number | null) => (f === null ? v : Math.max(v, f));
+const atMost = (v: number, f: number | null) => (f === null ? v : Math.min(v, f));
+
+/**
+ * A workflow's policy made at least as strict as the operator's floor (CCR-26). Each field moves
+ * only in its stricter direction: similarities and challenge counts up, tries and the copy
+ * threshold down. A workflow already stricter than the floor is left as it is. Pure.
+ */
+export function applyFloor(p: Policy, f: PolicyFloor | null): Policy {
+  if (!f) return p;
+  const match_min = atLeast(p.face.match_min, f.match_min);
+  return {
+    ...p,
+    face: {
+      ...p.face,
+      match_min,
+      uncertain_min: Math.min(atLeast(p.face.uncertain_min, f.uncertain_min), match_min),
+      same_face_min: atLeast(p.face.same_face_min, f.same_face_min),
+      copy_min: atMost(p.face.copy_min, f.copy_min),
+    },
+    liveness: {
+      ...p.liveness,
+      head_challenges: atLeast(p.liveness.head_challenges, f.head_challenges),
+      gesture_challenges: atLeast(p.liveness.gesture_challenges, f.gesture_challenges),
+    },
+    limits: {
+      ...p.limits,
+      liveness_attempts: atMost(p.limits.liveness_attempts, f.liveness_attempts),
+      document_attempts_per_side: atMost(
+        p.limits.document_attempts_per_side,
+        f.document_attempts_per_side,
+      ),
+    },
+    expiry_margin_days: atLeast(p.expiry_margin_days, f.expiry_margin_days),
+  };
+}
+
+/** A workflow's minimum age under the operator's floor. */
+export const flooredAge = (minAge: number, f: PolicyFloor | null) =>
+  atLeast(minAge, f?.min_age ?? null);

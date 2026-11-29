@@ -2085,3 +2085,181 @@ ul.people-list li + li {
   border-radius: 0.5rem;
   background: #fff;
 }
+
+/* ── CCR-26: configuration history, backup, legal texts, agreement notice ───────────────── */
+.history-wrap {
+  margin-top: 0.5rem;
+}
+.history {
+  margin-top: 0.5rem;
+  border-top: 1px solid var(--border);
+  padding-top: 0.5rem;
+}
+.history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.6rem;
+}
+.history-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.history .changes {
+  margin: 0.25rem 0 0;
+  padding-left: 1.1rem;
+  font-size: 0.875rem;
+}
+.history .changes .from {
+  color: var(--danger);
+  text-decoration: line-through;
+}
+.history .changes .to {
+  color: var(--success);
+}
+.callout {
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  padding: 0.75rem 1rem;
+  margin: 0 0 1rem;
+}
+.callout.warning {
+  background: var(--warning-bg);
+  border-color: var(--warning-line);
+}
+.callout.danger {
+  background: var(--danger-bg);
+  border-color: var(--danger-line);
+}
+.agreement-banner p {
+  margin: 0 0 0.5rem;
+}
+.legal-row {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.75rem 0;
+  border-bottom: 1px solid var(--border);
+  color: inherit;
+  text-decoration: none;
+}
+.legal-row:last-of-type {
+  border-bottom: 0;
+}
+.legal-row:hover strong {
+  text-decoration: underline;
+}
+.legal-row-main {
+  flex: 1;
+  display: grid;
+}
+.acceptance {
+  margin-top: 0.75rem;
+}
+.meter {
+  height: 6px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.meter span {
+  display: block;
+  height: 100%;
+  background: var(--success);
+}
+.ph-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: 0.35rem 0 0.75rem;
+}
+.chip-btn {
+  font:
+    0.8125rem ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: inherit;
+  border-radius: 999px;
+  padding: 0.2rem 0.6rem;
+  cursor: pointer;
+}
+.chip-btn:hover {
+  border-color: var(--border-strong);
+}
+.legal-src {
+  font:
+    0.875rem/1.5 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  width: 100%;
+}
+.legal-problems:empty {
+  display: none;
+}
+.legal-preview {
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  padding: 0.75rem 1rem;
+  max-height: 32rem;
+  overflow: auto;
+  background: var(--surface);
+}
+.legal-preview h2 {
+  font-size: 1.05rem;
+  margin: 0 0 0.5rem;
+}
+.legal-preview h3 {
+  font-size: 0.95rem;
+  margin: 0.9rem 0 0.25rem;
+}
+.versions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.versions .version {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  padding: 0.6rem 0;
+  border-bottom: 1px solid var(--border);
+}
+.versions .hash {
+  font-size: 0.75rem;
+}
+.diff {
+  font:
+    0.8125rem/1.45 ui-monospace,
+    SFMono-Regular,
+    Menlo,
+    monospace;
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin: 0 0 1rem;
+}
+.diff .dadd {
+  background: var(--success-bg);
+}
+.diff .ddel {
+  background: var(--danger-bg);
+  text-decoration: line-through;
+}
+.diff .dsame {
+  color: var(--muted);
+}
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

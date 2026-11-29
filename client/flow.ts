@@ -4,6 +4,7 @@ import type {
   IssuedChallenge,
   ReasonCode,
 } from '../src/contracts';
+import type { Block } from '../src/domain/legal-text';
 import { ApiError, type Bytes, type CaptureApi, type LaterApi } from './api';
 import { NOTICE_VERSION, consentVersion, type Locale } from './i18n';
 import {
@@ -39,6 +40,13 @@ export type CameraProblem = 'denied' | 'none' | 'busy' | 'insecure';
 export type CardHint = 'not_id_card' | 'glare' | 'blur' | 'cropped' | 'dark' | 'unreadable';
 export type CardSide = 'front' | 'back';
 
+/** A legal text as the server filled it (CCR-26): the version and its words per language. */
+export interface ShownText {
+  version: string;
+  tr: { title: string; blocks: Block[] };
+  en: { title: string; blocks: Block[] };
+}
+
 export interface SessionInfo {
   /** The language the company chose for this person; the person can switch. */
   locale: Locale;
@@ -46,6 +54,10 @@ export interface SessionInfo {
   tenant: string | null;
   /** What the company's workflow verifies (CONTRACTS §26): 1 face, 2 + card, 3 + documents. */
   layer: 1 | 2 | 3;
+  /** The operator's published notice and consents; absent from an older server. */
+  legal?: { notice: ShownText; consent: ShownText; document_consent: ShownText };
+  /** The operator's card-step switches (CCR-26). */
+  capture?: { auto_capture: boolean; torch: boolean };
 }
 
 export interface Ui {
@@ -132,6 +144,8 @@ const UPLOAD_MARGIN_MS = 1500;
 export interface CardCamera {
   auto(hooks: CardHooks): Promise<Bytes>;
   take(): Promise<Bytes>;
+  /** The operator may switch the automatic photo off (CCR-26): the shutter only. */
+  autoCapture: boolean;
   torch: boolean;
   setTorch(on: boolean): Promise<boolean>;
 }
@@ -216,12 +230,14 @@ export async function runCapture(
       info = await sessionInfo(api);
     }
     ui.context(info);
+    mem(api).capture = info.capture;
     if (step === 'consent') {
       const accepted = await ui.consent();
+      // The versions of the words shown (CCR-26); the built-in ones from an older server.
       await api.json('POST', '/c/v1/consent', {
         accepted,
-        notice_version: NOTICE_VERSION,
-        consent_version: consentVersion(info.layer),
+        notice_version: info.legal?.notice.version ?? NOTICE_VERSION,
+        consent_version: info.legal?.consent.version ?? consentVersion(info.layer),
       });
       if (!accepted) {
         await forget();
@@ -308,13 +324,31 @@ interface RawSession {
   locale?: string;
   tenant_name?: string | null;
   layer?: number;
+  legal?: unknown;
+  capture?: unknown;
 }
+const isShown = (v: unknown): v is ShownText => {
+  if (typeof v !== 'object' || v === null) return false;
+  const t = v as Record<string, unknown>;
+  const lang = (x: unknown) =>
+    typeof x === 'object' &&
+    x !== null &&
+    typeof (x as { title?: unknown }).title === 'string' &&
+    Array.isArray((x as { blocks?: unknown }).blocks);
+  return typeof t.version === 'string' && t.version.length <= 32 && lang(t.tr) && lang(t.en);
+};
 function infoOf(s: RawSession): SessionInfo {
-  return {
+  const info: SessionInfo = {
     locale: s.locale === 'en' ? 'en' : 'tr',
     tenant: typeof s.tenant_name === 'string' && s.tenant_name.trim() ? s.tenant_name : null,
     layer: s.layer === 1 || s.layer === 3 ? s.layer : 2,
   };
+  const l = s.legal as Record<string, unknown> | undefined;
+  if (l && isShown(l.notice) && isShown(l.consent) && isShown(l.document_consent))
+    info.legal = { notice: l.notice, consent: l.consent, document_consent: l.document_consent };
+  const cap = s.capture as Record<string, unknown> | undefined;
+  if (cap) info.capture = { auto_capture: cap.auto_capture !== false, torch: cap.torch !== false };
+  return info;
 }
 async function sessionInfo(api: CaptureApi): Promise<SessionInfo> {
   try {
@@ -349,7 +383,12 @@ function end(api: CaptureApi, ui: Ui, state: string) {
 /** Per-run memory: the tenant's return_url (sent with the final answer) and the reference upload. */
 const memo = new WeakMap<
   CaptureApi,
-  { returnUrl: string | null; reference: string | null; documentsUrl: string | null }
+  {
+    returnUrl: string | null;
+    reference: string | null;
+    documentsUrl: string | null;
+    capture?: SessionInfo['capture'];
+  }
 >();
 const mem = (api: CaptureApi) => {
   let m = memo.get(api);
@@ -539,7 +578,8 @@ async function photographCard(
       const camera: CardCamera = {
         auto: (hooks) => vision.scanCard(CARD_MAX_BYTES, hooks),
         take: () => vision.cardStill(CARD_MAX_BYTES),
-        torch: vision.hasTorch(),
+        torch: vision.hasTorch() && mem(api).capture?.torch !== false,
+        autoCapture: mem(api).capture?.auto_capture !== false,
         setTorch: (on) => vision.setTorch(on),
       };
       const ids: Partial<Record<CardSide, string>> = {};

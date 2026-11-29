@@ -1,4 +1,5 @@
 import { config } from '../config';
+import { currentText, filled, knownVersion, placeholderValues } from '../legal-store';
 import { deviceClass, gapBand, stepBand, traceTiming } from '../domain/capture-stats';
 import { isActive } from '../domain/session';
 import { type Context, Hono } from 'hono';
@@ -9,7 +10,7 @@ import type { ChallengeSubmission, ReasonCode, SessionState, TraceSample } from 
 import { Keyring, sha256Hex } from '../crypto';
 import { checkDocument, type CheckDraft, type FrontFields } from '../domain/document';
 import { parseTd1, type MrzData } from '../domain/mrz';
-import { type Policy, resolvePolicy } from '../domain/policy';
+import { type Policy, applyFloor, flooredAge, resolvePolicy } from '../domain/policy';
 import { isHard } from '../domain/reasons';
 import { serverFaceChecks } from '../face-verifier';
 import { replayChecks } from '../replay';
@@ -106,7 +107,15 @@ async function context(env: Env, tenantId: string, sessionId: string): Promise<C
     .bind(tenantId, sessionId)
     .first<Omit<Ctx2, 'tenantId' | 'sessionId' | 'policy'> & { policy: string }>();
   if (!r) throw new ApiError(404, 'not_found');
-  return { ...r, tenantId, sessionId, policy: resolvePolicy(JSON.parse(r.policy)) };
+  // The operator's floor under every workflow (CCR-26).
+  const floor = await config(env.DB, 'policy_floor');
+  return {
+    ...r,
+    min_age: flooredAge(r.min_age, floor),
+    tenantId,
+    sessionId,
+    policy: applyFloor(resolvePolicy(JSON.parse(r.policy)), floor),
+  };
 }
 
 /** "Open" is the only unsigned call: link + Turnstile + the browser's public key. */
@@ -218,6 +227,15 @@ capture.use('/*', requireCapture);
 capture.get('/session', async (c) => {
   const ctx = await context(c.env, c.get('tenantId'), c.get('sessionId'));
   const sum = await sessionStub(c.env, ctx.sessionId).summary();
+  // CCR-26: the texts the person reads and agrees to are the operator's published ones, filled
+  // with the organization that asked (the controller) and the operator's details.
+  const [values, notice, consent, docConsent, cap] = await Promise.all([
+    placeholderValues(c.env.DB, ctx.display_name),
+    currentText(c.env.DB, 'privacy_notice'),
+    currentText(c.env.DB, ctx.layer === 1 ? 'consent_face' : 'consent_card'),
+    currentText(c.env.DB, 'consent_document'),
+    config(c.env.DB, 'capture'),
+  ]);
   return c.json({
     state: sum?.state,
     locale: ctx.locale,
@@ -225,6 +243,12 @@ capture.get('/session', async (c) => {
     layer: ctx.layer,
     expires_at: new Date(ctx.expires_at * 1000).toISOString(),
     progress: sum ? { cursor: sum.cursor, total: sum.total } : null,
+    capture: { auto_capture: cap.auto_capture, torch: cap.torch },
+    legal: {
+      notice: filled(notice, values),
+      consent: filled(consent, values),
+      document_consent: filled(docConsent, values),
+    },
   });
 });
 
@@ -241,6 +265,13 @@ capture.post('/consent', async (c) => {
     return problem(c, 422, 'invalid_field');
   }
   const { tenantId, sessionId } = { tenantId: c.get('tenantId'), sessionId: c.get('sessionId') };
+  // CCR-26: the versions must be texts that exist, so the record points to the words shown.
+  const ctx = await context(c.env, tenantId, sessionId);
+  if (!(await knownVersion(c.env.DB, 'privacy_notice', b.notice_version)))
+    return problem(c, 422, 'invalid_field', 'notice_version');
+  const consentDoc = ctx.layer === 1 ? 'consent_face' : 'consent_card';
+  if (!(await knownVersion(c.env.DB, consentDoc, b.consent_version)))
+    return problem(c, 422, 'invalid_field', 'consent_version');
   const now = systemClock.now();
   const r = await sessionStub(c.env, sessionId).consent(b.accepted, now);
   if (!r.ok) return problem(c, r.status, r.code);
@@ -824,7 +855,8 @@ capture.post('/document/read', async (c) => {
     });
   }
 
-  const reader = claudeCardReader(c.env, fetch, await config(c.env.DB, 'card_reader'));
+  const readerCfg = await config(c.env.DB, 'card_reader');
+  const reader = claudeCardReader(c.env, fetch, readerCfg);
   model = reader?.model ?? 'off';
   const open = async (id: string) => {
     const r = await readEvidence(c.env, tenantId, sessionId, id);
@@ -903,6 +935,7 @@ capture.post('/document/read', async (c) => {
   if (
     reader &&
     back &&
+    readerCfg.second_read &&
     !parsed?.ok &&
     (!parsed || parsed.reason === 'DOC_MRZ_CHECK_DIGIT' || parsed.reason === 'DOC_UNREADABLE')
   ) {

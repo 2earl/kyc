@@ -8,7 +8,17 @@ import type { CheckDraft } from '../src/domain/document';
 import { deliver } from '../src/queue';
 import { cardAnswer, mrzAnswer } from './fixtures/card';
 import { mrzOf, person } from './fixtures/people';
-import { Browser, HOST, j, jpeg, newSession, runLiveness } from './flow';
+import {
+  Browser,
+  HOST,
+  j,
+  jpeg,
+  newSession,
+  runLiveness,
+  NOTICE_V,
+  CONSENT_V,
+  CONSENT_FACE_V,
+} from './flow';
 import { bearer } from './helpers';
 
 // Verification layers (owner, 2026-11-29; CONTRACTS §26). The card reader (Claude API) is a stub
@@ -61,8 +71,9 @@ async function started(layer: 1 | 2 | 3) {
   expect((await b.open(s.link)).status).toBe(200);
   await b.call('POST', '/c/v1/consent', {
     accepted: true,
-    notice_version: 'n1',
-    consent_version: 'c1',
+    notice_version: NOTICE_V,
+    // Layer 1 asks only for the face: its own consent text (CCR-26 checks the version).
+    consent_version: layer === 1 ? CONSENT_FACE_V : CONSENT_V,
   });
   await runLiveness(b, true);
   return { ...s, b };
@@ -341,8 +352,8 @@ describe('callbacks (layers 1–2) and webhooks (layer 3)', () => {
     await b.open(s.link);
     await b.call('POST', '/c/v1/consent', {
       accepted: true,
-      notice_version: 'n1',
-      consent_version: 'c1',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     await b.call('POST', '/c/v1/sandbox/complete', {});
     const rows = await env.DB.prepare(

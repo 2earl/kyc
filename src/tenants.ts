@@ -1,10 +1,17 @@
 import { systemClock, systemRandom } from './adapters/system';
 import { newId } from './domain/ids';
+import { currentText } from './legal-store';
 
-/** The version of `/legal/agreement` (src/legal.ts) a customer accepts online (CCR-13). */
-export const AGREEMENT_VERSION = '2026-11-28';
-/** The same version as an audit key (lower case, no hyphens). */
-export const AGREEMENT_KEY = 'agreement_20261128';
+/**
+ * The version of `/legal/agreement` a customer accepts online (CCR-13): the operator's latest
+ * published agreement, or the built-in 2026-11-28 (CCR-26).
+ */
+export async function agreementVersion(db: D1Database): Promise<string> {
+  return (await currentText(db, 'agreement')).version;
+}
+/** A version as an audit key (lower case, no hyphens or dots). */
+export const agreementKey = (version: string) =>
+  `agreement_${version.toLowerCase().replace(/[^a-z0-9]/g, '')}`.slice(0, 40);
 
 /**
  * A new customer row for a login organization, with its default workflow (human review by its
@@ -20,6 +27,8 @@ export async function createTenant(
     origins?: string[];
     /** Accepted online now by this person (sign-up, invitation). */
     acceptedBy?: string;
+    /** The agreement version they accepted. */
+    agreementVersion?: string;
   },
 ): Promise<boolean> {
   const now = systemClock.now();
@@ -36,7 +45,7 @@ export async function createTenant(
       t.kind,
       t.source,
       accepted ? now : null,
-      accepted ? AGREEMENT_VERSION : null,
+      accepted ? (t.agreementVersion ?? null) : null,
       t.acceptedBy ?? null,
       now,
       now,

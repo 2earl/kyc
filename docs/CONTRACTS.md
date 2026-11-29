@@ -980,3 +980,92 @@ kinds in words (`ck_<kind>`).
   is the card's photo shown to the camera. The verifier also returns `reference_faces` and each
   probe's `faces` (confident face count); more than one in the reference or a liveness frame is
   a doubt (the card portrait is not counted: T.C. cards carry a second, small portrait).
+
+## 34. Configuration center and legal texts (CCR-26, 2026-11-29)
+
+Owner request: "enhance the configuration part in admin panel, including agreements and
+everything, make them configurable". Code: `src/domain/legal-text.ts` (markup, placeholders,
+checks, version ids, diff; pure, shared with the console), `src/legal-store.ts`,
+`src/legal-builtin.ts`, `src/api/admin-legal.ts`, `src/domain/agreement.ts`, `src/config.ts`,
+`console/admin-config.ts`, `console/admin-legal.ts`.
+
+**Legal texts.** Five texts, each versioned: `agreement` (customers), `privacy_notice`,
+`consent_face` (layer 1), `consent_card` (layers 2–3), `consent_document` (special-category
+documents). Table `legal_texts` (migration 0017): one draft per text (`version = 'draft'`),
+published versions never change and carry `sha256` of their titles and bodies. Until a text is
+published the built-in one is in force: the agreement `2026-11-28` and the three consent
+sentences word for word as before, and a privacy notice `notice-2026-11-29` (KVKK art. 10,
+written for counsel's review) that replaces the "TASLAK" note the capture app showed.
+Version ids: `<prefix>-YYYY-MM-DD[.n]` (`notice`, `consent-face`, `consent`, `docconsent`),
+the agreement `YYYY-MM-DD[.n]`; at most 32 characters.
+
+Markup: `## ` heading, `- ` list item, blank line ends a paragraph, `{{name}}` placeholder;
+nothing else (HTML refused). Consents are one paragraph. Placeholders (per text, refused
+elsewhere): `operator_name`, `operator_address`, `operator_mersis`, `operator_kep`,
+`operator_email`, `operator_verbis`, `data_protection_contact`, `support_email`,
+`support_hours`, `controller` (the organization that asked; person texts), `retention_standard_days`,
+`retention_short_days`, `card_reader_provider`, `version`. Values come from the operator's
+settings; an empty one shows as "—".
+
+| Route (`/admin/v1`, staff) | Permission | Answer |
+| --- | --- | --- |
+| `GET legal` | staff | `{ data: [{ doc, audience, current: { version, builtin, published_at, reaccept, accept_by }, versions, draft }], acceptance: { version, customers, accepted } }` |
+| `GET legal/:doc` | staff | `{ doc, spec, draft, versions, values }` (built-in last) |
+| `PUT legal/:doc/draft` | `kyc:operator.settings` | `{ title_tr, title_en, body_tr, body_en, note? }` → `{ ok }`; `422 { code: 'invalid_text', problems: [{ field, code, detail? }] }` |
+| `DELETE legal/:doc/draft` | `kyc:operator.settings` | `{ ok }`, `404` |
+| `POST legal/:doc/publish` | `kyc:operator.settings` | agreement: `{ reaccept: 'none'|'notify'|'block', accept_by: 'YYYY-MM-DD' }` (future, ≤ 1 year; not for `none`) → `{ version, published_at, sha256 }`; `409 no_draft` |
+
+Pages: `/legal/<doc>` (current; `-` or `_` in the name) and `/legal/<doc>/<version>`;
+`/legal/agreement` keeps its address.
+
+Capture: `GET /c/v1/session` adds `legal: { notice, consent, document_consent }` (each
+`{ doc, version, tr: { title, blocks }, en: { title, blocks } }`, filled with the session's
+organization) and `capture: { auto_capture, torch }`. `POST /c/v1/consent` refuses
+(`422 invalid_field`, `notice_version` / `consent_version`) a version that is not a published or
+built-in version of the right text (the layer decides which consent); `notice-2026-11-draft`
+stays accepted. A sensitive document's `X-Document-Consent` must be a version of
+`consent_document`.
+
+**Agreement re-acceptance.** Onboarding offers and checks the agreement in force. Customer
+console: `GET /console/v1/t/:tenant/agreement` → `{ current: { version, url, published_at,
+note, reaccept, accept_by }, accepted: { version, at } | null, needs_acceptance, overdue,
+blocked, can_accept }`; `POST … { accept: true, version }` (owner or admin; `409
+agreement_changed` when another version is in force) records `dpa_version`, `dpa_signed_at`,
+`dpa_accepted_by` and audits `agreement.accepted`. `needs_acceptance` when the accepted version
+is not the current one and it was published with `notify` or `block`; with `block` and past
+`accept_by`, `POST /v1/sessions` (live only) answers `403 agreement_required`. The overview
+shows a notice with the button.
+
+**Configuration keys added** (§27 table):
+
+| Key | Field | Values | Default |
+| --- | --- | --- | --- |
+| `capture` | `auto_capture`, `torch` | `true`/`false` | `true` |
+| `card_reader` | `second_read` | `true`/`false` | `true` |
+| `card_reader` | `effort` | `low`, `medium`, `high` (Claude 5 models) | `medium` |
+| `retention` | `standard_days` | 1–365 | 30 |
+| `retention` | `short_days` | 1–30, ≤ standard | 7 |
+| `policy_floor` | `match_min`, `uncertain_min`, `same_face_min` | 0–1 (at least) | none |
+| `policy_floor` | `copy_min` | 0–1 (at most) | none |
+| `policy_floor` | `head_challenges` 0–4, `gesture_challenges` 0–2 | at least | none |
+| `policy_floor` | `liveness_attempts` 1–5, `document_attempts_per_side` 1–8 | at most | none |
+| `policy_floor` | `min_age` 0–99, `expiry_margin_days` 0–365 | at least | none |
+
+The floor (`applyFloor`, `flooredAge` in `src/domain/policy.ts`) applies when a session is
+created and to every capture call; a workflow already stricter is unchanged; `uncertain_min`
+never exceeds `match_min`. Retention days decide `purge_at` when a session ends.
+
+**Settings.** `GET /admin/v1/settings/:key` answers every known key (`legal_entity`, `support`,
+`bank`, `payments`, `backoffice` and the configuration keys), unset ones as
+`{ version: 0, value: <defaults or {}>, default: true }`; unknown keys `404`.
+`GET settings/:key/history` (`kyc:operator.read` or `.settings`) → `{ key, defaults, data:
+[{ version, set_at, set_by: { id, email, name }, value }] }` (50 newest).
+`POST settings/:key/restore { version }` writes that value again as a new version (`0`: the
+defaults, not for `legal_entity`, `bank`, `payments`); audit `settings.restored`.
+`GET config/export` → `{ format: '2earl-kyc-settings/1', exported_at, settings }`;
+`POST config/import { format, settings, dry_run? }` validates every key first (`422 { code:
+'invalid_settings', problems: [{ key, field }] }`, nothing written), skips unchanged keys,
+answers `{ changed, dry_run }`; audit `settings.imported`. Secrets are never settings.
+
+Audit actions added: `agreement.accepted`, `legal.draft_saved`, `legal.draft_discarded`,
+`legal.published`, `settings.restored`, `settings.imported`.

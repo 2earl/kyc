@@ -1,11 +1,15 @@
 import { REASON_CLASS } from '../domain/reasons';
-import { Hono, type MiddlewareHandler } from 'hono';
+import { type Context, Hono, type MiddlewareHandler } from 'hono';
+import { appendAudit, safeKey } from '../audit';
+import { agreementStatus } from '../domain/agreement';
+import { currentText } from '../legal-store';
+import { agreementKey } from '../tenants';
 import { personFields, profilesOf } from '../people';
 import { systemClock } from '../adapters/system';
 import { csrfOk, isUnsafe, readSession } from '../auth/session';
 import { AuthzUnavailable, browserScopes, orgPeople, permissionsOf } from '../authz';
 import { TENANT_ID } from './admin';
-import { type AppEnv, problem } from '../http';
+import { type AppEnv, isObject, problem, readJson } from '../http';
 import { billing } from './billing';
 import { data } from './data';
 import { developers } from './developers';
@@ -65,6 +69,55 @@ export const dashboard = new Hono<AppEnv>();
 dashboard.use('*', requireMember);
 
 const DAY = 86400;
+
+// ── The agreement (CCR-26): which version this customer accepted, and accepting a new one ──
+async function agreementOf(c: Context<AppEnv>) {
+  const [t, cur] = await Promise.all([
+    c.env.DB.prepare('SELECT dpa_version, dpa_signed_at FROM tenants WHERE id = ?')
+      .bind(c.get('tenantId'))
+      .first<{ dpa_version: string | null; dpa_signed_at: number | null }>(),
+    currentText(c.env.DB, 'agreement'),
+  ]);
+  const status = agreementStatus(t?.dpa_version ?? null, cur, systemClock.now());
+  return {
+    current: {
+      version: cur.version,
+      url: `/legal/agreement/${cur.version}`,
+      published_at: cur.published_at,
+      note: cur.note,
+      reaccept: cur.reaccept,
+      accept_by: cur.accept_by,
+    },
+    accepted: t?.dpa_version ? { version: t.dpa_version, at: t.dpa_signed_at } : null,
+    ...status,
+    can_accept: c.get('memberRoles').some((r) => r === 'kyc:owner' || r === 'kyc:admin'),
+  };
+}
+dashboard.get('/agreement', async (c) => c.json(await agreementOf(c)));
+dashboard.post('/agreement', async (c) => {
+  const b = await readJson(c);
+  if (!isObject(b) || b.accept !== true || typeof b.version !== 'string')
+    return problem(c, 422, 'invalid_field');
+  if (!c.get('memberRoles').some((r) => r === 'kyc:owner' || r === 'kyc:admin'))
+    return problem(c, 403, 'forbidden');
+  const cur = await currentText(c.env.DB, 'agreement');
+  // Accepting what the person read: a version published meanwhile must be read first.
+  if (b.version !== cur.version) return problem(c, 409, 'agreement_changed');
+  const now = systemClock.now();
+  await c.env.DB.prepare(
+    'UPDATE tenants SET dpa_version = ?, dpa_signed_at = ?, dpa_accepted_by = ?, updated_at = ? WHERE id = ?',
+  )
+    .bind(cur.version, now, c.get('userId'), now, c.get('tenantId'))
+    .run();
+  await appendAudit(c.env.DB, {
+    tenant_id: c.get('tenantId'),
+    at: now,
+    actor: `user:${c.get('userId')}`,
+    action: 'agreement.accepted',
+    target: safeKey(agreementKey(cur.version)),
+  });
+  return c.json(await agreementOf(c));
+});
 
 /** Numbers for the overview: the last 30 days, no personal data. */
 dashboard.get('/overview', async (c) => {

@@ -145,12 +145,80 @@ function breakdown(t: T, rec: Record<string, number>, prefix: string): HTMLEleme
   );
 }
 
+interface AgreementState {
+  current: { version: string; url: string; note: string | null; accept_by: number | null };
+  accepted: { version: string; at: number | null } | null;
+  needs_acceptance: boolean;
+  overdue: boolean;
+  blocked: boolean;
+  can_accept: boolean;
+}
+
+/**
+ * A new version of the agreement waiting for this customer (CCR-26): what changed, by when, and
+ * for an owner or admin the button to accept it. Nothing shows when nothing is waiting.
+ */
+async function agreementBanner(ctx: DashCtx, base: string): Promise<Node | null> {
+  const { t } = ctx;
+  let a: AgreementState;
+  try {
+    a = await ctx.api.get<AgreementState>(`${base}/agreement`);
+  } catch {
+    return null;
+  }
+  if (!a.needs_acceptance) return null;
+  const by = a.current.accept_by
+    ? new Date(a.current.accept_by * 1000).toISOString().slice(0, 10)
+    : '';
+  const box = h(
+    'section',
+    { class: `callout ${a.blocked ? 'danger' : 'warning'} agreement-banner`, role: 'status' },
+    h(
+      'p',
+      {},
+      h('strong', {}, t(a.blocked ? 'ag_blocked' : 'ag_new').replace('{v}', a.current.version)),
+      ' ',
+      by && !a.blocked ? t('ag_by').replace('{date}', by) : '',
+    ),
+    a.current.note ? h('p', { class: 'muted' }, a.current.note) : null,
+    h(
+      'div',
+      { class: 'card-actions' },
+      h(
+        'a',
+        { class: 'btn ghost', href: a.current.url, target: '_blank', rel: 'noopener' },
+        t('ag_read'),
+      ),
+      a.can_accept
+        ? button(t('ag_accept'), {
+            kind: 'primary',
+            onClick: () => {
+              if (!window.confirm(t('ag_confirm').replace('{v}', a.current.version))) return;
+              ctx.api.post(`${base}/agreement`, { accept: true, version: a.current.version }).then(
+                () => {
+                  toast(t('ag_done'));
+                  box.remove();
+                },
+                () => toast(t('ag_failed'), 'danger'),
+              );
+            },
+          })
+        : h('span', { class: 'muted' }, t('ag_owner_only')),
+    ),
+  );
+  return box;
+}
+
 async function overview(ctx: DashCtx, base: string): Promise<Node[]> {
   const { t } = ctx;
-  const o = await ctx.api.get<Overview>(`${base}/overview`);
+  const [o, banner] = await Promise.all([
+    ctx.api.get<Overview>(`${base}/overview`),
+    agreementBanner(ctx, base),
+  ]);
   const dur = duration(o.median_completion_s);
   const tenant = ctx.route[0] ?? '';
   return [
+    ...(banner ? [banner] : []),
     pageHeader({
       title: t('d_overview'),
       subtitle: t('d_lead_overview'),

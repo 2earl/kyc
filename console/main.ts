@@ -352,7 +352,7 @@ async function route(): Promise<void> {
         me,
         t,
         root: content,
-        tab: /^#\/([a-z]+)$/.exec(location.hash)?.[1] ?? '',
+        tab: /^#\/([a-z]+)(?:\/|$)/.exec(location.hash)?.[1] ?? '',
       });
     } else if (AREA === 'dashboard') {
       dash ??= { api, me, t, root: content, route: [], go };

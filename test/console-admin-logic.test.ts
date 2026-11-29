@@ -3,6 +3,9 @@ import {
   captureConfigBody,
   cardReaderConfigBody,
   numberConfigBody,
+  floorBody,
+  retentionBody,
+  settingChanges,
   STAFF_ROLES,
   activateBody,
   backofficeBody,
@@ -231,12 +234,59 @@ describe('configuration forms (CCR-19)', () => {
     });
     const reader = cardReaderConfigBody(false, '');
     if (!reader.ok) throw new Error(reader.error);
-    expect(parseConfig('card_reader', reader.body)).toEqual({ enabled: false, model: null });
+    expect(parseConfig('card_reader', reader.body)).toEqual({
+      enabled: false,
+      model: null,
+      second_read: true,
+      effort: 'medium',
+    });
     expect(cardReaderConfigBody(true, 'gpt-5')).toEqual({ ok: false, error: 'model' });
     expect(numberConfigBody('later_link_days', '31', 1, 30)).toEqual({
       ok: false,
       error: 'later_link_days',
     });
     expect(numberConfigBody('later_link_days', '', 1, 30)).toEqual({ ok: true, body: {} });
+  });
+
+  it('CCR-26: the new forms build what the server accepts and refuse what it refuses', () => {
+    const cap = captureConfigBody('offer', 'browser', '', { auto_capture: false, torch: true });
+    if (!cap.ok) throw new Error(cap.error);
+    expect(parseConfig('capture', cap.body)).toMatchObject({ auto_capture: false, torch: true });
+    const rd = cardReaderConfigBody(true, '', { second_read: false, effort: 'low' });
+    if (!rd.ok) throw new Error(rd.error);
+    expect(parseConfig('card_reader', rd.body)).toMatchObject({
+      second_read: false,
+      effort: 'low',
+    });
+    expect(cardReaderConfigBody(true, '', { effort: 'max' })).toEqual({
+      ok: false,
+      error: 'effort',
+    });
+    const ret = retentionBody('60', '14');
+    if (!ret.ok) throw new Error(ret.error);
+    expect(parseConfig('retention', ret.body)).toEqual({ standard_days: 60, short_days: 14 });
+    expect(retentionBody('5', '7')).toEqual({ ok: false, error: 'short_days' });
+    expect(retentionBody('400', '')).toEqual({ ok: false, error: 'standard_days' });
+    const fl = floorBody({ match_min: '0,5', head_challenges: '3', min_age: '18' });
+    if (!fl.ok) throw new Error(fl.error);
+    expect(parseConfig('policy_floor', fl.body)).toMatchObject({
+      match_min: 0.5,
+      head_challenges: 3,
+      min_age: 18,
+      copy_min: null,
+    });
+    expect(floorBody({ match_min: '1.5' })).toEqual({ ok: false, error: 'match_min' });
+    expect(floorBody({ match_min: '0.4', uncertain_min: '0.5' })).toEqual({
+      ok: false,
+      error: 'uncertain_min',
+    });
+    expect(floorBody({ liveness_attempts: '9' })).toEqual({
+      ok: false,
+      error: 'liveness_attempts',
+    });
+    expect(settingChanges({ a: '1', b: null }, { a: '2', b: null, c: 'x' })).toEqual([
+      { field: 'a', from: '1', to: '2' },
+      { field: 'c', from: null, to: 'x' },
+    ]);
   });
 });

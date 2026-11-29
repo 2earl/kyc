@@ -7,7 +7,16 @@ import { faceChecks, spread } from '../src/domain/face';
 import type { Comparison, Verifier } from '../src/ports';
 import { DEFAULT_POLICY } from '../src/domain/policy';
 import { serverFaceChecks } from '../src/face-verifier';
-import { Browser, JPEG, mockTurnstile, newSession, runDocument, runLiveness } from './flow';
+import {
+  Browser,
+  JPEG,
+  mockTurnstile,
+  newSession,
+  runDocument,
+  runLiveness,
+  NOTICE_V,
+  CONSENT_V,
+} from './flow';
 
 const F = DEFAULT_POLICY.face;
 const chk = (
@@ -161,8 +170,8 @@ describe('WP-40 serverFaceChecks', () => {
     await b.open(s.link);
     await b.call('POST', '/c/v1/consent', {
       accepted: true,
-      notice_version: 'n1',
-      consent_version: 'c1',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     await runLiveness(b, true);
     await runDocument(b);

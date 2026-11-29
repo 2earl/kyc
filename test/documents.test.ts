@@ -3,7 +3,18 @@ import { env, exports } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { documentsCheck } from '../src/documents';
 import { person } from './fixtures/people';
-import { Browser, HOST, j, mockTurnstile, newSession, now, runDocument, runLiveness } from './flow';
+import {
+  Browser,
+  HOST,
+  j,
+  mockTurnstile,
+  newSession,
+  now,
+  runDocument,
+  runLiveness,
+  NOTICE_V,
+  CONSENT_V,
+} from './flow';
 import { bearer, memberSession, reviewCall, seedStaff } from './helpers';
 
 beforeEach(mockTurnstile);
@@ -46,8 +57,8 @@ async function atDocuments(
   await b.open(s.link);
   await b.call('POST', '/c/v1/consent', {
     accepted: true,
-    notice_version: 'n1',
-    consent_version: 'c1',
+    notice_version: NOTICE_V,
+    consent_version: CONSENT_V,
   });
   await b.call('POST', '/c/v1/device', { camera_label: 'FaceTime HD Camera', webdriver: false });
   await runLiveness(b);
@@ -158,8 +169,8 @@ describe('document upload (ADMIN §6.3)', () => {
     await b.open(s.link);
     await b.call('POST', '/c/v1/consent', {
       accepted: true,
-      notice_version: 'n1',
-      consent_version: 'c1',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     const done = await j<{ state: string }>(await b.call('POST', '/c/v1/sandbox/complete', {}));
     expect(done.state).toBe('approved');
@@ -356,7 +367,11 @@ describe('back office: sensitive documents (ADMIN §6.4)', () => {
     const { id, t, b } = await atDocuments(['criminal_record']);
     expect(await code(await upload(b, 'criminal_record'))).toBe('consent_required');
     expect(
-      (await upload(b, 'criminal_record', PDF, { 'x-document-consent': 'adli-sicil-v1' })).status,
+      (
+        await upload(b, 'criminal_record', PDF, {
+          'x-document-consent': 'docconsent-2026-11-draft',
+        })
+      ).status,
     ).toBe(201);
     await complete(b);
     const task = await taskOf(id);
@@ -365,7 +380,7 @@ describe('back office: sensitive documents (ADMIN §6.4)', () => {
     )
       .bind(id)
       .first<{ v: string }>();
-    expect(consent?.v).toBe('adli-sicil-v1');
+    expect(consent?.v).toBe('docconsent-2026-11-draft');
 
     const ordinary = await seedStaff(`rev${rnd()}`, ['backoffice_reviewer']);
     expect(await (await staff('/tasks', ordinary)).text()).not.toContain(task);

@@ -1,4 +1,7 @@
 import { Hono } from 'hono';
+import { config } from '../config';
+import { agreementStatus } from '../domain/agreement';
+import { currentText } from '../legal-store';
 import { systemClock, systemRandom } from '../adapters/system';
 import { appendAudit, safeId } from '../audit';
 import { requireScope } from '../auth/login-token';
@@ -11,7 +14,7 @@ import type { Layer } from '../domain/layers';
 import { activePlan, liveSessionsStarted } from '../entitlements';
 import { LIMITS, hit, peek, secondsToUtcMidnight } from '../limits';
 import { newId } from '../domain/ids';
-import { resolvePolicy } from '../domain/policy';
+import { applyFloor, resolvePolicy } from '../domain/policy';
 import { ApiError, type AppEnv, isObject, problem, readJson } from '../http';
 import { SESSION_COLUMNS, type SessionRow, loadSession, toResource } from '../resource';
 import { sessionStub } from '../session-do';
@@ -141,9 +144,11 @@ sessions.post('/', requireScope('kyc:sessions.write'), async (c) => {
     }
   }
 
-  const tenant = await c.env.DB.prepare('SELECT allowed_origins FROM tenants WHERE id = ?')
+  const tenant = await c.env.DB.prepare(
+    'SELECT allowed_origins, dpa_version FROM tenants WHERE id = ?',
+  )
     .bind(tenantId)
-    .first<{ allowed_origins: string }>();
+    .first<{ allowed_origins: string; dpa_version: string | null }>();
   if (req.return_url !== null)
     checkReturnUrl(req.return_url, JSON.parse(tenant?.allowed_origins ?? '[]') as string[]);
 
@@ -165,6 +170,13 @@ sessions.post('/', requireScope('kyc:sessions.write'), async (c) => {
 
   // Entitlements (docs/ADMIN.md §7). Sandbox is always free and needs no subscription.
   if (!c.get('sandbox')) {
+    // CCR-26: an agreement version published with `block` stops live work once its date passed.
+    const agreement = agreementStatus(
+      tenant?.dpa_version ?? null,
+      await currentText(c.env.DB, 'agreement'),
+      now,
+    );
+    if (agreement.blocked) return problem(c, 403, 'agreement_required');
     const plan = await activePlan(c.env.DB, tenantId);
     if (!plan) return problem(c, 402, 'no_subscription');
     // Paid with test money (development mode): never live work (CONTRACTS §22).
@@ -192,7 +204,10 @@ sessions.post('/', requireScope('kyc:sessions.write'), async (c) => {
       return r;
     }
   }
-  const policy = resolvePolicy(JSON.parse(wf.policy));
+  const policy = applyFloor(
+    resolvePolicy(JSON.parse(wf.policy)),
+    await config(c.env.DB, 'policy_floor'),
+  );
 
   const recent = await c.env.DB.prepare(
     'SELECT COUNT(*) AS n FROM sessions WHERE tenant_id = ? AND subject_ref = ? AND created_at > ?',

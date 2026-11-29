@@ -1,8 +1,9 @@
+import { BUILTIN } from '../src/legal-builtin';
 import { createExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { app } from '../src/app';
-import { AGREEMENT_VERSION } from '../src/tenants';
+
 import { authz, consoleSignIn, seedStaff } from './helpers';
 
 /** CCR-13: invitations, self-service sign-up, plans and payments. */
@@ -56,7 +57,7 @@ async function plan(fee: number, opts: { public?: boolean; currency?: string } =
     .run();
   return id;
 }
-const agree = { accept_agreement: true, agreement_version: AGREEMENT_VERSION };
+const agree = { accept_agreement: true, agreement_version: BUILTIN.agreement.version };
 
 beforeAll(async () => {
   const admin = await seedStaff(`opr${rnd()}`, ['platform_admin']);
@@ -134,7 +135,7 @@ describe('invitations (CCR-13)', () => {
     expect(t).toEqual({
       status: 'active',
       source: 'invitation',
-      dpa_version: AGREEMENT_VERSION,
+      dpa_version: BUILTIN.agreement.version,
       dpa_accepted_by: invitee.user,
     });
     const created = await authz().testCreated();
