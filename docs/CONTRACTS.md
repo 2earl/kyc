@@ -118,7 +118,7 @@ Default trace thresholds (`policy.liveness`):
 ```ts
 type CheckKind =
   | 'consent' | 'liveness_protocol' | 'liveness_presentation'
-  | 'document_mrz' | 'document_fields' | 'document_expiry' | 'document_authenticity'
+  | 'document_mrz' | 'document_fields' | 'identity_number' | 'document_expiry' | 'document_authenticity'
   | 'age' | 'expected_identity' | 'face_match' | 'duplicate_person'
   | 'device_integrity' | 'chip' | 'registry' | 'human_review' | 'supplementary_documents';
 
@@ -918,3 +918,30 @@ not counted). Unsigned like `/open`, it opens nothing and returns no personal da
   New `card_reads` outcomes: `mrz_second_read_ok`, `mrz_second_read_failed` (counted besides the
   reading's final outcome); `retry_tckn_misread_front`, `retry_tckn_misread_back` replace
   `retry_tckn_misread`.
+
+## 32. Validating an ID card's details (CCR-24, 2026-11-29)
+
+The card's details go through three steps (`src/domain/card-details.ts`):
+
+1. **Capture**: the front and the MRZ are read; the MRZ must pass its check digits
+   (`document_mrz`), and the front must agree with it on the ID number, document number, names,
+   birth and expiry dates (`document_fields`, `DOC_FRONT_BACK_MISMATCH`). This comparison is
+   always made, also when a number is invalid. The details are one record, `ExtractedIdentity`
+   (§5), stored sealed in `sessions.identity_sealed` with `tckn_hash`.
+2. **Validate**: every validator in `cardValidators()` (`src/adapters/card-validators.ts`) looks
+   at the captured details and gives one check of its own kind. Today there is one:
+   `tckn_algorithm`, check kind **`identity_number`**: pass, or fail with `DOC_TCKN_INVALID` (H)
+   when the T.C. Kimlik No fails its two check digits. Outside validators added later (the
+   population registry through the `Registry` port of §10, the card serial's validity) write
+   kind `registry`; until one exists every result carries `registry: not_performed`
+   (`REGISTRY_NOT_PERFORMED`). A validator that does not answer gives an inconclusive check of
+   its kind (a person decides; nobody is declined because a service was down).
+3. **Rules**: expiry, age, the customer's expected identity, duplicates (unchanged).
+
+`DOC_TCKN_INVALID` moves from `document_fields` to `identity_number`. A number read differently
+on the two sides, one of them failing its own check digits, is a misreading: that side is taken
+again (`retry_tckn_misread_front|back`, §31), never declined. A number that is the same on both
+sides and protected by the MRZ check digits but fails the algorithm is declined. Layers 2 and 3
+require a server `identity_number` pass for an automatic approval (`serverRequired`). The
+sandbox's clean result lists `identity_number: pass`. The console and back office show check
+kinds in words (`ck_<kind>`).

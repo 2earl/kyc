@@ -13,6 +13,8 @@ import { type Policy, resolvePolicy } from '../domain/policy';
 import { isHard } from '../domain/reasons';
 import { serverFaceChecks } from '../face-verifier';
 import { CardReaderError, claudeCardReader } from '../adapters/card-reader';
+import { cardValidators } from '../adapters/card-validators';
+import { validateCardDetails } from '../domain/card-details';
 import {
   type CardRead,
   completeFront,
@@ -637,6 +639,9 @@ async function judgeIdentity(
   });
   const checks = [...verdict.checks];
   if (verdict.identity) {
+    // Step 2 (CCR-24): the captured details go through every validator; today the T.C. Kimlik No
+    // algorithm, later outside registries (src/adapters/card-validators.ts).
+    checks.push(...(await validateCardDetails(verdict.identity, cardValidators())));
     const tcknHash = await ring.keyedHash(tenantId, 'tckn', verdict.identity.tckn);
     await env.DB.prepare(
       'UPDATE sessions SET identity_sealed = ?, tckn_hash = ? WHERE tenant_id = ? AND id = ?',
@@ -924,18 +929,22 @@ capture.post('/document/read', async (c) => {
       now,
     );
   }
+  // The ID number read differently on the two sides, one of them failing its own check digits:
+  // a misreading of that side, not the card's details (CCR-22, CCR-24).
+  const mrzTckn = parsed.value.tckn;
+  if (
+    mrzTckn !== null &&
+    mrzTckn !== fields.tckn &&
+    !(validTckn(mrzTckn) && validTckn(fields.tckn))
+  ) {
+    const why = validTckn(fields.tckn) ? 'tckn_misread_back' : 'tckn_misread_front';
+    return last ? giveUp(why) : retry(why);
+  }
   const ring = Keyring.parse(c.env.MASTER_KEY);
   const checks = await judgeIdentity(c.env, ctx, ring, parsed.value, fields, now);
   // Front and back that disagree are more often a misread than a forgery: once more, then a person.
   const mismatch = checks.some((ch) => ch.reasons.includes('DOC_FRONT_BACK_MISMATCH'));
   if (mismatch && !last) return retry('front_back_mismatch');
-  // One side's ID number failing its check digits while the other passes is a misreading too.
-  const tcknBad = checks.some((ch) => ch.reasons.includes('DOC_TCKN_INVALID'));
-  if (tcknBad && parsed.value.tckn !== fields.tckn) {
-    // The side whose number fails its own check digits is the one misread.
-    const why = validTckn(fields.tckn) ? 'tckn_misread_back' : 'tckn_misread_front';
-    return last ? giveUp(why) : retry(why);
-  }
   checks.push(
     read.screen_or_print || read.signs_of_editing
       ? {

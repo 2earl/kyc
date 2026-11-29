@@ -23,6 +23,8 @@ export function parseSandboxSubject(subject: string): SandboxOutcome | null {
 function kindOf(reason: ReasonCode): CheckKind {
   if (reason.startsWith('CONSENT')) return 'consent';
   if (reason.startsWith('LIVENESS')) return 'liveness_protocol';
+  if (reason === 'DOC_TCKN_INVALID') return 'identity_number';
+  if (reason === 'DOC_FRONT_BACK_MISMATCH') return 'document_fields';
   if (reason.startsWith('DOC_')) return 'document_mrz';
   if (reason.startsWith('AGE')) return 'age';
   if (reason.startsWith('EXPECTED')) return 'expected_identity';
@@ -45,6 +47,7 @@ export function sandboxChecks(outcome: SandboxOutcome): CheckDraft[] {
     pass('liveness_protocol', 'server'),
     pass('document_mrz', 'server'),
     pass('document_fields', 'server'),
+    pass('identity_number', 'server'),
     pass('document_expiry', 'server'),
     pass('age', 'server'),
     pass('liveness_presentation', 'client'),

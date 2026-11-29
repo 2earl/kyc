@@ -15,7 +15,7 @@ import {
 } from 'lucide';
 import { type Api, ApiProblem, type Me } from './api';
 import { h } from './dom';
-import type { T } from './i18n';
+import { type T, checkLabel } from './i18n';
 import {
   DECLINE_REASONS,
   type DocForm,
@@ -871,7 +871,7 @@ async function identityView(
         dataTable(
           [{ label: t('checks') }, { label: t('a_status') }, { label: t('reason') }],
           task.checks.map((c) => [
-            c.kind,
+            checkLabel(t, c.kind),
             h(
               'div',
               { class: 'tags' },

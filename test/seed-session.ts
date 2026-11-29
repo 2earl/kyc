@@ -80,6 +80,7 @@ export async function seedReviewSession(
     'liveness_protocol',
     'document_mrz',
     'document_fields',
+    'identity_number',
     'document_expiry',
     'age',
   ])

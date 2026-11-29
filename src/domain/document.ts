@@ -1,7 +1,6 @@
 import type { CheckKind, CheckStatus, ExtractedIdentity, ReasonCode } from '../contracts';
 import type { MrzData } from './mrz';
 import { namesMatchMrz, sameName } from './names';
-import { validTckn } from './tckn';
 
 /** What the capture app read from the front of the card (sent as read, never corrected). */
 export interface FrontFields {
@@ -54,7 +53,9 @@ export interface DocumentVerdict {
 }
 
 /**
- * Everything checkable from text (DESIGN §6). `mrz` has already passed its check digits;
+ * Capture and rules for an ID card's details (DESIGN §6, CCR-24): the MRZ, front against back,
+ * expiry, age, the customer's expected identity, and the captured details as one record. The
+ * details are then validated (src/domain/card-details.ts). `mrz` has already passed its check digits;
  * `front` is what the page read. `today` is YYYY-MM-DD.
  */
 export function checkDocument(
@@ -64,29 +65,22 @@ export function checkDocument(
 ): DocumentVerdict {
   const checks: CheckDraft[] = [draft('document_mrz', 'pass')];
 
-  // Front against back, and the ID number's own check digits.
-  const mismatches: ReasonCode[] = [];
+  // Step 1, capture (CCR-24): front against back. The ID number's own check digits are a
+  // validator of the captured details (src/domain/card-details.ts), not part of this comparison.
   const tckn = mrz.tckn ?? front.tckn;
-  if (!validTckn(tckn) || !validTckn(front.tckn)) {
-    checks.push(draft('document_fields', 'fail', ['DOC_TCKN_INVALID']));
-  } else {
-    if (mrz.tckn !== null && mrz.tckn !== front.tckn) mismatches.push('DOC_FRONT_BACK_MISMATCH');
-    if (mrz.document_number !== front.document_number.replace(/\s/g, '').toUpperCase()) {
-      mismatches.push('DOC_FRONT_BACK_MISMATCH');
-    }
-    if (mrz.birth_date !== front.birth_date || mrz.expiry_date !== front.expiry_date) {
-      mismatches.push('DOC_FRONT_BACK_MISMATCH');
-    }
-    if (!namesMatchMrz(front.surname, front.given_names, mrz.name_line)) {
-      mismatches.push('DOC_FRONT_BACK_MISMATCH');
-    }
-    checks.push(
-      mismatches.length > 0
-        ? draft('document_fields', 'fail', ['DOC_FRONT_BACK_MISMATCH'])
-        : draft('document_fields', 'pass'),
-    );
-  }
+  const mismatch =
+    (mrz.tckn !== null && mrz.tckn !== front.tckn) ||
+    mrz.document_number !== front.document_number.replace(/\s/g, '').toUpperCase() ||
+    mrz.birth_date !== front.birth_date ||
+    mrz.expiry_date !== front.expiry_date ||
+    !namesMatchMrz(front.surname, front.given_names, mrz.name_line);
+  checks.push(
+    mismatch
+      ? draft('document_fields', 'fail', ['DOC_FRONT_BACK_MISMATCH'])
+      : draft('document_fields', 'pass'),
+  );
 
+  // Step 3, rules.
   const lastValid = addDays(opts.today, opts.expiry_margin_days);
   checks.push(
     mrz.expiry_date >= lastValid

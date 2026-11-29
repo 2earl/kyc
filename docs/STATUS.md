@@ -148,6 +148,10 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   (public key, JWKS URL, federated workload identity, secret), test or live chosen by the
   customer, step-up before changes, a public API reference at `/docs` and `/openapi.json`.
   Needs 2earl/login#115 deployed first. CONTRACTS.md §25.
+- CCR-24 (owner 2026-11-29: "make sure that we capture the card details and validate them,
+  currently we will only have TCKN algorithm validation, later we can other integrations";
+  implemented): capture → validate → rules; one validator today (`identity_number`, the T.C.
+  Kimlik No algorithm); outside ones plug into `src/adapters/card-validators.ts`. CONTRACTS §32.
 - CCR-23 (owner 2026-11-29: camera and ID card improvements, "detecting the card and taking
   automatic picture when the card is clear", "photo of card is not professional", improve the
   Claude process; implemented): card found and photographed by itself, flattened card photos,
@@ -264,6 +268,11 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   Worker log; the live test prints the API's message).
 
 ## Notes for the next session
+
+2026-11-29, CCR-24: to add a registry check (NVI KPS for the person, the card serial), implement
+`CardDetailsValidator` with kind `registry` and list it in `src/adapters/card-validators.ts`;
+its pass raises AL3 to AL4 (decision.ts), an outage leaves the session to a person. KPS needs a
+contract with NVİ and usually runs on-premises (DESIGN §2, AL4).
 
 2026-11-29, CCR-23: the automatic card photo's thresholds (`LIMITS` in
 `client/vision/card-scan.ts`) are set on synthetic frames and the synthetic card in headless

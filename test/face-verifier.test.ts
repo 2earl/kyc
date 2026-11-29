@@ -21,6 +21,7 @@ const clean: CheckDraft[] = [
   chk('liveness_protocol', 'pass'),
   chk('document_mrz', 'pass'),
   chk('document_fields', 'pass'),
+  chk('identity_number', 'pass'),
   chk('document_expiry', 'pass'),
   chk('age', 'pass'),
   chk('liveness_presentation', 'pass', 'client'),

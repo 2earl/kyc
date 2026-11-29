@@ -104,6 +104,7 @@ export type CheckKind =
   | 'liveness_presentation'
   | 'document_mrz'
   | 'document_fields'
+  | 'identity_number'
   | 'document_expiry'
   | 'document_authenticity'
   | 'age'
