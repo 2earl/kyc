@@ -2,7 +2,18 @@ import { QR_HEADER } from './fixtures/card';
 import { env, exports } from 'cloudflare:workers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { agree, capacityLeft, sampled } from '../src/domain/quality';
-import { Browser, HOST, j, mockTurnstile, newSession, now, runDocument, runLiveness } from './flow';
+import {
+  Browser,
+  HOST,
+  j,
+  mockTurnstile,
+  newSession,
+  now,
+  runDocument,
+  runLiveness,
+  NOTICE_V,
+  CONSENT_V,
+} from './flow';
 import { bearer, seedStaff } from './helpers';
 
 beforeEach(mockTurnstile);
@@ -44,8 +55,8 @@ async function inReview(documents: string[], mode: 'auto' | 'managed' = 'auto', 
   await b.open(s.link);
   await b.call('POST', '/c/v1/consent', {
     accepted: true,
-    notice_version: 'n1',
-    consent_version: 'c1',
+    notice_version: NOTICE_V,
+    consent_version: CONSENT_V,
   });
   await b.call('POST', '/c/v1/device', { camera_label: 'FaceTime HD Camera', webdriver: false });
   await runLiveness(b);

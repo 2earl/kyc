@@ -1,4 +1,5 @@
 import { systemClock, systemRandom } from './adapters/system';
+import { config } from './config';
 import { appendAudit, safeCode, safeId } from './audit';
 import { signAttestation } from './attestation';
 import type { AssuranceLevel, ExtractedIdentity, ReasonCode } from './contracts';
@@ -12,7 +13,12 @@ import { sessionStub } from './session-do';
 import { emitEvent } from './webhooks';
 import { dueAt } from './documents';
 
-const RETENTION_DAYS = { standard: 30, short: 7, zero: 0 } as const;
+/** Days evidence is kept per workflow choice; standard and short are the operator's (CCR-26). */
+async function retentionDays(db: D1Database, choice: 'standard' | 'short' | 'zero') {
+  if (choice === 'zero') return 0;
+  const r = await config(db, 'retention');
+  return choice === 'short' ? r.short_days : r.standard_days;
+}
 
 /** Replaces the check of this kind and source, so a retry never leaves a stale verdict behind. */
 export async function putCheck(
@@ -89,7 +95,7 @@ export async function finalize(
       identity_sealed: string | null;
       review_policy: 'always' | 'auto';
       required_level: AssuranceLevel;
-      retention: keyof typeof RETENTION_DAYS;
+      retention: 'standard' | 'short' | 'zero';
       review_mode: 'auto' | 'tenant' | 'managed';
       documents: string;
       layer: Layer;
@@ -139,7 +145,7 @@ export async function finalize(
   }
 
   const final = result.decision !== 'review';
-  const purgeAt = final ? now + RETENTION_DAYS[s.retention] * 86400 : null;
+  const purgeAt = final ? now + (await retentionDays(env.DB, s.retention)) * 86400 : null;
   await env.DB.prepare(
     `UPDATE sessions SET decision = ?, assurance_level = ?, reviewed = ?, attestation = ?,
        completed_at = CASE WHEN ?5 THEN ? ELSE completed_at END, purge_at = ?

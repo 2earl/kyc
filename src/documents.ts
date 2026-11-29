@@ -6,6 +6,7 @@ import { activePlan } from './entitlements';
 import { appendAudit, safeId } from './audit';
 import { capacityLeft, DEFAULT_SAMPLE_PERCENT } from './domain/quality';
 import { putCheck } from './finalize';
+import { knownVersion } from './legal-store';
 
 /** Supplementary documents (docs/ADMIN.md §6). */
 export type RequestStatus = 'uploaded' | 'verified' | 'rejected' | 'unusable';
@@ -200,6 +201,9 @@ export async function acceptDocument(
   // A sensitive document needs its own explicit consent, not the general one (ADMIN §6.4).
   const consent = a.consent;
   if (meta.sensitive === 1 && (consent === null || !/^[A-Za-z0-9._-]{1,32}$/.test(consent)))
+    return { status: 422, error: 'consent_required' };
+  // CCR-26: a version of the document consent that exists, so the record points to its words.
+  if (meta.sensitive === 1 && consent && !(await knownVersion(env.DB, 'consent_document', consent)))
     return { status: 422, error: 'consent_required' };
   // Every catalogue document is an e-Devlet document with a QR code that checks it at the source
   // (owner, 2026-11-29): a PDF without one is not one of them.

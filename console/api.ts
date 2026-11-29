@@ -21,6 +21,8 @@ export class ApiProblem extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
+    /** The whole answer, for problems that carry details (e.g. a text's field problems). */
+    readonly body: unknown = null,
   ) {
     super(code);
   }
@@ -41,12 +43,14 @@ export class Api {
 
   private async fail(r: Response): Promise<never> {
     let code = 'error';
+    let body: unknown = null;
     try {
-      code = ((await r.json()) as { code?: string }).code ?? code;
+      body = await r.json();
+      code = (body as { code?: string }).code ?? code;
     } catch {
       // not JSON
     }
-    throw new ApiProblem(r.status, code);
+    throw new ApiProblem(r.status, code, body);
   }
 
   async get<T>(path: string): Promise<T> {

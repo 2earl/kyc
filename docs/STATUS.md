@@ -148,6 +148,11 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   (public key, JWKS URL, federated workload identity, secret), test or live chosen by the
   customer, step-up before changes, a public API reference at `/docs` and `/openapi.json`.
   Needs 2earl/login#115 deployed first. CONTRACTS.md §25.
+- CCR-26 (owner 2026-11-29: "enhance the configuration part in admin panel, including
+  agreements and everything, make them configurable"; implemented): legal texts as versioned
+  data with an editor (Admin → Legal texts), agreement re-acceptance, verification floor,
+  retention days, reader and capture switches, settings history/restore/export/import
+  (migration 0017). CONTRACTS §34.
 - CCR-25 (owner 2026-11-29: "the card validation and face validation process must be solid";
   implemented): implausible card dates, front sex against the MRZ, same picture as both sides,
   replayed images (migration 0016), card photo shown as the face, extra faces. CONTRACTS §33.
@@ -271,6 +276,12 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   Worker log; the live test prints the API's message).
 
 ## Notes for the next session
+
+2026-11-29, CCR-26: texts are data now. The built-in privacy notice and the agreement were not
+reviewed by a lawyer; the agreement in force (2026-11-28) does not name Anthropic as a
+sub-processor although layers 2–3 send card images there — publish a new agreement version
+(Admin → Legal texts → Start from this) after counsel's review. `liveness.e2e` cannot run in a
+sandbox without outbound network (Turnstile siteverify); CI runs it.
 
 2026-11-29, CCR-25: `face.copy_min` (0.9) is a guess until real pairs are measured (WP-32
 calibration); the verifier now returns face counts, so a container rebuild is part of the deploy.

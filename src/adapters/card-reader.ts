@@ -165,6 +165,7 @@ export function requestBody(
   model: string,
   content: unknown[],
   tool: Tool = TOOL,
+  effort: 'low' | 'medium' | 'high' = 'medium',
 ): Record<string, unknown> {
   return {
     model,
@@ -172,7 +173,7 @@ export function requestBody(
     system: SYSTEM,
     tools: [tool],
     tool_choice: { type: 'auto' },
-    ...(isClaude5(model) ? { output_config: { effort: 'medium' } } : {}),
+    ...(isClaude5(model) ? { output_config: { effort } } : {}),
     messages: [{ role: 'user', content }],
   };
 }
@@ -190,7 +191,10 @@ async function apiError(r: Response): Promise<{ detail?: string; type?: string |
 export function claudeCardReader(
   env: Env,
   doFetch: typeof fetch = fetch,
-  cfg: { enabled: boolean; model: string | null } = { enabled: true, model: null },
+  cfg: { enabled: boolean; model: string | null; effort?: 'low' | 'medium' | 'high' } = {
+    enabled: true,
+    model: null,
+  },
 ): CardReader | null {
   const e = env as unknown as { ANTHROPIC_API_KEY?: string; CARD_READER_MODEL?: string };
   const key = e.ANTHROPIC_API_KEY;
@@ -202,7 +206,7 @@ export function claudeCardReader(
   });
   /** One API call that must end in `tool`: its input, or a CardReaderError. */
   const call = async (content: unknown[], tool: Tool): Promise<unknown> => {
-    const body = JSON.stringify(requestBody(model, content, tool));
+    const body = JSON.stringify(requestBody(model, content, tool, cfg.effort ?? 'medium'));
     // One more try when the API is busy or the network drops: the person is waiting (CCR-22).
     let r: Response | null = null;
     for (let attempt = 0; attempt < 2; attempt++) {

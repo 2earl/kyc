@@ -14,7 +14,7 @@ import {
   settleFromPayPal,
   subscribe,
 } from '../payments';
-import { AGREEMENT_KEY, AGREEMENT_VERSION, createTenant, provisioning } from '../tenants';
+import { agreementKey, agreementVersion, createTenant, provisioning } from '../tenants';
 import { TENANT_ID, supportContact } from './admin';
 import { orgs } from '../authz';
 import { enrolAsOwner } from '../enrolment';
@@ -47,7 +47,7 @@ onboarding.get('/plans', async (c) => {
       provider: cfg.provider.kind,
       environment: cfg.provider.environment,
     },
-    agreement_version: AGREEMENT_VERSION,
+    agreement_version: await agreementVersion(c.env.DB),
     operator: op ? ((JSON.parse(op.value) as { name?: string }).name ?? null) : null,
     support: await supportContact(c.env.DB),
   });
@@ -127,8 +127,9 @@ async function choice(
   c: Ctx,
   b: Record<string, unknown>,
   allowPlan: string | null,
-): Promise<{ plan: PlanRow }> {
-  if (b.accept_agreement !== true || b.agreement_version !== AGREEMENT_VERSION)
+): Promise<{ plan: PlanRow; agreement: string }> {
+  const agreement = await agreementVersion(c.env.DB);
+  if (b.accept_agreement !== true || b.agreement_version !== agreement)
     throw new ApiError(422, 'agreement_required');
   const planId = typeof b.plan_id === 'string' ? b.plan_id : '';
   // Public plans, and the one plan the invitation offers even when it is not public.
@@ -139,7 +140,7 @@ async function choice(
     .bind(planId, allowPlan ?? '')
     .first<PlanRow>();
   if (!plan) throw new ApiError(422, 'plan_not_active');
-  return { plan };
+  return { plan, agreement };
 }
 
 async function limited(c: Ctx, userId: string) {
@@ -163,7 +164,7 @@ onboarding.post('/join/:token', async (c) => {
   if (inv.status === 'accepted') return problem(c, 409, 'invitation_used');
   if (inv.status !== 'pending' || inv.expires_at < systemClock.now())
     return problem(c, 410, 'invitation_expired');
-  const { plan } = await choice(c, await bodyOf(c), inv.plan_id);
+  const { plan, agreement } = await choice(c, await bodyOf(c), inv.plan_id);
   const p = provisioning(c.env);
   if (!p) return problem(c, 503, 'auth_unavailable');
   // One claim: two tabs cannot make two organizations.
@@ -202,6 +203,7 @@ onboarding.post('/join/:token', async (c) => {
     kind: inv.kind,
     source: 'invitation',
     acceptedBy: s.userId,
+    agreementVersion: agreement,
   });
   await c.env.DB.prepare('UPDATE invitations SET tenant_id = ? WHERE id = ?')
     .bind(made.orgId, inv.id)
@@ -215,7 +217,7 @@ onboarding.post('/join/:token', async (c) => {
     actor: `user:${s.userId}`,
     action: 'invitation.accepted',
     target: safeId(inv.id),
-    detail: { agreement: safeKey(AGREEMENT_KEY) },
+    detail: { agreement: safeKey(agreementKey(agreement)) },
   });
   try {
     const sub = await subscribe(c.env, {
@@ -247,7 +249,7 @@ onboarding.post('/signup', async (c) => {
     throw new ApiError(422, 'invalid_field', 'company_name');
   if (existing !== undefined && (typeof existing !== 'string' || !TENANT_ID.test(existing)))
     throw new ApiError(422, 'invalid_field', 'org_id');
-  const { plan } = await choice(c, b, null);
+  const { plan, agreement } = await choice(c, b, null);
   let orgId: string;
   if (typeof existing === 'string') {
     let mine: { orgId: string; name: string; role: string; kind?: string }[];
@@ -295,6 +297,7 @@ onboarding.post('/signup', async (c) => {
     kind: 'external',
     source: 'signup',
     acceptedBy: s.userId,
+    agreementVersion: agreement,
   });
   await appendAudit(c.env.DB, {
     tenant_id: orgId,
@@ -302,7 +305,7 @@ onboarding.post('/signup', async (c) => {
     actor: `user:${s.userId}`,
     action: 'tenant.signed_up',
     target: safeKey('signup'),
-    detail: { agreement: safeKey(AGREEMENT_KEY) },
+    detail: { agreement: safeKey(agreementKey(agreement)) },
   });
   try {
     const sub = await subscribe(c.env, {

@@ -95,6 +95,46 @@ await cap.locator('select[name=handoff]').selectOption('offer');
 await cap.locator('button[type=submit]').click();
 await outcome(a);
 await shot(a, '01c-admin-config');
+// CCR-26: a setting's history, and the verification floor.
+await a.locator('.history-wrap button').first().click();
+await a.waitForSelector('.history-list');
+step(`capture history: ${(await a.locator('.history').first().textContent()).slice(0, 80)}`);
+const floorForm = a.locator('form.settings-form').nth(2);
+await floorForm.locator('input[name=match_min]').fill('0,5');
+await floorForm.locator('button[type=submit]').click();
+step(`floor: ${await outcome(a)}`);
+await shot(a, '01d-admin-config-history');
+// CCR-26: legal texts — the overview, the editor with its live preview, a draft, publishing.
+await a.goto(`${BASE}/admin#/texts`);
+await a.waitForSelector('.legal-row');
+step(`legal texts: ${await a.locator('.legal-row').count()} texts`);
+await shot(a, '01e-admin-legal');
+await a.goto(`${BASE}/admin#/texts/consent_face`);
+await a.waitForSelector('textarea.legal-src');
+const src = a.locator('textarea.legal-src').first();
+await src.fill('{{controller}} için yüzümün işlenmesine açık rıza veriyorum.');
+await a.waitForFunction(() =>
+  document.querySelector('.legal-preview')?.textContent?.includes('Örnek'),
+);
+step(`preview: ${(await a.locator('.legal-preview').first().textContent()).slice(0, 70)}`);
+await a.getByRole('button', { name: /Taslağı kaydet|Save draft/ }).click();
+await a.waitForSelector('button:has-text("Yayımla"), button:has-text("Publish")');
+await a
+  .getByRole('button', { name: /^(Yayımla|Publish)$/ })
+  .first()
+  .click();
+await a.locator('.drawer button.btn.primary, dialog button.btn.primary').last().click();
+await a.waitForFunction(() =>
+  /^consent-face-\d{4}-\d{2}-\d{2}/.test(
+    document.querySelector('.versions .version strong')?.textContent ?? '',
+  ),
+);
+step(`published: ${await a.locator('.versions .version strong').first().textContent()}`);
+await shot(a, '01f-admin-legal-editor');
+// Let the toasts go, so the next step reads its own.
+await a.waitForFunction(() => document.querySelectorAll('.toast').length === 0, null, {
+  timeout: 15000,
+});
 await a.goto(`${BASE}/admin#/tenants`);
 await a.waitForSelector('table.data');
 // An organization that already exists on login (the stand-in knows it), connected.

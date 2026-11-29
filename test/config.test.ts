@@ -7,7 +7,7 @@ import { seedStaff } from './helpers';
 
 // Operator configuration (CCR-19, CONTRACTS §27) and the desktop → phone hand-off it drives.
 const rnd = () => Math.random().toString(36).slice(2, 10);
-const KEYS = ['capture', 'card_reader', 'webhooks', 'documents'];
+const KEYS = ['capture', 'card_reader', 'webhooks', 'documents', 'retention', 'policy_floor'];
 afterEach(async () => {
   vi.restoreAllMocks();
   await env.DB.prepare(
@@ -53,10 +53,14 @@ describe('configuration values (CCR-19)', () => {
       handoff: 'require',
       handoff_target: 'app',
       app_link: 'https://app.2earl.com/kyc/{link}',
+      auto_capture: true,
+      torch: true,
     });
     expect(parseConfig('card_reader', { enabled: 'false' })).toEqual({
       enabled: false,
       model: null,
+      second_read: true,
+      effort: 'medium',
     });
     expect(() => parseConfig('card_reader', { model: 'gpt-5' })).toThrow();
     expect(() => parseConfig('webhooks', { secret_overlap_hours: '0' })).toThrow();
@@ -74,7 +78,13 @@ describe('configuration values (CCR-19)', () => {
       version: 0,
       set_at: null,
       default: true,
-      value: { handoff: 'offer', handoff_target: 'browser', app_link: null },
+      value: {
+        handoff: 'offer',
+        handoff_target: 'browser',
+        app_link: null,
+        auto_capture: 'true',
+        torch: 'true',
+      },
     });
     expect((await admin('/settings/capture', fin, 'PUT', { handoff: 'off' })).status).toBe(403);
     expect(await code(await admin('/settings/capture', adm, 'PUT', { handoff: 'x' }))).toBe(

@@ -45,6 +45,7 @@ import {
   type FinalState,
   type PdfProblem,
   type SessionInfo,
+  type ShownText,
   type Ui,
   checkPdf,
 } from './flow';
@@ -137,6 +138,8 @@ export class DomUi implements Ui, HandoffUi {
   private tenant: string | null = null;
   /** What this session verifies (CONTRACTS §26); the step bar and the welcome screen follow it. */
   private layer: 1 | 2 | 3 = 2;
+  /** The operator's published texts for this session (CCR-26); absent from an older server. */
+  private legal: SessionInfo['legal'] = undefined;
   private get phases(): Exclude<Phase, null>[] {
     return ALL_PHASES.slice(0, this.layer + 1);
   }
@@ -280,6 +283,26 @@ export class DomUi implements Ui, HandoffUi {
       h('span', { class: 'spin', 'aria-hidden': 'true' }),
       h('span', {}, text),
     );
+  }
+  /** The privacy notice, folded: its title opens it (CCR-26). Words as published, no markup. */
+  private privacyNotice(n: ShownText): HTMLElement {
+    const l = n[this.locale];
+    return h(
+      'details',
+      { class: 'notice' },
+      h('summary', {}, l.title || this.t.privacyTitle),
+      ...l.blocks.map((b) =>
+        b.t === 'h'
+          ? h('h3', {}, b.text)
+          : b.t === 'p'
+            ? h('p', {}, b.text)
+            : h('ul', {}, ...b.items.map((i) => h('li', {}, i))),
+      ),
+    );
+  }
+  /** A consent sentence: one paragraph by construction. */
+  private sentence(c: ShownText): string {
+    return c[this.locale].blocks.map((b) => (b.t === 'ul' ? b.items.join(' ') : b.text)).join(' ');
   }
   private draftNote(text: string) {
     return h('p', { class: 'draft' }, text);
@@ -477,6 +500,7 @@ export class DomUi implements Ui, HandoffUi {
   context(info: SessionInfo): void {
     this.tenant = info.tenant;
     this.layer = info.layer;
+    this.legal = info.legal;
     const chosen = storedLocale() ?? info.locale;
     if (chosen !== this.locale) this.setLocale(chosen);
     this.chrome();
@@ -543,12 +567,20 @@ export class DomUi implements Ui, HandoffUi {
             'div',
             { class: 'card consent' },
             h('h2', {}, t.privacyTitle),
-            this.draftNote(t.noticeDraft),
+            this.legal ? this.privacyNotice(this.legal.notice) : this.draftNote(t.noticeDraft),
             h(
               'label',
               { class: 'check', for: 'consent' },
               box,
-              h('span', {}, this.layer === 1 ? t.consentFace : t.consent),
+              h(
+                'span',
+                {},
+                this.legal
+                  ? this.sentence(this.legal.consent)
+                  : this.layer === 1
+                    ? t.consentFace
+                    : t.consent,
+              ),
             ),
             msg,
           ),
@@ -776,6 +808,7 @@ export class DomUi implements Ui, HandoffUi {
         this.cardTick({ issue: 'no_card', progress: 0 });
         // The photo takes itself when the card is clear; the shutter is always there too.
         stopAuto();
+        if (!camera.autoCapture) return;
         const ctl = new AbortController();
         auto = ctl;
         slow = setTimeout(() => {
@@ -887,7 +920,12 @@ export class DomUi implements Ui, HandoffUi {
             consent.focus();
             return;
           }
-          resolve({ ...ready, consent: offer.sensitive ? DOC_CONSENT_VERSION : null });
+          resolve({
+            ...ready,
+            consent: offer.sensitive
+              ? (this.legal?.document_consent.version ?? DOC_CONSENT_VERSION)
+              : null,
+          });
         });
         file.addEventListener('change', () => {
           chosen = file.files?.[0] ?? null;
@@ -951,12 +989,16 @@ export class DomUi implements Ui, HandoffUi {
             h(
               'div',
               { class: 'card consent' },
-              this.draftNote(t.docSensitiveDraft),
+              this.legal ? null : this.draftNote(t.docSensitiveDraft),
               h(
                 'label',
                 { class: 'check', for: 'doc-consent' },
                 consent,
-                h('span', {}, t.docSensitiveConsent),
+                h(
+                  'span',
+                  {},
+                  this.legal ? this.sentence(this.legal.document_consent) : t.docSensitiveConsent,
+                ),
               ),
             ),
           );

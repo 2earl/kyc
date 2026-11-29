@@ -1,3 +1,4 @@
+import { BUILTIN } from '../src/legal-builtin';
 import { exports } from 'cloudflare:workers';
 import { expect, vi } from 'vitest';
 import type { ChallengeType, IssuedChallenge } from '../src/contracts';
@@ -8,6 +9,10 @@ import { bearer, seedTenant } from './helpers';
 
 export const HOST = 'https://kyc.2earl.com';
 export const now = () => Math.floor(Date.now() / 1000);
+/** The texts in force in a fresh database: the built-in ones (CCR-26). */
+export const NOTICE_V = BUILTIN.privacy_notice.version;
+export const CONSENT_V = BUILTIN.consent_card.version;
+export const CONSENT_FACE_V = BUILTIN.consent_face.version;
 export const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6]);
 /**
  * A JPEG-looking body that is different every time: a camera never sends the same bytes twice,

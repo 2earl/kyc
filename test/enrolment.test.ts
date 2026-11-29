@@ -1,8 +1,9 @@
+import { BUILTIN } from '../src/legal-builtin';
 import { createExecutionContext } from 'cloudflare:test';
 import { env } from 'cloudflare:workers';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { app } from '../src/app';
-import { AGREEMENT_VERSION } from '../src/tenants';
+
 import { authz, consoleSignIn, seedStaff } from './helpers';
 
 /**
@@ -40,7 +41,7 @@ async function person(name = `p${rnd()}`) {
     write: { cookie: s.cookie, origin: HOST, 'x-csrf-token': s.csrf },
   };
 }
-const agree = { accept_agreement: true, agreement_version: AGREEMENT_VERSION };
+const agree = { accept_agreement: true, agreement_version: BUILTIN.agreement.version };
 let free = '';
 interface Me {
   tenants: { id: string }[];

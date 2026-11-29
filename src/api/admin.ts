@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { adminLegal } from './admin-legal';
 import { enrolByStaff, enrolments } from '../enrolment';
 import { systemClock, systemRandom } from '../adapters/system';
 import { appendAudit, safeId, safeKey, safeLabel } from '../audit';
@@ -28,12 +29,13 @@ import {
   statementLines,
 } from '../domain/billing';
 import { newId } from '../domain/ids';
-import { CONFIG_DEFAULTS, isConfigKey, parseConfig, storedConfig } from '../config';
+import { CONFIG_DEFAULTS, CONFIG_KEYS, isConfigKey, parseConfig, storedConfig } from '../config';
 import { activePlan, usageOf } from '../entitlements';
 import { ApiError, type AppEnv, isObject, problem, readJson } from '../http';
 
 /** The operator's administration API (docs/ADMIN.md). Staff only; no evidence or identity here. */
 export const admin = new Hono<AppEnv>();
+admin.route('/legal', adminLegal);
 const PLATFORM = 'platform';
 const text = (v: unknown, field: string, max: number, required = false): string | null => {
   if (v === undefined || v === null || v === '') {
@@ -134,24 +136,69 @@ export async function supportContact(db: D1Database): Promise<{ email: string; h
   };
 }
 
+/** Every operator setting (CCR-26): the plain ones and the configuration keys of src/config.ts. */
+export const SETTING_KEYS = [
+  'legal_entity',
+  'support',
+  'bank',
+  'payments',
+  'backoffice',
+  ...CONFIG_KEYS,
+] as const;
+const isSettingKey = (k: string) => (SETTING_KEYS as readonly string[]).includes(k);
+/** What an unset key means: its defaults, or nothing set yet. */
+const defaultsOf = (key: string): Record<string, string | null> =>
+  key === 'support'
+    ? { ...SUPPORT_DEFAULT }
+    : isConfigKey(key)
+      ? storedConfig(CONFIG_DEFAULTS[key])
+      : {};
+
 admin.get('/settings/:key', requireStaff(), async (c) => {
   const key = c.req.param('key');
+  if (!isSettingKey(key)) return problem(c, 404, 'not_found');
   const s = await setting(c.env.DB, key);
-  if (!s && key === 'support')
-    return c.json({ version: 0, set_at: null, value: { ...SUPPORT_DEFAULT }, default: true });
-  if (!s && isConfigKey(key))
-    return c.json({
-      version: 0,
-      set_at: null,
-      value: storedConfig(CONFIG_DEFAULTS[key]),
-      default: true,
-    });
-  return s ? c.json(s) : problem(c, 404, 'not_found');
+  // An unset key answers its defaults, never 404: the console shows a form, not an error.
+  return s
+    ? c.json(s)
+    : c.json({ version: 0, set_at: null, value: defaultsOf(key), default: true });
 });
 
-admin.put('/settings/:key', requireStaff('kyc:operator.settings'), async (c) => {
-  const key = c.req.param('key');
-  const value = parseSetting(key, await body(c));
+/** Every version of a setting, newest first, with who set it (CCR-26). */
+admin.get(
+  '/settings/:key/history',
+  requireStaff('kyc:operator.read', 'kyc:operator.settings'),
+  async (c) => {
+    const key = c.req.param('key');
+    if (!isSettingKey(key)) return problem(c, 404, 'not_found');
+    const { results } = await c.env.DB.prepare(
+      'SELECT version, value, set_by, set_at FROM platform_settings WHERE key = ? ORDER BY version DESC LIMIT 50',
+    )
+      .bind(key)
+      .all<{ version: number; value: string; set_by: string; set_at: number }>();
+    const people = await profilesOf(c.env, [...new Set(results.map((r) => r.set_by))]);
+    return c.json({
+      key,
+      defaults: defaultsOf(key),
+      data: results.map((r) => ({
+        version: r.version,
+        set_at: r.set_at,
+        set_by: { id: r.set_by, ...personFields(people, r.set_by) },
+        value: JSON.parse(r.value) as Record<string, string | null>,
+      })),
+    });
+  },
+);
+
+/** A new version of one setting, written the same way a form would (validated again). */
+async function writeSetting(
+  c: Parameters<typeof readJson>[0],
+  key: string,
+  raw: Record<string, unknown>,
+  action: 'settings.changed' | 'settings.restored' | 'settings.imported',
+  extra: Record<string, number> = {},
+) {
+  const value = parseSetting(key, raw);
   const now = systemClock.now();
   const prev = await setting(c.env.DB, key);
   const version = (prev?.version ?? 0) + 1;
@@ -164,11 +211,86 @@ admin.put('/settings/:key', requireStaff('kyc:operator.settings'), async (c) => 
     tenant_id: PLATFORM,
     at: now,
     actor: actor(c.get('userId')),
-    action: 'settings.changed',
+    action,
     target: safeKey(key),
-    detail: { version },
+    detail: { version, ...extra },
   });
-  return c.json({ version, set_at: now, value });
+  return { version, set_at: now, value };
+}
+
+/** Puts an earlier version back, as a new version (nothing is rewritten). */
+admin.post('/settings/:key/restore', requireStaff('kyc:operator.settings'), async (c) => {
+  const key = c.req.param('key');
+  if (!isSettingKey(key)) return problem(c, 404, 'not_found');
+  const b = await body(c);
+  const from = typeof b.version === 'number' ? b.version : Number.NaN;
+  // Version 0 is "the defaults": an empty value, which every key reads as its default.
+  if (from === 0 && key !== 'legal_entity' && key !== 'bank' && key !== 'payments')
+    return c.json(await writeSetting(c, key, {}, 'settings.restored', { from: 0 }));
+  const old = await c.env.DB.prepare(
+    'SELECT value FROM platform_settings WHERE key = ? AND version = ?',
+  )
+    .bind(key, from)
+    .first<{ value: string }>();
+  if (!old) return problem(c, 404, 'not_found');
+  return c.json(
+    await writeSetting(
+      c,
+      key,
+      JSON.parse(old.value) as Record<string, unknown>,
+      'settings.restored',
+      { from },
+    ),
+  );
+});
+
+/**
+ * All settings as one JSON document (CCR-26): a backup, or the way to carry a configuration from
+ * a test installation to the live one. Secrets are not settings and are never in it.
+ */
+admin.get('/config/export', requireStaff('kyc:operator.settings'), async (c) => {
+  const out: Record<string, Record<string, string | null>> = {};
+  for (const key of SETTING_KEYS) {
+    const s = await setting(c.env.DB, key);
+    if (s) out[key] = s.value;
+  }
+  return c.json({ format: '2earl-kyc-settings/1', exported_at: systemClock.now(), settings: out });
+});
+
+/**
+ * Takes an exported document: every key is validated first, and nothing is written unless all
+ * are valid. Unchanged keys are skipped; `dry_run` only reports what would change.
+ */
+admin.post('/config/import', requireStaff('kyc:operator.settings'), async (c) => {
+  const b = await body(c);
+  if (b.format !== '2earl-kyc-settings/1' || !isObject(b.settings))
+    return problem(c, 422, 'invalid_field', 'format');
+  const plan: { key: string; raw: Record<string, unknown> }[] = [];
+  const problems: { key: string; field: string }[] = [];
+  for (const [key, raw] of Object.entries(b.settings)) {
+    if (!isSettingKey(key) || !isObject(raw)) {
+      problems.push({ key, field: 'key' });
+      continue;
+    }
+    try {
+      const next = parseSetting(key, raw);
+      const cur = await setting(c.env.DB, key);
+      if (cur && JSON.stringify(cur.value) === JSON.stringify(next)) continue;
+      plan.push({ key, raw });
+    } catch (e) {
+      problems.push({ key, field: e instanceof ApiError ? (e.detail ?? e.code) : 'invalid' });
+    }
+  }
+  if (problems.length) return c.json({ code: 'invalid_settings', problems }, 422);
+  if (b.dry_run !== true)
+    for (const p of plan) await writeSetting(c, p.key, p.raw, 'settings.imported');
+  return c.json({ changed: plan.map((p) => p.key), dry_run: b.dry_run === true });
+});
+
+admin.put('/settings/:key', requireStaff('kyc:operator.settings'), async (c) => {
+  const key = c.req.param('key');
+  if (!isSettingKey(key)) return problem(c, 404, 'not_found');
+  return c.json(await writeSetting(c, key, await body(c), 'settings.changed'));
 });
 
 // ── Staff ────────────────────────────────────────────────────────────────────────────────────

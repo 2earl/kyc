@@ -14,14 +14,13 @@ import {
   Users,
 } from 'lucide';
 import { type Api, ApiProblem, type Me } from './api';
+import { configPage } from './admin-config';
+import { legalPage } from './admin-legal';
 import { h } from './dom';
 import { money as formatMoney } from './onboarding';
 import type { T } from './i18n';
 import {
   LEGAL_FIELDS,
-  captureConfigBody,
-  cardReaderConfigBody,
-  numberConfigBody,
   type Made,
   STAFF_ROLES,
   activateBody,
@@ -122,6 +121,8 @@ export function adminTabs(me: Me): string[] {
   if (has(me, 'platform_admin', 'finance')) tabs.push('plans');
   if (has(me, 'platform_admin', 'compliance', 'support')) tabs.push('capture');
   if (has(me, 'platform_admin')) tabs.push('staff', 'settings', 'config');
+  // Legal texts (CCR-26): compliance reads and checks them; a platform admin publishes.
+  if (has(me, 'platform_admin', 'compliance')) tabs.push('texts');
   return tabs;
 }
 
@@ -1106,8 +1107,6 @@ type SettingsForm = (
   build: () => Made,
   call: (b: Record<string, unknown>) => Promise<unknown>,
 ) => HTMLElement;
-type ConfigValues = Record<'capture' | 'card_reader' | 'webhooks' | 'documents', Settings>;
-type Settings = Record<string, string | null>;
 
 /**
  * Configuration (CCR-19, CONTRACTS §27): global switches with a default each. A cleared field
@@ -1223,108 +1222,12 @@ async function captureTab(ctx: AdminCtx): Promise<Node[]> {
 }
 
 async function configTab(ctx: AdminCtx): Promise<Node[]> {
-  const { api, t } = ctx;
-  const load = async (key: keyof ConfigValues) =>
-    (await api.get<{ value: Settings }>(`/admin/v1/settings/${key}`)).value;
-  const [capture, cardReader, webhooks, documents] = await Promise.all([
-    load('capture'),
-    load('card_reader'),
-    load('webhooks'),
-    load('documents'),
-  ]);
-  const cfg: ConfigValues = { capture, card_reader: cardReader, webhooks, documents };
-  const form = settingsForm(t);
-  const put = (key: string) => (b: Record<string, unknown>) =>
-    api.put(`/admin/v1/settings/${key}`, b);
-  const cap = cfg.capture;
-  const handoff = select(
-    'handoff',
-    (['offer', 'require', 'off'] as const).map((v) => [v, t(`cf_handoff_${v}`)]),
-    cap.handoff ?? 'offer',
-  );
-  const target = select(
-    'handoff_target',
-    (['browser', 'app'] as const).map((v) => [v, t(`cf_target_${v}`)]),
-    cap.handoff_target ?? 'browser',
-  );
-  const appLink = text('app_link', cap.app_link ?? '', {
-    placeholder: 'https://app.2earl.com/kyc/{link}',
-    spellcheck: 'false',
-  });
-  const reader = check('enabled', t('cf_reader_on'), cfg.card_reader.enabled !== 'false');
-  const model = text('model', cfg.card_reader.model ?? '', {
-    placeholder: 'claude-sonnet-5-5',
-    spellcheck: 'false',
-  });
-  const overlap = text('secret_overlap_hours', cfg.webhooks.secret_overlap_hours ?? '', {
-    inputmode: 'numeric',
-    placeholder: '24',
-  });
-  const days = text('later_link_days', cfg.documents.later_link_days ?? '', {
-    inputmode: 'numeric',
-    placeholder: '7',
-  });
-  return [
-    pageHeader({ title: t('a_config'), subtitle: t('cf_about') }),
-    section(
-      t('cf_capture'),
-      t('cf_capture_about'),
-      form(
-        [
-          h(
-            'div',
-            { class: 'grid-2' },
-            field(t('cf_handoff'), handoff, t('cf_handoff_hint')),
-            field(t('cf_target'), target, t('cf_target_hint')),
-          ),
-          field(t('cf_app_link'), appLink, t('cf_app_link_hint')),
-        ],
-        () => captureConfigBody(handoff.value, target.value, appLink.value),
-        put('capture'),
-      ),
-    ),
-    section(
-      t('cf_reader'),
-      t('cf_reader_about'),
-      form(
-        [reader.el, field(t('cf_model'), model, t('cf_model_hint'))],
-        () => cardReaderConfigBody(reader.box.checked, model.value),
-        put('card_reader'),
-      ),
-    ),
-    section(
-      t('cf_delivery'),
-      t('cf_delivery_about'),
-      form(
-        [
-          h(
-            'div',
-            { class: 'grid-2' },
-            field(t('cf_overlap'), overlap, t('cf_overlap_hint')),
-            field(t('cf_later_days'), days, t('cf_later_days_hint')),
-          ),
-        ],
-        () => {
-          const a = numberConfigBody('secret_overlap_hours', overlap.value, 1, 168);
-          const b = numberConfigBody('later_link_days', days.value, 1, 30);
-          if (!a.ok) return a;
-          if (!b.ok) return b;
-          return { ok: true, body: { ...a.body, ...b.body } };
-        },
-        (b) =>
-          Promise.all([
-            put('webhooks')(
-              b.secret_overlap_hours === undefined
-                ? {}
-                : { secret_overlap_hours: b.secret_overlap_hours },
-            ),
-            put('documents')(
-              b.later_link_days === undefined ? {} : { later_link_days: b.later_link_days },
-            ),
-          ]),
-      ),
-    ),
-  ];
+  const reload = () => {
+    void configPage({ api: ctx.api, t: ctx.t, reload }).then((n) => {
+      ctx.root.replaceChildren(...n);
+    });
+  };
+  return configPage({ api: ctx.api, t: ctx.t, reload });
 }
 
 /** The face verifier (WP-40): is it on, does it answer, how long does it take. */
@@ -1507,8 +1410,16 @@ export async function renderAdmin(ctx: AdminCtx): Promise<void> {
             ? await settingsTab(ctx)
             : tab === 'config'
               ? await configTab(ctx)
-              : tab === 'capture'
-                ? await captureTab(ctx)
-                : [];
+              : tab === 'texts'
+                ? await legalPage({
+                    api: ctx.api,
+                    t: ctx.t,
+                    root: ctx.root,
+                    sub: location.hash.replace(/^#\/?/, '').split('/')[1] ?? null,
+                    canWrite: has(ctx.me, 'platform_admin'),
+                  })
+                : tab === 'capture'
+                  ? await captureTab(ctx)
+                  : [];
   ctx.root.replaceChildren(...body);
 }

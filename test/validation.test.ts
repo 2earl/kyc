@@ -7,7 +7,7 @@ import { cardAnswer } from './fixtures/card';
 import { TODAY, mrzOf, person } from './fixtures/people';
 import { putCheck } from '../src/finalize';
 import { replayChecks } from '../src/replay';
-import { Browser, HOST, j, jpeg, newSession, runLiveness } from './flow';
+import { Browser, HOST, j, jpeg, newSession, runLiveness, NOTICE_V, CONSENT_V } from './flow';
 import { bearer } from './helpers';
 
 // CCR-25: card dates no genuine card has, the holder's sex front against back, the same picture
@@ -130,8 +130,8 @@ describe('the server on replays and same-picture sides (CCR-25)', () => {
     await b.open(s.link);
     await b.call('POST', '/c/v1/consent', {
       accepted: true,
-      notice_version: 'n1',
-      consent_version: 'c1',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     await runLiveness(b, true);
     return { ...s, b };

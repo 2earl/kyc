@@ -5,7 +5,9 @@ import { ApiError, type AppEnv, type Ctx } from './http';
 import { FAVICON_SVG } from './brand';
 import { type LandingPlan, landingHtml, pickLang } from './landing';
 import { docsHtml, openApi } from './docs';
-import { AGREEMENT_VERSIONS, LEGAL_CSS, agreementHtml } from './legal';
+import { LEGAL_CSS } from './legal';
+import { isLegalDoc } from './domain/legal-text';
+import { currentText, placeholderValues, textPage, textVersion } from './legal-store';
 
 /**
  * The capture page and its static files. The link in /s/:link is a secret, so the page is never
@@ -211,37 +213,10 @@ pages.get('/site/*', async (c) => {
   return out;
 });
 
-// The agreement customers accept (CCR-13): the latest at /legal/agreement, each version kept.
+// Legal texts (CCR-13, CCR-26): the current version at /legal/<doc>, every version kept at
+// /legal/<doc>/<version>. The agreement keeps its address /legal/agreement.
 const LEGAL_CSP =
   "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
-async function agreement(c: Ctx, version: string) {
-  if (!(AGREEMENT_VERSIONS as readonly string[]).includes(version))
-    throw new ApiError(404, 'not_found');
-  const op = await setting(c.env.DB, 'legal_entity');
-  const v = op?.value ?? {};
-  const html = agreementHtml(
-    version as (typeof AGREEMENT_VERSIONS)[number],
-    {
-      name: v.name ?? null,
-      address: v.address ?? null,
-      mersis_no: v.mersis_no ?? null,
-      kep: v.kep ?? null,
-      email: v.email ?? null,
-    },
-    await supportContact(c.env.DB),
-  );
-  return new Response(html, {
-    headers: {
-      'content-type': 'text/html; charset=utf-8',
-      'content-security-policy': LEGAL_CSP,
-      'cache-control': 'public, max-age=300',
-    },
-  });
-}
-pages.get('/legal/agreement', (c) =>
-  agreement(c, AGREEMENT_VERSIONS[AGREEMENT_VERSIONS.length - 1] ?? ''),
-);
-pages.get('/legal/agreement/:version', (c) => agreement(c, c.req.param('version')));
 pages.get(
   '/legal/legal.css',
   () =>
@@ -252,6 +227,22 @@ pages.get(
       },
     }),
 );
+async function legalPage(c: Ctx, doc: string, version: string | null) {
+  const d = doc.replace(/-/g, '_');
+  if (!isLegalDoc(d)) throw new ApiError(404, 'not_found');
+  const text = version ? await textVersion(c.env.DB, d, version) : await currentText(c.env.DB, d);
+  if (!text) throw new ApiError(404, 'not_found');
+  const html = textPage(text, await placeholderValues(c.env.DB, null));
+  return new Response(html, {
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': LEGAL_CSP,
+      'cache-control': 'public, max-age=300',
+    },
+  });
+}
+pages.get('/legal/:doc', (c) => legalPage(c, c.req.param('doc'), null));
+pages.get('/legal/:doc/:version', (c) => legalPage(c, c.req.param('doc'), c.req.param('version')));
 
 pages.get('/console-app/*', async (c) => {
   const res = await c.env.ASSETS.fetch(c.req.raw);

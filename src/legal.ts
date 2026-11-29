@@ -1,6 +1,7 @@
 /**
  * The service and data processing agreement customers accept at sign-up and invitation (CCR-13,
- * WP-31 v1). One document, Turkish first, English below; the Turkish text prevails. Published at
+ * WP-31 v1). Since CCR-26 this is the built-in version 2026-11-28 (src/legal-builtin.ts); newer
+ * versions are written and published in Admin → Legal texts. One document, Turkish first, English below; the Turkish text prevails. Published at
  * `/legal/agreement`; the version accepted is stored on the tenant (`dpa_version`). A change is a
  * new version: old versions stay published at `/legal/agreement/<version>`.
  *
@@ -8,20 +9,9 @@
  * reviewed by a lawyer; STATUS lists that review as the remaining step.
  */
 
-export const AGREEMENT_VERSIONS = ['2026-11-28'] as const;
-export type AgreementVersion = (typeof AGREEMENT_VERSIONS)[number];
+export type Section = [title: string, paragraphs: string[]];
 
-interface Party {
-  name: string | null;
-  address: string | null;
-  mersis_no: string | null;
-  kep: string | null;
-  email: string | null;
-}
-
-type Section = [title: string, paragraphs: string[]];
-
-function tr(op: string, support: string): Section[] {
+export function tr(op: string, support: string): Section[] {
   return [
     [
       '1. Taraflar ve konu',
@@ -105,7 +95,7 @@ function tr(op: string, support: string): Section[] {
   ];
 }
 
-function en(op: string, support: string): Section[] {
+export function en(op: string, support: string): Section[] {
   return [
     [
       '1. Parties and subject',
@@ -189,9 +179,6 @@ function en(op: string, support: string): Section[] {
   ];
 }
 
-const esc = (v: string) =>
-  v.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-
 export const LEGAL_CSS = `body{margin:0;background:#f7f7f8;color:#1c1b1f;font:16px/1.6 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
 .band{height:6px;background:linear-gradient(90deg,#ed1c24 0 25%,#f15a24 25% 50%,#f7931e 50% 75%,#fbb03b 75%)}
 main{max-width:760px;margin:0 auto;padding:32px 20px 64px}
@@ -199,35 +186,3 @@ h1{font-size:28px;line-height:1.25;margin:0 0 8px}h2{font-size:18px;margin:28px 
 .meta{color:#5c5a60;font-size:14px}.lang{border-top:1px solid #e2e1e5;margin-top:40px;padding-top:8px}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;font-size:14px}dt{color:#5c5a60}
 a{color:#b23a0c}@media (prefers-color-scheme:dark){body{background:#151417;color:#ece9ee}.meta,dt{color:#b0acb5}a{color:#ff9a6b}}`;
-
-export function agreementHtml(
-  version: AgreementVersion,
-  op: Party,
-  support: { email: string; hours: string },
-): string {
-  const name = op.name ?? '2earl';
-  const supportLine = `${support.email} (${support.hours})`;
-  const part = (sections: Section[]) =>
-    sections
-      .map(([title, ps]) => `<h2>${esc(title)}</h2>${ps.map((p) => `<p>${esc(p)}</p>`).join('')}`)
-      .join('');
-  const facts: [string, string | null][] = [
-    ['Unvan / Name', op.name],
-    ['Adres / Address', op.address],
-    ['MERSİS', op.mersis_no],
-    ['KEP', op.kep],
-    ['E-posta / Email', op.email],
-  ];
-  return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>2earl KYC · Hizmet ve Veri İşleme Sözleşmesi</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/legal/legal.css"></head>
-<body><div class="band"></div><main>
-<h1>2earl KYC · Hizmet ve Veri İşleme Sözleşmesi</h1>
-<p class="meta">Sürüm / Version ${esc(version)} · Türkçe metin esastır; İngilizcesi bilgi içindir. The Turkish text prevails.</p>
-<dl>${facts
-    .filter(([, v]) => v)
-    .map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v ?? '')}</dd>`)
-    .join('')}</dl>
-${part(tr(name, supportLine))}
-<div class="lang" lang="en"><h1>Service and Data Processing Agreement</h1>${part(en(name, supportLine))}</div>
-</main></body></html>`;
-}

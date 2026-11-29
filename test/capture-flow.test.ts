@@ -7,7 +7,18 @@ import { decryptEvidence, Keyring, sha256Hex } from '../src/crypto';
 import { person } from './fixtures/people';
 import { passingTrace } from './fixtures/trace';
 import { bearer, seedTenant } from './helpers';
-import { Browser, HOST, JPEG, j, jpeg, newSession, runDocument, runLiveness } from './flow';
+import {
+  Browser,
+  HOST,
+  JPEG,
+  j,
+  jpeg,
+  newSession,
+  runDocument,
+  runLiveness,
+  NOTICE_V,
+  CONSENT_V,
+} from './flow';
 import { deliver } from '../src/queue';
 import { verifyAttestation, verifyWebhook } from '../examples/verify';
 
@@ -58,8 +69,8 @@ describe('capture flow (WP-09…18, server side)', () => {
         await j(
           await b.call('POST', '/c/v1/consent', {
             accepted: true,
-            notice_version: 'n1',
-            consent_version: 'c1',
+            notice_version: NOTICE_V,
+            consent_version: CONSENT_V,
           }),
         )
       ).state,
@@ -113,8 +124,8 @@ describe('capture flow (WP-09…18, server side)', () => {
     await b.open(link);
     await b.call('POST', '/c/v1/consent', {
       accepted: true,
-      notice_version: 'n1',
-      consent_version: 'c1',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     await runLiveness(b);
     await runDocument(b);
@@ -156,8 +167,8 @@ describe('capture flow (WP-09…18, server side)', () => {
     await b.open(link);
     await b.call('POST', '/c/v1/consent', {
       accepted: true,
-      notice_version: 'n1',
-      consent_version: 'c1',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     await b.call('POST', '/c/v1/challenges/next', {});
     const { challenge } = await j<{ challenge: IssuedChallenge }>(
@@ -210,8 +221,8 @@ describe('capture flow (WP-09…18, server side)', () => {
     expect((await b.call('PUT', '/c/v1/evidence', JPEG, hdr)).status).toBe(409); // not in liveness yet
     await b.call('POST', '/c/v1/consent', {
       accepted: true,
-      notice_version: 'n',
-      consent_version: 'c',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     await b.call('POST', '/c/v1/challenges/next', {});
     expect((await b.call('PUT', '/c/v1/evidence', new Uint8Array([1, 2, 3]), hdr)).status).toBe(
@@ -235,8 +246,8 @@ describe('capture flow (WP-09…18, server side)', () => {
     await b.open(link);
     await b.call('POST', '/c/v1/consent', {
       accepted: false,
-      notice_version: 'n',
-      consent_version: 'c',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     const res = await j<{ decision: string; state: string; checks: { reasons: string[] }[] }>(
       await exports.default.fetch(`${HOST}/v1/sessions/${id}`, { headers: bearer(t.client) }),
@@ -252,8 +263,8 @@ describe('capture flow (WP-09…18, server side)', () => {
     await b.open(link);
     await b.call('POST', '/c/v1/consent', {
       accepted: true,
-      notice_version: 'n',
-      consent_version: 'c',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     const { challenge } = await j<{ challenge: IssuedChallenge }>(
       await b.call('POST', '/c/v1/challenges/next', {}),
@@ -281,8 +292,8 @@ describe('capture flow (WP-09…18, server side)', () => {
     await b.open(link);
     await b.call('POST', '/c/v1/consent', {
       accepted: true,
-      notice_version: 'n',
-      consent_version: 'c',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     await runLiveness(b);
     const out = await runDocument(b, { ...person(1), expiry_date: '2025-01-01' });
@@ -300,8 +311,8 @@ describe('capture flow (WP-09…18, server side)', () => {
     await b1.open(ok.link);
     await b1.call('POST', '/c/v1/consent', {
       accepted: true,
-      notice_version: 'n',
-      consent_version: 'c',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     await runLiveness(b1);
     expect(await runDocument(b1, p)).toMatchObject({ status: 'accepted' });
@@ -311,8 +322,8 @@ describe('capture flow (WP-09…18, server side)', () => {
     await b2.open(bad.link);
     await b2.call('POST', '/c/v1/consent', {
       accepted: true,
-      notice_version: 'n',
-      consent_version: 'c',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     await runLiveness(b2);
     expect(await runDocument(b2, p)).toMatchObject({
@@ -327,8 +338,8 @@ describe('capture flow (WP-09…18, server side)', () => {
     await b.open(link);
     await b.call('POST', '/c/v1/consent', {
       accepted: true,
-      notice_version: 'n',
-      consent_version: 'c',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     await runLiveness(b);
     const back = await j<{ evidence_id: string }>(
@@ -358,8 +369,8 @@ describe('capture flow (WP-09…18, server side)', () => {
     await b.open(link);
     await b.call('POST', '/c/v1/consent', {
       accepted: true,
-      notice_version: 'n',
-      consent_version: 'c',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     expect(await j(await b.call('POST', '/c/v1/cannot', {}))).toMatchObject({ state: 'document' });
     expect(await j(await b.call('POST', '/c/v1/cannot', {}))).toMatchObject({ state: 'review' });
@@ -379,8 +390,8 @@ describe('capture flow (WP-09…18, server side)', () => {
     await b.open(link);
     await b.call('POST', '/c/v1/consent', {
       accepted: true,
-      notice_version: 'n',
-      consent_version: 'c',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     await b.call('POST', '/c/v1/device', { camera_label: 'OBS Virtual Camera' });
     await runLiveness(b);
@@ -410,8 +421,8 @@ describe('capture flow (WP-09…18, server side)', () => {
       await b.open(s.url.split('/s/')[1] ?? '');
       await b.call('POST', '/c/v1/consent', {
         accepted: true,
-        notice_version: 'n',
-        consent_version: 'c',
+        notice_version: NOTICE_V,
+        consent_version: CONSENT_V,
       });
       await runLiveness(b);
       await runDocument(b);
@@ -429,8 +440,8 @@ describe('sandbox mode (WP-25)', () => {
     await b.open(s.link);
     await b.call('POST', '/c/v1/consent', {
       accepted: true,
-      notice_version: 'n1',
-      consent_version: 'c1',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     return { ...s, b };
   }
@@ -500,8 +511,8 @@ describe('sandbox mode (WP-25)', () => {
     await b.open(s.link);
     await b.call('POST', '/c/v1/consent', {
       accepted: true,
-      notice_version: 'n1',
-      consent_version: 'c1',
+      notice_version: NOTICE_V,
+      consent_version: CONSENT_V,
     });
     const done = await j<{ state: string }>(await b.call('POST', '/c/v1/sandbox/complete', {}));
     expect(done.state).toBe('approved');
