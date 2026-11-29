@@ -1,4 +1,6 @@
 import type { FrontFields } from './document';
+import type { MrzData } from './mrz';
+import { repairTd1 } from './mrz-repair';
 
 /**
  * What a card reader reports for the two photos of a T.C. ID card (CONTRACTS §26). The reader is a
@@ -37,6 +39,14 @@ const FIELD_RE: Record<keyof FrontFields, RegExp> = {
   expiry_date: /^\d{4}-\d{2}-\d{2}$/,
 };
 
+/** YYYY-MM-DD, also from the card's own DD.MM.YYYY (a reader may copy it as printed). */
+function isoDate(raw: string): string {
+  const t = raw.trim();
+  const dmy = /^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/.exec(t);
+  if (dmy) return `${dmy[3]}-${dmy[2]?.padStart(2, '0')}-${dmy[1]?.padStart(2, '0')}`;
+  return t;
+}
+
 const isObj = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
 
@@ -58,11 +68,9 @@ export function parseCardRead(v: unknown): CardRead {
     ? (v.problems.filter((p) => (CARD_PROBLEMS as readonly unknown[]).includes(p)) as CardProblem[])
     : [];
   let mrz: CardRead['mrz'] = null;
-  if (Array.isArray(v.mrz) && v.mrz.length === 3) {
-    const lines = v.mrz.map((l) =>
-      typeof l === 'string' ? l.toUpperCase().replace(/\s+/g, '').replace(/«/g, '<') : '',
-    );
-    if (lines.every((l) => /^[A-Z0-9<]{30}$/.test(l))) mrz = lines as [string, string, string];
+  if (Array.isArray(v.mrz) && v.mrz.length === 3 && v.mrz.every((l) => typeof l === 'string')) {
+    // Miscounted fillers and O-for-0 put right; the check digits still decide (CCR-22).
+    mrz = repairTd1(v.mrz);
   }
   let front: Partial<FrontFields> | null = null;
   if (isObj(v.front)) {
@@ -73,7 +81,11 @@ export function parseCardRead(v: unknown): CardRead {
       const val =
         k === 'document_number'
           ? raw.replace(/\s/g, '').toUpperCase()
-          : raw.trim().normalize('NFC');
+          : k === 'tckn'
+            ? raw.replace(/\D/g, '')
+            : k === 'birth_date' || k === 'expiry_date'
+              ? isoDate(raw)
+              : raw.trim().replace(/\s+/g, ' ').normalize('NFC');
       if (FIELD_RE[k].test(val)) front[k] = val;
     }
   }
@@ -86,6 +98,26 @@ export function parseCardRead(v: unknown): CardRead {
     mrz,
     screen_or_print: bool('screen_or_print'),
     signs_of_editing: bool('signs_of_editing'),
+  };
+}
+
+/**
+ * The front with what it lacks taken from an MRZ that passed its check digits (CCR-22). A real
+ * card's hologram often covers part of a name or a date; the MRZ holds all of them. The front must
+ * still give the ID number or the document number, so front and back are compared on at least
+ * one field the MRZ protects. Names taken from the MRZ are its A–Z spelling.
+ */
+export function fillFront(f: Partial<FrontFields> | null, mrz: MrzData): FrontFields | null {
+  if (!f || (!f.tckn && !f.document_number)) return null;
+  const tckn = f.tckn ?? mrz.tckn;
+  if (!tckn) return null;
+  return {
+    tckn,
+    document_number: f.document_number ?? mrz.document_number,
+    surname: f.surname ?? mrz.surname,
+    given_names: f.given_names ?? mrz.given_names,
+    birth_date: f.birth_date ?? mrz.birth_date,
+    expiry_date: f.expiry_date ?? mrz.expiry_date,
   };
 }
 

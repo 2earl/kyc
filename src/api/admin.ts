@@ -259,6 +259,13 @@ admin.get('/capture-stats', requireStaff('kyc:operator.read'), async (c) => {
     q('outcome'),
     q('step_band'),
   ]);
+  // ID card readings by outcome (CCR-22): which step fails, from anonymous counts.
+  const cards = await c.env.DB.prepare(
+    `SELECT outcome AS k, SUM(n) AS total FROM card_reads WHERE day >= ? GROUP BY outcome
+     ORDER BY total DESC LIMIT 40`,
+  )
+    .bind(since)
+    .all<{ k: string; total: number }>();
   type Row = { k: string; total: number; accepted: number; discontinuous: number };
   const rows = (r: D1Result | undefined) => ((r?.results ?? []) as Row[]).map((x) => ({ ...x }));
   return c.json({
@@ -271,6 +278,7 @@ admin.get('/capture-stats', requireStaff('kyc:operator.read'), async (c) => {
     by_challenge: rows(byChallenge),
     by_outcome: rows(byOutcome),
     by_step: rows(byStep),
+    card_reads: cards.results,
   });
 });
 

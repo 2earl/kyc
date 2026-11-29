@@ -138,8 +138,9 @@ export class MediaPipeVision implements Vision {
       this.stream = await navigator.mediaDevices.getUserMedia({
         video: {
           facingMode: { ideal: facing },
-          width: { ideal: 1280 },
-          height: { ideal: 720 },
+          // The back camera photographs the card: more pixels for the MRZ's small characters.
+          width: { ideal: facing === 'environment' ? 1920 : 1280 },
+          height: { ideal: facing === 'environment' ? 1080 : 720 },
         },
         audio: false,
       });

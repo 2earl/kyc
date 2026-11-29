@@ -1,7 +1,7 @@
 import { config } from '../config';
 import { deviceClass, gapBand, stepBand, traceTiming } from '../domain/capture-stats';
 import { isActive } from '../domain/session';
-import { Hono } from 'hono';
+import { type Context, Hono } from 'hono';
 import { systemClock, todayUtc } from '../adapters/system';
 import { appendAudit, safeId, safeKey, safeToken } from '../audit';
 import { requireCapture } from '../capture/auth';
@@ -13,7 +13,7 @@ import { type Policy, resolvePolicy } from '../domain/policy';
 import { isHard } from '../domain/reasons';
 import { serverFaceChecks } from '../face-verifier';
 import { CardReaderError, claudeCardReader } from '../adapters/card-reader';
-import { type CardRead, completeFront, retakeHint } from '../domain/card-read';
+import { type CardRead, completeFront, fillFront, retakeHint } from '../domain/card-read';
 import { readEvidence } from './data';
 import { finalize, putCheck } from '../finalize';
 import { ApiError, type AppEnv, isObject, problem } from '../http';
@@ -728,6 +728,23 @@ capture.post('/document/front', async (c) => {
  * `{ status: 'unavailable' }` (no reader: the session goes on and ends in review), or
  * `{ status: 'failed', reason, state, return_url }`.
  */
+/** One more of a reading outcome per day and model (CCR-22, CONTRACTS §30). Never blocks. */
+function countCardRead(c: Context<AppEnv>, now: number, model: string, outcome: string): void {
+  const day = new Date(now * 1000).toISOString().slice(0, 10);
+  const w = c.env.DB.prepare(
+    `INSERT INTO card_reads (day, model, outcome, n) VALUES (?, ?, ?, 1)
+     ON CONFLICT (day, model, outcome) DO UPDATE SET n = n + 1`,
+  )
+    .bind(day, model.slice(0, 60), outcome.slice(0, 60))
+    .run()
+    .catch(() => undefined);
+  try {
+    c.executionCtx.waitUntil(w);
+  } catch {
+    void w;
+  }
+}
+
 capture.post('/document/read', async (c) => {
   const { tenantId, sessionId } = { tenantId: c.get('tenantId'), sessionId: c.get('sessionId') };
   const b = json({ body: c.get('body') });
@@ -749,6 +766,11 @@ capture.post('/document/read', async (c) => {
     if (!ev) return problem(c, 422, 'unknown_evidence');
   }
   const now = systemClock.now();
+  // Anonymous counts of how readings end (CCR-22): which step fails, never whose card.
+  let model = 'none';
+  const note = (outcome: string) => {
+    countCardRead(c, now, model, outcome);
+  };
   const ctx = await context(c.env, tenantId, sessionId);
   const stub = sessionStub(c.env, sessionId);
   const attempt = await stub.documentAttempt('back');
@@ -771,9 +793,13 @@ capture.post('/document/read', async (c) => {
     );
     return c.json({ status: 'accepted', review: true });
   };
-  if (!attempt.ok) return unreadable();
+  if (!attempt.ok) {
+    note('attempts_exhausted');
+    return unreadable();
+  }
 
   const reader = claudeCardReader(c.env, fetch, await config(c.env.DB, 'card_reader'));
+  model = reader?.model ?? 'off';
   const open = async (id: string) => {
     const r = await readEvidence(c.env, tenantId, sessionId, id);
     return r instanceof Uint8Array ? r : null;
@@ -789,6 +815,7 @@ capture.post('/document/read', async (c) => {
     }
   }
   if (!read) {
+    note(`unavailable_${failure ?? 'card_reader_no_image'}`);
     log('warn', 'card_reader_unavailable', {
       session: safeId(sessionId),
       error: safeKey(failure ?? 'card_reader_no_image'),
@@ -808,11 +835,18 @@ capture.post('/document/read', async (c) => {
     );
     return c.json({ status: 'unavailable' });
   }
-  const retry = () =>
-    c.json({ status: 'retry', hint: retakeHint(read), attempts_left: attempt.left });
+  const retry = (why: string) => {
+    note(`retry_${why}`);
+    return c.json({ status: 'retry', hint: retakeHint(read), attempts_left: attempt.left });
+  };
+  const giveUp = (why: string) => {
+    note(`review_${why}`);
+    return unreadable();
+  };
 
   if (!read.is_id_card || !read.is_turkish_national_id) {
-    if (!last) return retry();
+    if (!last) return retry(read.is_id_card ? 'not_turkish_id' : 'not_id_card');
+    note('declined_not_turkish_id');
     return endDocument(
       c,
       tenantId,
@@ -827,11 +861,22 @@ capture.post('/document/read', async (c) => {
       now,
     );
   }
-  const fields = completeFront(read.front);
   const parsed = read.mrz ? parseTd1(read.mrz, todayUtc(now)) : null;
-  // The MRZ check digits are what makes a reading trustworthy; without them, take it again.
-  if (!read.readable || !fields || !parsed?.ok) return last ? unreadable() : retry();
-  if (parsed.value.nationality !== 'TUR')
+  // A hologram over part of the front is normal: what it hides comes from the checked MRZ.
+  const fields =
+    completeFront(read.front) ?? (parsed?.ok ? fillFront(read.front, parsed.value) : null);
+  // The MRZ check digits are what makes a reading trustworthy; without them, take it again. The
+  // reader's own "readable" is advice only: check digits that pass outrank it (CCR-22).
+  if (!fields || !parsed?.ok) {
+    const why = !fields
+      ? 'front_incomplete'
+      : !read.mrz
+        ? 'mrz_unreadable'
+        : `mrz_${parsed?.ok === false ? parsed.reason.toLowerCase() : 'unknown'}`;
+    return last ? giveUp(why) : retry(why);
+  }
+  if (parsed.value.nationality !== 'TUR') {
+    note('declined_not_national');
     return endDocument(
       c,
       tenantId,
@@ -845,14 +890,16 @@ capture.post('/document/read', async (c) => {
       },
       now,
     );
+  }
   const ring = Keyring.parse(c.env.MASTER_KEY);
   const checks = await judgeIdentity(c.env, ctx, ring, parsed.value, fields, now);
   // Front and back that disagree are more often a misread than a forgery: once more, then a person.
   const mismatch = checks.some((ch) => ch.reasons.includes('DOC_FRONT_BACK_MISMATCH'));
-  if (mismatch && !last) return retry();
+  if (mismatch && !last) return retry('front_back_mismatch');
   // One side's ID number failing its check digits while the other passes is a misreading too.
   const tcknBad = checks.some((ch) => ch.reasons.includes('DOC_TCKN_INVALID'));
-  if (tcknBad && parsed.value.tckn !== fields.tckn) return last ? unreadable() : retry();
+  if (tcknBad && parsed.value.tckn !== fields.tckn)
+    return last ? giveUp('tckn_misread') : retry('tckn_misread');
   checks.push(
     read.screen_or_print || read.signs_of_editing
       ? {
@@ -872,7 +919,11 @@ capture.post('/document/read', async (c) => {
   );
   for (const ch of checks) await putCheck(c.env.DB, tenantId, sessionId, ch, now);
   const hard = checks.find((ch) => ch.status === 'fail' && ch.reasons.some(isHard));
-  if (hard) return endDocument(c, tenantId, sessionId, hard, now);
+  if (hard) {
+    note(`declined_${(hard.reasons.find(isHard) ?? 'hard').toLowerCase()}`);
+    return endDocument(c, tenantId, sessionId, hard, now);
+  }
+  note(mismatch ? 'accepted_mismatch' : 'accepted');
   return c.json({ status: 'accepted' });
 });
 

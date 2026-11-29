@@ -101,6 +101,10 @@ const tr = {
   cq_device: 'Tarayıcı · sistem',
   cq_by_challenge: 'Harekete göre',
   cq_challenge: 'Hareket',
+  cq_cards: 'Kimlik kartı okumaları',
+  cq_cards_hint:
+    'Her okumanın nasıl bittiği: accepted (kabul), retry_… (kişiden yeni fotoğraf istendi ve nedeni), review_… (kişiye gitti), declined_…, unavailable_… (okuyucuya ulaşılamadı; kod nedeni söyler).',
+  cq_readings: 'Okuma',
   cq_by_outcome: 'Sonuçlar',
   cq_outcome: 'Sonuç',
   cq_none: 'Henüz veri yok',
@@ -1150,6 +1154,10 @@ const en: Record<Key, string> = {
   cq_device: 'Browser · system',
   cq_by_challenge: 'By movement',
   cq_challenge: 'Movement',
+  cq_cards: 'ID card readings',
+  cq_cards_hint:
+    'How each reading ended: accepted, retry_… (the person was asked for new photos, and why), review_… (sent to a person), declined_…, unavailable_… (the reader could not be reached; the code says why).',
+  cq_readings: 'Readings',
   cq_by_outcome: 'Outcomes',
   cq_outcome: 'Outcome',
   cq_none: 'No data yet',

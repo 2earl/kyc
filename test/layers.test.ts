@@ -152,9 +152,18 @@ describe('layer 2: the server reads the ID card', () => {
     const first = await read(s.b);
     expect(first).toMatchObject({ status: 'retry', hint: 'unreadable' });
     cardReply = () =>
-      Response.json(cardAnswer(person(0), { problems: ['glare'], readable: false }));
+      Response.json(
+        cardAnswer(person(0), { problems: ['glare'], readable: false, mrz: ['I<TUR', '', ''] }),
+      );
     expect(await read(s.b)).toMatchObject({ status: 'retry', hint: 'glare' });
     cardReply = () => Response.json(cardAnswer(person(0)));
+    expect((await read(s.b)).status).toBe('accepted');
+  });
+
+  it('check digits that pass outrank the reader calling a photo unreadable (CCR-22)', async () => {
+    const s = await started(2);
+    cardReply = () =>
+      Response.json(cardAnswer(person(0), { problems: ['glare'], readable: false }));
     expect((await read(s.b)).status).toBe('accepted');
   });
 
