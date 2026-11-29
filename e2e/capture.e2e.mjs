@@ -35,6 +35,8 @@ const TYPES = {
   '.task': 'application/octet-stream',
   '.svg': 'image/svg+xml',
 };
+// What the Worker writes into the page from the operator's configuration (CCR-19); empty: none.
+let handoffMeta = '';
 const server = createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://x');
   let path = url.pathname;
@@ -49,7 +51,14 @@ const server = createServer((req, res) => {
     'content-security-policy': CSP,
     'permissions-policy': 'camera=(self)',
   });
-  res.end(readFileSync(file));
+  if (path === '/capture/index.html' && handoffMeta)
+    res.end(
+      readFileSync(file, 'utf8').replace(
+        '<meta name="capture-handoff" content="" />',
+        `<meta name="capture-handoff" content="${handoffMeta.replace(/"/g, '&quot;')}" />`,
+      ),
+    );
+  else res.end(readFileSync(file));
 });
 await new Promise((r) => server.listen(8790, r));
 const BASE = 'http://localhost:8790';
@@ -258,7 +267,80 @@ async function run({ name, viewport, locale, sessionLocale, scheme }) {
   await ctx.close();
 }
 
+/** A link opened on a computer: the QR code first, the phone takes over (CCR-19). */
+async function handoffRun({ name, mode, scheme, stay }) {
+  handoffMeta = JSON.stringify({ mode, target: 'browser', app_link: null });
+  const ctx = await browser.newContext({
+    viewport: { width: 1280, height: 900 },
+    locale: 'tr-TR',
+    colorScheme: scheme,
+    deviceScaleFactor: 2,
+    permissions: ['camera'],
+  });
+  const page = await ctx.newPage();
+  page.on('pageerror', (e) => problems.push(`${name}: page error ${e.message}`));
+  page.on('console', (m) => {
+    if (m.type() === 'error' && /Content Security Policy|Refused/.test(m.text()))
+      problems.push(`${name}: ${m.text()}`);
+  });
+  await page.route('https://challenges.cloudflare.com/**', (r) =>
+    r.fulfill({
+      contentType: 'text/javascript',
+      body: 'window.turnstile={render(el,o){setTimeout(()=>o.callback("tok"),400)}};',
+    }),
+  );
+  let polls = 0;
+  let opened = 0;
+  await page.route(`${BASE}/c/v1/**`, (r) => {
+    const p = new URL(r.request().url()).pathname;
+    if (p === '/c/v1/handoff') {
+      polls++;
+      return r.fulfill({
+        contentType: 'application/json',
+        body: JSON.stringify({
+          state: !stay && polls >= 2 ? 'opened' : 'waiting',
+          tenant_name: 'Örnek Katılım Bankası',
+          locale: 'tr',
+        }),
+      });
+    }
+    if (p === '/c/v1/open') opened++;
+    return r.fulfill({ status: 503, contentType: 'application/json', body: '{}' });
+  });
+  const shot = (s) =>
+    page.screenshot({ path: `e2e/.shots/capture-${name}-${s}.png`, fullPage: true });
+  await page.goto(`${BASE}/s/${LINK}`);
+  await page.waitForSelector('svg.qr');
+  await page.waitForFunction(() => document.querySelector('h1')?.textContent?.includes('Örnek'));
+  step(`${name}: QR shown for "${await page.locator('h1').textContent()}"`);
+  await shot('1-qr');
+  const stayBtn = page.getByRole('button', { name: 'Bu bilgisayarda devam et' });
+  if (mode === 'require' && (await stayBtn.count()))
+    problems.push(`${name}: a required phone still offers the computer`);
+  if (stay) {
+    await stayBtn.click();
+    await page.waitForSelector('#consent', { timeout: 20000 }).catch(() => null);
+    // The page went on to open the link here (the mock refuses it: an error screen is fine).
+    if (!opened) problems.push(`${name}: continuing here did not open the link`);
+    step(`${name}: continued on the computer`);
+  } else {
+    await page.waitForFunction(
+      () => document.querySelector('h1')?.textContent?.includes('Telefonunuzda devam'),
+      null,
+      { timeout: 20000 },
+    );
+    await shot('2-opened');
+    if (opened) problems.push(`${name}: the computer opened a link the phone took`);
+    step(`${name}: phone took over after ${polls} polls`);
+  }
+  await ctx.close();
+  handoffMeta = '';
+}
+
 try {
+  await handoffRun({ name: 'handoff-offer', mode: 'offer', scheme: 'light', stay: false });
+  await handoffRun({ name: 'handoff-require-dark', mode: 'require', scheme: 'dark', stay: false });
+  await handoffRun({ name: 'handoff-stay', mode: 'offer', scheme: 'light', stay: true });
   await run({
     name: 'phone-tr',
     viewport: { width: 390, height: 844 },

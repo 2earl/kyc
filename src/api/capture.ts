@@ -1,8 +1,10 @@
+import { config } from '../config';
+import { isActive } from '../domain/session';
 import { Hono } from 'hono';
 import { systemClock, todayUtc } from '../adapters/system';
 import { appendAudit, safeId, safeKey, safeToken } from '../audit';
 import { requireCapture } from '../capture/auth';
-import type { ChallengeSubmission, ReasonCode, TraceSample } from '../contracts';
+import type { ChallengeSubmission, ReasonCode, SessionState, TraceSample } from '../contracts';
 import { Keyring, sha256Hex } from '../crypto';
 import { checkDocument, type CheckDraft, type FrontFields } from '../domain/document';
 import { parseTd1, type MrzData } from '../domain/mrz';
@@ -154,6 +156,49 @@ capture.post('/open', async (c) => {
     target: safeId(sessionId),
   });
   return c.json({ token: res.token });
+});
+
+/**
+ * The desktop hand-off page (CCR-19, CONTRACTS §27) asks whether the person has opened the link
+ * on a phone yet. Unsigned like /open, but it opens nothing: it answers only to the holder of the
+ * link, with the company's name and the session's language and a coarse state.
+ */
+capture.post('/handoff', async (c) => {
+  const raw = (await c.req.json().catch(() => null)) as unknown;
+  if (!isObject(raw) || typeof raw.link !== 'string' || !LINK.test(raw.link))
+    return problem(c, 422, 'invalid_field');
+  const ip = c.req.header('cf-connecting-ip');
+  const now = systemClock.now();
+  const lim = LIMITS.handoffMissPerIp;
+  const key = ip ? await ipKey('handoff', ip) : null;
+  if (key && (await peek(c.env.DB, key, lim.windowS, now)) >= lim.max)
+    return problem(c, 429, 'rate_limited');
+  const row = await c.env.DB.prepare(
+    `SELECT s.link_token_hash, s.state, s.locale, s.expires_at, t.display_name
+     FROM sessions s JOIN tenants t ON t.id = s.tenant_id WHERE s.id = ?`,
+  )
+    .bind(raw.link.split('.')[0] ?? '')
+    .first<{
+      link_token_hash: string;
+      state: string;
+      locale: 'tr' | 'en';
+      expires_at: number;
+      display_name: string;
+    }>();
+  if (!row || row.link_token_hash !== (await sha256Hex(raw.link))) {
+    if (key) await hit(c.env.DB, key, lim.windowS, now);
+    return problem(c, 404, 'not_found');
+  }
+  const state =
+    row.state === 'created'
+      ? now >= row.expires_at
+        ? 'expired'
+        : 'waiting'
+      : isActive(row.state as SessionState)
+        ? 'opened'
+        : 'finished';
+  c.header('cache-control', 'no-store');
+  return c.json({ state, tenant_name: row.display_name, locale: row.locale });
 });
 
 // Registered after /open, which answers without calling next: everything below is signed.
@@ -692,7 +737,7 @@ capture.post('/document/read', async (c) => {
   };
   if (!attempt.ok) return unreadable();
 
-  const reader = claudeCardReader(c.env);
+  const reader = claudeCardReader(c.env, fetch, await config(c.env.DB, 'card_reader'));
   const open = async (id: string) => {
     const r = await readEvidence(c.env, tenantId, sessionId, id);
     return r instanceof Uint8Array ? r : null;

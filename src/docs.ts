@@ -41,10 +41,10 @@ const T = {
     scopes: 'İzinler',
     sessions: 'Oturumlar',
     sessions_p:
-      'Bir oturum, bir kişinin bir kez doğrulanmasıdır. Dönen <code>url</code>’yi kişiye gönderin (SMS, e-posta ya da uygulamanız); telefonun tarayıcısında açılır, uygulama gerekmez.',
+      'Bir oturum, bir kişinin bir kez doğrulanmasıdır. Dönen <code>url</code>’yi kişiye gönderin (SMS, e-posta ya da uygulamanız); telefonun tarayıcısında açılır, uygulama gerekmez. Bilgisayarda açılırsa sayfa telefonla taranacak bir QR kod gösterir. Ne doğrulanacağını iş akışının katmanı belirler (1: yüz, 2: yüz ve kimlik kartı, 3: ve e-Devlet belgeleri, arka ofis onayıyla).',
     webhooks: 'Webhook’lar',
     webhooks_p:
-      'Sonuçlar, panelde tanımladığınız adrese imzalı olarak gelir. Gövdeyi işlemeden önce imzayı doğrulayın ve aynı <code>id</code>’yi iki kez işlemeyin.',
+      'Sonuçlar, panelde tanımladığınız adrese imzalı olarak gelir: katman 1–2 sonuçları <em>callback</em> adresine hemen, katman 3 sonuçları arka ofis kararından sonra <em>webhook</em> adresine. Gövdeyi işlemeden önce imzayı doğrulayın ve aynı <code>id</code>’yi iki kez işlemeyin. Gizli anahtarı değiştirdikten sonra bir süre başlıkta iki <code>v1</code> olur; herhangi biri tutarsa kabul edin.',
     attestation: 'Tutanağı doğrulamak',
     attestation_p:
       'Onaylanan ya da reddedilen her oturumla bir tutanak (JWS, ES256) gelir. Onu kendi sunucunuzda, 2earl’a sormadan doğrulayabilirsiniz: anahtarlar <code>/.well-known/jwks.json</code> adresindedir.',
@@ -82,10 +82,10 @@ const T = {
     scopes: 'Permissions',
     sessions: 'Sessions',
     sessions_p:
-      'A session is one verification of one person. Send the person the <code>url</code> it returns (text, email or your app); it opens in the phone’s browser, no app needed.',
+      'A session is one verification of one person. Send the person the <code>url</code> it returns (text, email or your app); it opens in the phone’s browser, no app needed. Opened on a computer, the page shows a QR code to scan with the phone. The workflow’s layer sets what is verified (1: face, 2: face and ID card, 3: and e-Devlet documents, approved by the back office).',
     webhooks: 'Webhooks',
     webhooks_p:
-      'Results arrive, signed, at the endpoint you set in the console. Verify the signature before you act on the body, and don’t process the same <code>id</code> twice.',
+      'Results arrive, signed, at the endpoints you set in the console: layer 1–2 results at once to the <em>callback</em>, layer 3 results after the back office decides to the <em>webhook</em>. Verify the signature before you act on the body, and don’t process the same <code>id</code> twice. After you rotate the secret the header carries two <code>v1</code> values for a while; accept the delivery if either matches.',
     attestation: 'Verifying the record',
     attestation_p:
       'Every approved or declined session carries a record (JWS, ES256). Verify it on your own server without asking 2earl: the keys are at <code>/.well-known/jwks.json</code>.',
@@ -257,11 +257,14 @@ Content-Type: application/json
 // Node.js
 import { createHmac, timingSafeEqual } from 'node:crypto';
 function verify(header, rawBody, secret) {
-  const { t, v1 } = Object.fromEntries(header.split(',').map((p) => p.split('=')));
-  if (Math.abs(Date.now() / 1000 - Number(t)) > 300) return false;
+  // After a secret rotation the header carries two v1 values for a while: accept either.
+  const parts = header.split(',').map((p) => p.split('='));
+  const t = parts.find(([k]) => k === 't')?.[1];
+  if (!t || Math.abs(Date.now() / 1000 - Number(t)) > 300) return false;
   const id = JSON.parse(rawBody).id;
   const mac = createHmac('sha256', secret).update(\`\${t}.\${id}.\${rawBody}\`).digest('hex');
-  return timingSafeEqual(Buffer.from(mac), Buffer.from(v1));
+  return parts.some(([k, v]) => k === 'v1' && v.length === mac.length &&
+    timingSafeEqual(Buffer.from(mac), Buffer.from(v)));
 }`),
     ],
     [
@@ -455,6 +458,7 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
             mode: { enum: ['live', 'sandbox'] },
             state: { type: 'string' },
             workflow_id: { type: 'string' },
+            layer: { enum: [1, 2, 3], description: 'Verification layer of the workflow (§26)' },
             subject_ref: { type: 'string' },
             url: { type: 'string', format: 'uri' },
             created_at: { type: 'string', format: 'date-time' },

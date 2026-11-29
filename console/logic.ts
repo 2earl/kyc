@@ -324,6 +324,42 @@ export function backofficeBody(maxOpen: string, percent: string): Made {
 }
 
 /**
+ * Operator configuration forms (CCR-19, CONTRACTS §27). The same rules as `src/config.ts`; the
+ * server checks again. Empty fields mean "the default".
+ */
+export function captureConfigBody(handoff: string, target: string, appLink: string): Made {
+  const link = appLink.trim();
+  if (!['off', 'offer', 'require'].includes(handoff)) return bad('handoff');
+  if (!['browser', 'app'].includes(target)) return bad('handoff_target');
+  if (link !== '') {
+    let u: URL | null = null;
+    try {
+      u = new URL(link.replace('{link}', 'x'));
+    } catch {
+      u = null;
+    }
+    if (!u || u.protocol !== 'https:' || !link.includes('{link}') || link.length > 300)
+      return bad('app_link');
+  }
+  if (target === 'app' && link === '') return bad('app_link');
+  return {
+    ok: true,
+    body: { handoff, handoff_target: target, ...(link === '' ? {} : { app_link: link }) },
+  };
+}
+export function cardReaderConfigBody(enabled: boolean, model: string): Made {
+  const m = model.trim();
+  if (m !== '' && !/^claude-[a-z0-9][a-z0-9.-]{1,60}$/.test(m)) return bad('model');
+  return { ok: true, body: { enabled, ...(m === '' ? {} : { model: m }) } };
+}
+export function numberConfigBody(field: string, raw: string, min: number, max: number): Made {
+  const v = raw.trim();
+  if (v === '') return { ok: true, body: {} };
+  if (!/^\d{1,4}$/.test(v) || Number(v) < min || Number(v) > max) return bad(field);
+  return { ok: true, body: { [field]: v } };
+}
+
+/**
  * Lira as people type it → kuruş. "999", "999,5", "1.234,56" and "999.50" all work; anything
  * else is null. Never a float: the digits are joined, not multiplied.
  */

@@ -28,6 +28,7 @@ import {
   statementLines,
 } from '../domain/billing';
 import { newId } from '../domain/ids';
+import { CONFIG_DEFAULTS, isConfigKey, parseConfig, storedConfig } from '../config';
 import { activePlan, usageOf } from '../entitlements';
 import { ApiError, type AppEnv, isObject, problem, readJson } from '../http';
 
@@ -61,6 +62,8 @@ const LEGAL_FIELDS = [
   'data_protection_contact',
 ] as const;
 function parseSetting(key: string, b: Record<string, unknown>): Record<string, string | null> {
+  // Configuration (CCR-19, CONTRACTS §27): validated and defaulted in src/config.ts.
+  if (isConfigKey(key)) return storedConfig(parseConfig(key, b));
   if (key === 'legal_entity') {
     const out: Record<string, string | null> = { name: text(b.name, 'name', 200, true) };
     for (const f of LEGAL_FIELDS) out[f] = text(b[f], f, 300);
@@ -136,6 +139,13 @@ admin.get('/settings/:key', requireStaff(), async (c) => {
   const s = await setting(c.env.DB, key);
   if (!s && key === 'support')
     return c.json({ version: 0, set_at: null, value: { ...SUPPORT_DEFAULT }, default: true });
+  if (!s && isConfigKey(key))
+    return c.json({
+      version: 0,
+      set_at: null,
+      value: storedConfig(CONFIG_DEFAULTS[key]),
+      default: true,
+    });
   return s ? c.json(s) : problem(c, 404, 'not_found');
 });
 

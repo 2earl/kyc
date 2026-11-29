@@ -1,3 +1,4 @@
+import { config } from './config';
 import { Hono } from 'hono';
 import { setting, supportContact } from './api/admin';
 import { ApiError, type AppEnv, type Ctx } from './http';
@@ -50,16 +51,32 @@ const MODEL_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const pages = new Hono<AppEnv>();
 
 /** The follow-up link for documents serves the same app; the app reads the path (WP-56). */
-pages.get('/d/:link', (c) => capturePage(c));
-pages.get('/s/:link', (c) => capturePage(c));
+pages.get('/d/:link', (c) => capturePage(c, false));
+pages.get('/s/:link', (c) => capturePage(c, true));
 
-async function capturePage(c: { env: Env; req: { url: string } }): Promise<Response> {
+const attr = (s: string) =>
+  s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+
+async function capturePage(
+  c: { env: Env; req: { url: string } },
+  camera: boolean,
+): Promise<Response> {
   const res = await c.env.ASSETS.fetch(new URL('/capture/index.html', c.req.url));
   if (!res.ok) throw new ApiError(503, 'capture_unavailable');
-  const html = (await res.text()).replace(
-    '<meta name="turnstile-sitekey" content="" />',
-    `<meta name="turnstile-sitekey" content="${c.env.TURNSTILE_SITE_KEY.replace(/[^0-9A-Za-z_x-]/g, '')}" />`,
-  );
+  // The desktop hand-off (CCR-19): only the camera link has one; documents upload fine anywhere.
+  const cfg = camera ? await config(c.env.DB, 'capture') : null;
+  const handoff = cfg
+    ? JSON.stringify({ mode: cfg.handoff, target: cfg.handoff_target, app_link: cfg.app_link })
+    : '';
+  const html = (await res.text())
+    .replace(
+      '<meta name="turnstile-sitekey" content="" />',
+      `<meta name="turnstile-sitekey" content="${c.env.TURNSTILE_SITE_KEY.replace(/[^0-9A-Za-z_x-]/g, '')}" />`,
+    )
+    .replace(
+      '<meta name="capture-handoff" content="" />',
+      `<meta name="capture-handoff" content="${attr(handoff)}" />`,
+    );
   return new Response(html, {
     headers: {
       'content-type': 'text/html; charset=utf-8',

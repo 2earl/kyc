@@ -977,6 +977,8 @@ async function teamTab(ctx: DashCtx, base: string): Promise<Node[]> {
 // ── Plan and statements ──────────────────────────────────────────────────────────────────────
 interface PlanView {
   plan: { code: string; version: number; name: string };
+  features?: { layers?: number[] };
+  prices?: { session?: number; layers?: Partial<Record<string, number>> };
   monthly_fee_minor: number;
   included_sessions: number;
   quota_mode: string;
@@ -1046,6 +1048,25 @@ async function planTab(ctx: DashCtx, base: string): Promise<Node[]> {
               ],
               [t('d_included'), String(plan.included_sessions)],
               [t('d_quota'), t(`a_quota_${plan.quota_mode}`)],
+              // Layers and their price per session (CONTRACTS §26).
+              [
+                t('d_layers'),
+                h(
+                  'span',
+                  { class: 'stack' },
+                  ...(plan.features?.layers ?? [1, 2]).map((l) => {
+                    const price = plan.prices?.layers?.[String(l)] ?? plan.prices?.session;
+                    return h(
+                      'span',
+                      {},
+                      t(`layer_${l}`),
+                      price === undefined
+                        ? null
+                        : h('span', { class: 'muted' }, ` · ₺${minorToText(price)}`),
+                    );
+                  }),
+                ),
+              ],
             ]),
           ]),
           card(t('d_usage'), [usage(plan)]),

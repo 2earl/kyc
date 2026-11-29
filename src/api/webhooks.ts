@@ -1,3 +1,4 @@
+import { config } from '../config';
 import { Hono } from 'hono';
 import { systemClock, systemRandom } from '../adapters/system';
 import { appendAudit, safeId } from '../audit';
@@ -18,7 +19,6 @@ const MAX_ENDPOINTS = 10;
 const PURPOSES = ['callback', 'webhook', 'any'] as const;
 type Purpose = (typeof PURPOSES)[number];
 /** After a rotation the old secret still signs for a day, so receivers can switch without a gap. */
-export const ROTATION_OVERLAP_S = 24 * 3600;
 
 export const webhooks = new Hono<AppEnv>();
 webhooks.use('*', requireScope('kyc:config.write'));
@@ -128,12 +128,13 @@ webhooks.post('/:id/rotate-secret', async (c) => {
   if (!row) return problem(c, 404, 'not_found');
   const secret = `whsec_${b64u.enc(systemRandom.bytes(32))}`;
   const now = systemClock.now();
+  const overlap = (await config(c.env.DB, 'webhooks')).secret_overlap_hours * 3600;
   await c.env.DB.prepare(
     `UPDATE webhook_endpoints SET secret_prev_sealed = secret_sealed, secret_prev_until = ?,
        secret_sealed = ? WHERE tenant_id = ? AND id = ?`,
   )
     .bind(
-      now + ROTATION_OVERLAP_S,
+      now + overlap,
       await Keyring.parse(c.env.MASTER_KEY).seal(tenantId, 'webhook-secret', secret),
       tenantId,
       id,
@@ -149,7 +150,7 @@ webhooks.post('/:id/rotate-secret', async (c) => {
   return c.json({
     id,
     secret,
-    previous_secret_until: new Date((now + ROTATION_OVERLAP_S) * 1000).toISOString(),
+    previous_secret_until: new Date((now + overlap) * 1000).toISOString(),
   });
 });
 

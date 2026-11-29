@@ -2,6 +2,7 @@ import '@fontsource-variable/readex-pro/wght.css';
 import './style.css';
 import { CaptureApi, LaterApi } from './api';
 import { runCapture, runLater } from './flow';
+import { deviceHints, isDesktop, parseHandoff, runHandoff } from './handoff';
 import type { Locale } from './i18n';
 import { DomUi, storedLocale } from './ui';
 import { MediaPipeVision } from './vision/mediapipe';
@@ -72,11 +73,21 @@ if (later) {
   void runLater(new LaterApi(location.origin, (u, i) => fetch(u, i), link), ui);
 } else {
   const vision = new MediaPipeVision(video);
-  turnstileToken().then(
-    (token) =>
-      runCapture(new CaptureApi(location.origin, (u, i) => fetch(u, i)), vision, ui, link, token),
-    () => {
-      ui.finish('error', null);
-    },
+  const api = new CaptureApi(location.origin, (u, i) => fetch(u, i));
+  // On a computer, offer the phone first (CCR-19): the link works once, so before /open.
+  const handoff = parseHandoff(
+    document.querySelector<HTMLMetaElement>('meta[name=capture-handoff]')?.content,
   );
+  const before =
+    handoff && handoff.mode !== 'off' && isDesktop(deviceHints())
+      ? runHandoff(api, ui, handoff, location.origin, link)
+      : Promise.resolve('here' as const);
+  before
+    .then(() => turnstileToken())
+    .then(
+      (token) => runCapture(api, vision, ui, link, token),
+      () => {
+        ui.finish('error', null);
+      },
+    );
 }

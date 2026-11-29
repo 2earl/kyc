@@ -4,6 +4,11 @@ import { sha256Hex } from './crypto';
 export const LIMITS = {
   /** New capture links opened per address and window. */
   openPerIp: { max: 20, windowS: 600 },
+  /**
+   * Unknown links asked about on the desktop hand-off page (CCR-19) per address and window. A
+   * known link costs two reads and no write, so only misses are counted.
+   */
+  handoffMissPerIp: { max: 30, windowS: 600 },
   /** Failed Turnstile checks per address before the address is locked out for the window. */
   turnstileFailPerIp: { max: 5, windowS: 600 },
   /** Console sign-in attempts per address and window. */

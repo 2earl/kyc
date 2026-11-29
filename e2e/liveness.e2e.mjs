@@ -79,9 +79,14 @@ async function attempt() {
   step('session created');
 
   // ── The synthetic person ──────────────────────────────────────────────────────────────────────
+  // A phone: on a computer the page would first offer the QR code hand-off (CCR-19).
   const ctx = await browser.newContext({
     viewport: { width: 390, height: 844 },
     deviceScaleFactor: 2,
+    isMobile: true,
+    hasTouch: true,
+    userAgent:
+      'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36',
   });
   await ctx.route('https://challenges.cloudflare.com/**', (r) =>
     r.fulfill({

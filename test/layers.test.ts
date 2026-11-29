@@ -190,6 +190,37 @@ describe('layer 2: the server reads the ID card', () => {
     );
   });
 
+  it('the operator can switch the reader off: no image leaves, a person decides (CCR-19)', async () => {
+    await env.DB.prepare(
+      "INSERT INTO platform_settings (key, version, value, set_by, set_at) VALUES ('card_reader', 1, ?, 'test', 0)",
+    )
+      .bind(JSON.stringify({ enabled: 'false', model: null }))
+      .run();
+    try {
+      const s = await started(2);
+      expect((await read(s.b)).status).toBe('unavailable');
+      expect(cardCalls).toHaveLength(0);
+      expect(await complete(s.b)).toBe('review');
+    } finally {
+      await env.DB.prepare("DELETE FROM platform_settings WHERE key = 'card_reader'").run();
+    }
+  });
+
+  it('a configured model is the one asked (CCR-19)', async () => {
+    await env.DB.prepare(
+      "INSERT INTO platform_settings (key, version, value, set_by, set_at) VALUES ('card_reader', 1, ?, 'test', 0)",
+    )
+      .bind(JSON.stringify({ enabled: 'true', model: 'claude-opus-5-5' }))
+      .run();
+    try {
+      const s = await started(2);
+      expect((await read(s.b)).status).toBe('accepted');
+      expect(JSON.parse(cardCalls[0]!.body)).toMatchObject({ model: 'claude-opus-5-5' });
+    } finally {
+      await env.DB.prepare("DELETE FROM platform_settings WHERE key = 'card_reader'").run();
+    }
+  });
+
   it('an expired card read with valid check digits is declined', async () => {
     const s = await started(2);
     const old = { ...person(1), expiry_date: '2025-01-01' };

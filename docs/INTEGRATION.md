@@ -23,7 +23,26 @@ A key can also be limited to IP ranges (CIDR). Test keys create sessions with
 mixed with live ones (`GET /v1/usage` groups by mode). Tokens of people are refused by `/v1`;
 people use the console.
 
-## 2. Create a session
+## 2. Choose a layer
+
+Each workflow verifies one layer (CONTRACTS §26). Your plan says which layers you may use and
+what each costs; pick the layer in **Workflows**, or send `layer` to `POST /v1/workflows`.
+
+| Layer | The person does                               | Who decides                      | You hear it by |
+| ----- | --------------------------------------------- | -------------------------------- | -------------- |
+| 1     | consent and live face challenges              | the server, at once              | callback       |
+| 2     | layer 1, then both sides of the T.C. ID card  | the server, at once              | callback       |
+| 3     | layer 2, then the e-Devlet documents you pick | the operator's back office (SLA) | webhook        |
+
+Layers 1–2 that cannot be decided automatically go to your own review queue in the console.
+Layer 3 documents must carry their e-Devlet QR code ("karekod"); a PDF without one is refused
+before upload, and the back office checks the document at its source.
+
+If the person opens the link on a computer, the page shows the link as a QR code so they can
+continue on their phone (the operator may also allow continuing on the computer). Nothing to
+do on your side: the link is the same.
+
+## 3. Create a session
 
 ```
 POST https://kyc.2earl.com/v1/sessions
@@ -48,14 +67,22 @@ The response carries `url`. Send the person there. For automated tests, skip the
 open the link, give consent, then `POST /c/v1/sandbox/complete` (signed like every capture
 call, see CONTRACTS §7.2). Live sessions answer 403 to this call.
 
-## 3. Receive the webhook
+## 4. Receive the callback and the webhook
 
-Create an endpoint once (`POST /v1/webhook-endpoints`, scope `kyc:config.write`; https, port
-443, a real DNS name). The response shows the signing secret once.
+Create endpoints once in **Developers** or with `POST /v1/webhook-endpoints` (scope
+`kyc:config.write`; https, port 443, a real DNS name), with a `purpose`:
 
-Each delivery is `POST` JSON with the header `X-2earl-Signature: t=<unix>,v1=<hex>`. The
-signature is HMAC-SHA256 over `t + "." + event.id + "." + raw body`. Verify with the raw body,
-before parsing, and reject old timestamps:
+- `callback`: the automatic result of layers 1–2, sent as soon as the server decides.
+- `webhook`: layer 3, sent after the operator's decision in the back office.
+- `any`: both (endpoints made before layers existed).
+
+The response shows the signing secret once. Every delivery is `POST` JSON with
+`X-2earl-Signature: t=<unix>,v1=<hex>` and `X-2earl-Delivery: <delivery id>`. The signature is
+HMAC-SHA256 over `t + "." + event.id + "." + raw body`. After you rotate the secret
+(`POST /v1/webhook-endpoints/{id}/rotate-secret`, or **Rotate secret** in the console) the old
+one keeps signing for a while (24 hours by default) and the header carries two `v1` values;
+accept the delivery if any matches. Verify with the raw body, before parsing, and reject old
+timestamps:
 
 ```ts
 import { verifyWebhook } from './verify'; // examples/verify.ts
@@ -74,8 +101,8 @@ identity fields; fetch them with `GET /v1/sessions/:id/identity` (scope `kyc:ide
 ### Missing documents
 
 If your workflow asks for e-Devlet documents and the person skips one, the session ends in
-`review` with `SUPP_DOC_MISSING`, and the person's last screen shows a follow-up link valid for
-7 days. With it they upload only the documents, without the camera steps. To send them a link
+`review` with `SUPP_DOC_MISSING`, and the person's last screen shows a follow-up link (valid for
+7 days unless the operator configured otherwise). With it they upload only the documents, without the camera steps. To send them a link
 yourself (by SMS or e-mail, for example after the back office found a document unusable):
 
 ```http
@@ -85,7 +112,7 @@ POST /v1/sessions/{id}/document-link        (scope kyc:sessions.write)
 
 A new link replaces the old one. The link is shown once; KYC keeps only its hash.
 
-## 4. Verify the attestation
+## 5. Verify the attestation
 
 An approved or declined session carries `attestation`, an ES256 JWS (`typ: kyc-attestation+jwt`).
 Keys are at `https://kyc.2earl.com/.well-known/jwks.json`; cache them and re-fetch on an
@@ -105,7 +132,7 @@ Check `assurance_level`. AL1 means browser-side checks plus human review: it is 
 read and not a registry lookup, and the `checks` list says so (`document_authenticity` and
 `registry` are `not_performed`).
 
-## 5. Go live
+## 6. Go live
 
 Make a second key and choose **Live** (or switch the test key's environment). The flow, webhooks and attestation are identical; sessions then need a
 camera, and by default every session is reviewed by a person (`review_policy: "always"`).
