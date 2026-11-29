@@ -52,7 +52,8 @@ const yymmdd = (d: string) => d.slice(2, 4) + d.slice(5, 7) + d.slice(8, 10);
 
 export function mrzOf(p: Person): [string, string, string] {
   const doc = p.document_number.padEnd(9, '<');
-  const l1a = 'I<TUR' + doc + String(icaoDigit(doc)) + (p.tckn + '<<<<');
+  // As on a real card: one "<" between the document check digit and the ID number (CCR-22).
+  const l1a = 'I<TUR' + doc + String(icaoDigit(doc)) + '<' + p.tckn + '<<<';
   const b = yymmdd(p.birth_date);
   const e = yymmdd(p.expiry_date);
   const l2a = b + icaoDigit(b) + p.sex + e + icaoDigit(e) + 'TUR' + '<'.repeat(11);

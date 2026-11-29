@@ -14,11 +14,17 @@ import { CARD_PROBLEMS, type CardRead, parseCardRead } from '../domain/card-read
  * Off unless the secret `ANTHROPIC_API_KEY` is set. Errors carry a fixed code, safe to log.
  */
 export interface CardReader {
+  /** The model asked, for the anonymous reading counts (CCR-22). */
+  model: string;
   read(front: Uint8Array, back: Uint8Array): Promise<CardRead>;
 }
 
 const API = 'https://api.anthropic.com/v1/messages';
-const TIMEOUT_MS = 45_000;
+const TIMEOUT_MS = 40_000;
+const RETRY_DELAY_MS = 1_500;
+/** Rate limited, server error, overloaded: worth one more try. */
+const RETRYABLE = new Set([429, 500, 502, 503, 504, 529]);
+const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 /** A capable vision model; `CARD_READER_MODEL` overrides it without a code change. */
 export const DEFAULT_MODEL = 'claude-sonnet-5-5';
 
@@ -39,7 +45,12 @@ Report:
   tckn (T.C. Kimlik No, 11 digits), surname (Soyadı), given_names (Adı),
   birth_date (Doğum Tarihi, as YYYY-MM-DD), expiry_date (Son Geçerlilik / Geçerlilik Tarihi, as YYYY-MM-DD),
   document_number (Seri No, 9 letters and digits, no spaces).
-- mrz: the three MRZ lines from the back, 30 characters each, with every '<' filler kept.
+- mrz: the three MRZ lines from the back, character by character. Their layout:
+    line 1: I<TUR, the 9-character document number, 1 check digit, the 11-digit T.C. Kimlik No, then '<' to the end;
+    line 2: birth date YYMMDD, check digit, sex (M/F), expiry date YYMMDD, check digit, TUR, '<' fillers, 1 final check digit;
+    line 3: SURNAME<<GIVEN<NAMES, then '<' to the end.
+  Copy every letter and digit exactly; the number of '<' fillers may be approximate. Never change
+  a character to make the line look valid: unreadable characters make the reading worthless.
 - screen_or_print: the card looks photographed from a screen or is a paper print or photocopy.
 - signs_of_editing: anything looks altered, pasted, or inconsistent with a genuine card.`;
 
@@ -92,6 +103,7 @@ export function claudeCardReader(
   if (!key || !cfg.enabled) return null;
   const model = cfg.model || e.CARD_READER_MODEL || DEFAULT_MODEL;
   return {
+    model,
     async read(front, back) {
       const image = (b: Uint8Array) => ({
         type: 'image',
@@ -101,40 +113,47 @@ export function claudeCardReader(
           data: Buffer.from(b).toString('base64'),
         },
       });
-      let r: Response;
-      try {
-        r = await doFetch(API, {
-          method: 'POST',
-          headers: {
-            'content-type': 'application/json',
-            'x-api-key': key,
-            'anthropic-version': '2023-06-01',
-          },
-          body: JSON.stringify({
-            model,
-            max_tokens: 1024,
-            temperature: 0,
-            system: SYSTEM,
-            tools: [TOOL],
-            tool_choice: { type: 'tool', name: TOOL.name },
-            messages: [
-              {
-                role: 'user',
-                content: [
-                  { type: 'text', text: 'Image 1 (front):' },
-                  image(front),
-                  { type: 'text', text: 'Image 2 (back):' },
-                  image(back),
-                  { type: 'text', text: INSTRUCTIONS },
-                ],
-              },
+      const body = JSON.stringify({
+        model,
+        max_tokens: 1024,
+        system: SYSTEM,
+        tools: [TOOL],
+        tool_choice: { type: 'tool', name: TOOL.name },
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: 'Image 1 (front):' },
+              image(front),
+              { type: 'text', text: 'Image 2 (back):' },
+              image(back),
+              { type: 'text', text: INSTRUCTIONS },
             ],
-          }),
-          signal: AbortSignal.timeout(TIMEOUT_MS),
-        });
-      } catch {
-        throw new CardReaderError('card_reader_unreachable');
+          },
+        ],
+      });
+      // One more try when the API is busy or the network drops: the person is waiting (CCR-22).
+      let r: Response | null = null;
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (attempt > 0) await sleep(RETRY_DELAY_MS);
+        try {
+          r = await doFetch(API, {
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              'x-api-key': key.trim(),
+              'anthropic-version': '2023-06-01',
+            },
+            body,
+            signal: AbortSignal.timeout(TIMEOUT_MS),
+          });
+        } catch {
+          r = null;
+          continue;
+        }
+        if (!RETRYABLE.has(r.status)) break;
       }
+      if (!r) throw new CardReaderError('card_reader_unreachable');
       if (!r.ok) throw new CardReaderError(`card_reader_http_${r.status}`);
       const out = (await r.json().catch(() => null)) as {
         content?: { type: string; input?: unknown }[];

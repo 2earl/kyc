@@ -111,6 +111,10 @@ jobs:
           fi
           echo "Card reader key and model answer."
           printf '%s' "$ANTHROPIC_API_KEY" | pnpm exec wrangler secret put ANTHROPIC_API_KEY
+          # The real reader on photo-like images of a synthetic card (CCR-22): reading, MRZ check
+          # digits and every server check must pass. The images hold no real person.
+          LIVE_ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" LIVE_CARD_READER_MODEL=claude-sonnet-5-5 \
+            pnpm exec vitest run test/card-reader.live.test.ts
 
       # GitHub's runners are datacenter addresses that Cloudflare sometimes challenges before the
       # request reaches the Worker. That is reported as a warning, not as a failure.

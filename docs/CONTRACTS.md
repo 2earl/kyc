@@ -867,3 +867,25 @@ not counted). Unsigned like `/open`, it opens nothing and returns no personal da
 - **Overview** (`GET /console/v1/t/:tenant/overview`) adds `top_reasons: { reason, n }[]`: up to
   six reason codes (not informational ones) in live sessions of the last 30 days that ended in
   `review` or `declined`, counted once per session.
+
+## 30. ID card reading: repair, outcomes, live test (CCR-22, 2026-11-29)
+
+- **MRZ repair** (`src/domain/mrz-repair.ts`): before the check digits, the reader's three lines
+  are put back into the Turkish TD1 shape: `<` fillers re-counted (line 1 after the ID number,
+  line 2 between TUR and the final check digit, line 3 after the names), spaces and look-alike
+  `<` characters removed, a dropped `<` in `I<TUR` restored, and in digit-only positions O/Q/D→0,
+  I/L→1, Z→2, S→5, G→6, B→8. Nothing protected by a check digit is changed in a way that could
+  make a wrong value pass: `parseTd1` still checks every digit.
+- **Front fields**: dates printed as DD.MM.YYYY are accepted as well as YYYY-MM-DD; spaces in the
+  ID and document numbers are removed.
+- **The reader's own `readable` is advice**: when the MRZ passes its check digits and all six
+  front fields are present, the reading is judged, whatever `readable` says.
+- **Claude API call**: no sampling parameters; one more try after 1.5 s on 429, 500, 502, 503,
+  504, 529 or a network error; 40 s timeout each.
+- **Table** `card_reads` (migration 0015): `day`, `model`, `outcome`, `n`; outcomes `accepted`,
+  `accepted_mismatch`, `retry_<why>`, `review_<why>`, `declined_<reason>`, `attempts_exhausted`,
+  `unavailable_<error code>`. Anonymous. `GET /admin/v1/capture-stats` adds
+  `card_reads: { k, total }[]`.
+- **Live test** `test/card-reader.live.test.ts`: the real API on photo-like JPEGs of a synthetic
+  card (`scripts/make-card-fixture.mjs`, marked ÖRNEK / SPECIMEN); runs in the deploy with the
+  production key and fails the deploy if any server check fails on what was read.

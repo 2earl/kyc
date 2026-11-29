@@ -241,6 +241,10 @@ export default defineConfig(async () => {
             // The card reader's requests are answered by a stub in the tests that use it
             // (test/card-reader.test.ts); nothing reaches Anthropic from a test.
             ANTHROPIC_API_KEY: 'test-key',
+            // Only the live card-reader test (test/card-reader.live.test.ts) uses these, and only
+            // when LIVE_ANTHROPIC_API_KEY is set: the deploy runs it with the production key.
+            LIVE_ANTHROPIC_API_KEY: process.env.LIVE_ANTHROPIC_API_KEY ?? '',
+            LIVE_CARD_READER_MODEL: process.env.LIVE_CARD_READER_MODEL ?? '',
           },
           workers: [loginStandIn],
         },

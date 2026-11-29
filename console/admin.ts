@@ -1129,6 +1129,7 @@ interface CaptureStats {
   by_challenge: StatRow[];
   by_outcome: StatRow[];
   by_step?: StatRow[];
+  card_reads?: { k: string; total: number }[];
 }
 const STEP_ORDER = ['<5', '5-10', '10-25', '25+'];
 const GAP_ORDER = ['<100', '100-200', '200-300', '300-500', '500-1000', '1000+'];
@@ -1200,6 +1201,16 @@ async function captureTab(ctx: AdminCtx): Promise<Node[]> {
     dataTable(
       cols(t('cq_challenge')),
       rows(s.by_challenge, (k) => k),
+      empty(),
+    ),
+    h('h2', { class: 'section-title' }, t('cq_cards')),
+    h('p', { class: 'muted' }, t('cq_cards_hint')),
+    dataTable(
+      [{ label: t('cq_outcome') }, { label: t('cq_readings'), align: 'right' as const }],
+      (s.card_reads ?? []).map((r) => [
+        h('span', { class: 'mono' }, r.k),
+        h('span', { class: 'num' }, String(r.total)),
+      ]),
       empty(),
     ),
     h('h2', { class: 'section-title' }, t('cq_by_outcome')),

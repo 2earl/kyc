@@ -148,6 +148,9 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   (public key, JWKS URL, federated workload identity, secret), test or live chosen by the
   customer, step-up before changes, a public API reference at `/docs` and `/openapi.json`.
   Needs 2earl/login#115 deployed first. CONTRACTS.md §25.
+- CCR-22 (owner 2026-11-29: "TC ID card validation definitely doesn't work", implemented): MRZ
+  shape repair, tolerant front fields, retry on a busy API, anonymous `card_reads` outcomes
+  (migration 0015), live test in the deploy. CONTRACTS.md §30.
 - CCR-21 (implemented): anonymous capture quality counts (`capture_stats`, migration 0014),
   Admin → Capture quality, `top_reasons` in the customer overview. CONTRACTS.md §29.
 - CCR-20 (owner request 2026-11-29 "further improvements", implemented): resume after a
@@ -239,6 +242,16 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   reading gaps stay at 250–270 ms: the cause is angle jumps over 25° between readings (tracker
   jitter on pitch), not a slow camera [Muhtemel]. Whether real faces jump too shows in Admin →
   Capture quality (jump and gap bands). Decide after a few hundred real answers.
+
+## ID card reading (CCR-22, 2026-11-29)
+
+- Production showed `CARD_READER_UNAVAILABLE` after the key was set: the reader threw before any
+  check ran. Its error code was only in the Worker log; it is now counted in `card_reads`
+  (Admin → Capture quality). Likely causes fixed blind: `temperature` in the request, no retry on
+  an overloaded API [Tahmin]. The live test in the deploy settles it.
+- Even with the API answering, a vision model miscounts `<` fillers, so the MRZ failed its 30-
+  character shape and the person was asked for new photos every time [Muhtemel]. Repaired now.
+- The card is photographed with the back camera at up to 1920×1080 (was 1280×720).
 
 ## Notes for the next session
 
