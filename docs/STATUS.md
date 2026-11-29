@@ -148,6 +148,8 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   (public key, JWKS URL, federated workload identity, secret), test or live chosen by the
   customer, step-up before changes, a public API reference at `/docs` and `/openapi.json`.
   Needs 2earl/login#115 deployed first. CONTRACTS.md §25.
+- CCR-21 (implemented): anonymous capture quality counts (`capture_stats`, migration 0014),
+  Admin → Capture quality, `top_reasons` in the customer overview. CONTRACTS.md §29.
 - CCR-20 (owner request 2026-11-29 "further improvements", implemented): resume after a
   reload, `session_closed` on `/open` of a finished session, plan "new version" form, workflow
   choice and QR in the console's new-verification drawer. CONTRACTS.md §28.
@@ -229,6 +231,13 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   of the layer 3 group). Fixed.
 - Not verified on a real phone: IndexedDB keeping a CryptoKey in iOS Safari private mode
   (expected to fail quietly: no resume, nothing else changes) [Muhtemel].
+
+## Capture quality (CCR-21, 2026-11-29)
+
+- Purpose: calibrate `max_face_gap_ms` (WP-32) on real phones instead of guessing. CI's drawn face
+  failed look_up/look_down with `LIVENESS_DISCONTINUOUS`; whether slow phones do the same for
+  honest people is now visible in Admin → Capture quality (rows over 300 ms). Decide after a few
+  hundred real answers; do not loosen the rule before.
 
 ## Notes for the next session
 

@@ -44,6 +44,7 @@ import {
   dataTable,
   drawer,
   emptyState,
+  kpi,
   errorText,
   field,
   filterBar,
@@ -119,6 +120,7 @@ export function adminTabs(me: Me): string[] {
   const tabs: string[] = [];
   if (has(me, 'platform_admin', 'support', 'finance', 'compliance')) tabs.push('tenants');
   if (has(me, 'platform_admin', 'finance')) tabs.push('plans');
+  if (has(me, 'platform_admin', 'compliance', 'support')) tabs.push('capture');
   if (has(me, 'platform_admin')) tabs.push('staff', 'settings', 'config');
   return tabs;
 }
@@ -1111,6 +1113,92 @@ type Settings = Record<string, string | null>;
  * Configuration (CCR-19, CONTRACTS §27): global switches with a default each. A cleared field
  * goes back to the default; the page says what the default is.
  */
+// ── Capture quality (CCR-21) ─────────────────────────────────────────────────────────────────
+interface StatRow {
+  k: string;
+  total: number;
+  accepted: number;
+  discontinuous: number;
+}
+interface CaptureStats {
+  window_days: number;
+  by_day: StatRow[];
+  by_device: StatRow[];
+  by_gap: StatRow[];
+  by_median: StatRow[];
+  by_challenge: StatRow[];
+  by_outcome: StatRow[];
+}
+const GAP_ORDER = ['<100', '100-200', '200-300', '300-500', '500-1000', '1000+'];
+
+/**
+ * How the face step goes on real devices, from anonymous counts: which phones and browsers
+ * struggle, and how often answers fail only because the camera readings came too far apart.
+ */
+async function captureTab(ctx: AdminCtx): Promise<Node[]> {
+  const { api, t } = ctx;
+  const days = 30;
+  const s = await api.get<CaptureStats>(`/admin/v1/capture-stats?days=${days}`);
+  const sum = (rows: StatRow[], f: keyof Omit<StatRow, 'k'>) =>
+    rows.reduce((a, r) => a + Number(r[f]), 0);
+  const total = sum(s.by_device, 'total');
+  const pct = (n: number, d: number) => (d === 0 ? '–' : `${Math.round((n / d) * 100)} %`);
+  const cols = (first: string) => [
+    { label: first },
+    { label: t('cq_answers'), align: 'right' as const },
+    { label: t('cq_accepted'), align: 'right' as const },
+    { label: t('cq_discontinuous'), align: 'right' as const },
+  ];
+  const rows = (list: StatRow[], label: (k: string) => string) =>
+    list.map((r) => [
+      label(r.k),
+      h('span', { class: 'num' }, String(r.total)),
+      h('span', { class: 'num' }, pct(r.accepted, r.total)),
+      h('span', { class: 'num' }, pct(r.discontinuous, r.total)),
+    ]);
+  const empty = () => emptyState({ icon: Package, title: t('cq_none'), text: t('cq_none_hint') });
+  const byGap = [...s.by_gap].sort((a, b) => GAP_ORDER.indexOf(a.k) - GAP_ORDER.indexOf(b.k));
+  const slow = s.by_gap
+    .filter((r) => ['300-500', '500-1000', '1000+'].includes(r.k))
+    .reduce((a, r) => a + Number(r.total), 0);
+  return [
+    pageHeader({ title: t('a_capture'), subtitle: t('cq_about') }),
+    h(
+      'div',
+      { class: 'kpis' },
+      kpi(t('cq_answers'), String(total), Package, t('cq_days').replace('{n}', String(days))),
+      kpi(t('cq_accepted'), pct(sum(s.by_device, 'accepted'), total), Package),
+      kpi(t('cq_discontinuous'), pct(sum(s.by_device, 'discontinuous'), total), Package),
+      kpi(t('cq_slow'), pct(slow, total), Package, t('cq_slow_hint')),
+    ),
+    h('h2', { class: 'section-title' }, t('cq_by_gap')),
+    h('p', { class: 'muted' }, t('cq_by_gap_hint')),
+    dataTable(
+      cols(t('cq_gap')),
+      rows(byGap, (k) => `${k} ms`),
+      empty(),
+    ),
+    h('h2', { class: 'section-title' }, t('cq_by_device')),
+    dataTable(
+      cols(t('cq_device')),
+      rows(s.by_device, (k) => k.replace('_', ' · ')),
+      empty(),
+    ),
+    h('h2', { class: 'section-title' }, t('cq_by_challenge')),
+    dataTable(
+      cols(t('cq_challenge')),
+      rows(s.by_challenge, (k) => k),
+      empty(),
+    ),
+    h('h2', { class: 'section-title' }, t('cq_by_outcome')),
+    dataTable(
+      [{ label: t('cq_outcome') }, { label: t('cq_answers'), align: 'right' as const }],
+      s.by_outcome.map((r) => [r.k, h('span', { class: 'num' }, String(r.total))]),
+      empty(),
+    ),
+  ];
+}
+
 async function configTab(ctx: AdminCtx): Promise<Node[]> {
   const { api, t } = ctx;
   const load = async (key: keyof ConfigValues) =>
@@ -1396,6 +1484,8 @@ export async function renderAdmin(ctx: AdminCtx): Promise<void> {
             ? await settingsTab(ctx)
             : tab === 'config'
               ? await configTab(ctx)
-              : [];
+              : tab === 'capture'
+                ? await captureTab(ctx)
+                : [];
   ctx.root.replaceChildren(...body);
 }

@@ -27,11 +27,22 @@ const browser = await chromium.launch({
 
 let accepted = 0;
 const traces = [];
+/** The longest interval between readings of a submitted trace, ms. */
+const maxGap = (t) =>
+  (t.trace ?? []).reduce((m, s, i, a) => (i === 0 ? m : Math.max(m, s.t - a[i - 1].t)), 0);
 // The order of challenges is random: a run that drew only what a drawn face cannot do (blink,
-// smile) tested no head movement, so it is tried again, up to three times.
+// smile) tested no head movement, so it is tried again, up to three times. So is a run whose only
+// failures came from a runner too busy to read the camera every 300 ms (the rule's limit): that
+// is the CI machine, which the rule rightly refuses, not the code under test (CCR-21).
 for (let run = 1; run <= 3; run++) {
   const before = traces.length;
-  await attempt();
+  const kept = problems.length;
+  const slow = await attempt();
+  if (slow && problems.length - kept === slow && run < 3) {
+    problems.length = kept;
+    step(`run ${run}: the runner read the camera too slowly; again`);
+    continue;
+  }
   if (traces.slice(before).some((t) => /^(turn|look)_/.test(t.type ?? ''))) break;
   step(`run ${run} drew no head movement; again`);
 }
@@ -291,18 +302,30 @@ async function attempt() {
   await page.screenshot({ path: 'e2e/.shots/liveness-end.png', fullPage: true });
   const where = await page.locator('h1').first().textContent();
   step(`face check ended (${end}) on: ${where}`);
-  if (end !== 'reached' || !(await page.locator('.stage.card').count()))
-    problems.push(`face check did not reach the card step: ${where}`);
+  const reachedCard = end === 'reached' && (await page.locator('.stage.card').count()) > 0;
+  if (!reachedCard) problems.push(`face check did not reach the card step: ${where}`);
   traces.push(...mine);
   accepted += outcomes.filter((o) => o?.status === 'accepted').length;
   await ctx.close();
   // Every head movement the synthetic person can make must pass on its first try.
+  let slow = 0;
+  let other = 0;
   for (const [i, t] of mine.entries()) {
     const o = outcomes[i];
-    if (/^(turn|look)_/.test(t.type ?? '') && o?.status !== 'accepted')
-      problems.push(`${t.type} was not accepted: ${JSON.stringify(o)}`);
+    if (/^(turn|look)_/.test(t.type ?? '') && o?.status !== 'accepted') {
+      problems.push(`${t.type} was not accepted: ${JSON.stringify(o)} (gap ${maxGap(t)} ms)`);
+      if (o?.reason === 'LIVENESS_DISCONTINUOUS' && maxGap(t) > 300) slow++;
+      else other++;
+    }
   }
-  if (outcomes.some((o) => o?.status === 'failed')) problems.push('a challenge failed outright');
+  if (outcomes.some((o) => o?.status === 'failed')) {
+    problems.push('a challenge failed outright');
+    if (outcomes.some((o) => o?.status === 'failed' && o.reason !== 'LIVENESS_ATTEMPTS_EXHAUSTED'))
+      other++;
+    else slow++;
+  }
+  // Only slow-runner failures: the caller may try again (counted with the card-step problem).
+  return other === 0 && slow > 0 ? slow + (end !== 'reached' || !reachedCard ? 1 : 0) : 0;
 }
 
 await browser.close();

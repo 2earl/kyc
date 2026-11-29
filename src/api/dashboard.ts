@@ -1,3 +1,4 @@
+import { REASON_CLASS } from '../domain/reasons';
 import { Hono, type MiddlewareHandler } from 'hono';
 import { personFields, profilesOf } from '../people';
 import { systemClock } from '../adapters/system';
@@ -71,7 +72,7 @@ dashboard.get('/overview', async (c) => {
     return problem(c, 403, 'insufficient_scope', 'kyc:sessions.read');
   const tenantId = c.get('tenantId');
   const since = systemClock.now() - 30 * DAY;
-  const [states, decisions, times, open] = await c.env.DB.batch([
+  const [states, decisions, times, open, reasons] = await c.env.DB.batch([
     c.env.DB.prepare(
       "SELECT state, COUNT(*) AS n FROM sessions WHERE tenant_id = ? AND mode = 'live' AND created_at >= ? GROUP BY state",
     ).bind(tenantId, since),
@@ -85,6 +86,14 @@ dashboard.get('/overview', async (c) => {
     c.env.DB.prepare(
       "SELECT COUNT(*) AS n FROM sessions WHERE tenant_id = ? AND state = 'review' AND purged_at IS NULL",
     ).bind(tenantId),
+    // Why sessions went to review or were declined (CCR-21): reason codes only, per session.
+    c.env.DB.prepare(
+      `SELECT j.value AS reason, COUNT(DISTINCT k.session_id) AS n
+       FROM checks k JOIN sessions s ON s.id = k.session_id, json_each(k.reasons) j
+       WHERE k.tenant_id = ? AND s.tenant_id = k.tenant_id AND s.mode = 'live' AND s.created_at >= ?
+         AND s.decision IN ('review', 'declined')
+       GROUP BY j.value ORDER BY n DESC LIMIT 20`,
+    ).bind(tenantId, since),
   ]);
   const count = (r: D1Result, k: string) =>
     Object.fromEntries(
@@ -103,6 +112,9 @@ dashboard.get('/overview', async (c) => {
     approval_rate: decided === 0 ? null : (byDecision.approved ?? 0) / decided,
     median_completion_s: median,
     open_reviews: (open as D1Result<{ n: number }>).results[0]?.n ?? 0,
+    top_reasons: (reasons as D1Result<{ reason: string; n: number }>).results
+      .filter((r) => (REASON_CLASS as Record<string, string>)[r.reason] !== 'I')
+      .slice(0, 6),
   });
 });
 

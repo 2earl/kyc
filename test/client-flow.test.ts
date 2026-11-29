@@ -340,6 +340,11 @@ describe('capture client flow against the real Worker', () => {
     expect(ui.log).toContain('scan:back');
     expect(ui.log).toContain('scan:front');
     expect((await read(t, id)).decision).toBe('approved');
+    // Each answer is counted, anonymously, for capture quality (CCR-21).
+    const counted = await env.DB.prepare(
+      "SELECT SUM(n) AS n FROM capture_stats WHERE outcome = 'accepted'",
+    ).first<{ n: number }>();
+    expect(counted?.n ?? 0).toBeGreaterThanOrEqual(3);
   });
 
   it('under the default policy a clean run ends in review, which the person is told plainly', async () => {
