@@ -91,7 +91,10 @@ export function appLink(v: unknown): string | null {
 }
 
 /** Validates what the admin sent and returns the typed value. Throws 422 `invalid_field`. */
-export function parseConfig(key: ConfigKey, b: Record<string, unknown>) {
+export function parseConfig<K extends ConfigKey>(key: K, b: Record<string, unknown>): Config[K] {
+  return parseAny(key, b) as Config[K];
+}
+function parseAny(key: ConfigKey, b: Record<string, unknown>): Config[ConfigKey] {
   const d = CONFIG_DEFAULTS;
   if (key === 'capture') {
     const out: CaptureConfig = {
@@ -136,7 +139,7 @@ export async function config<K extends ConfigKey>(db: D1Database, key: K): Promi
     .first<{ value: string }>();
   if (!r) return CONFIG_DEFAULTS[key];
   try {
-    return parseConfig(key, JSON.parse(r.value) as Record<string, unknown>) as Shape<K>;
+    return parseConfig(key, JSON.parse(r.value) as Record<string, unknown>);
   } catch {
     return CONFIG_DEFAULTS[key];
   }
