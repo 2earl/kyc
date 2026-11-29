@@ -169,7 +169,7 @@ Reason codes (stable strings; H = hard decline, R = review, I = informational):
 | `FACE_MISMATCH` | R | Similarity in the mismatch band |
 | `FACE_UNCERTAIN` | R | Similarity in the uncertain band |
 | `FACE_NOT_FOUND_ON_DOC` | R | No portrait detected on the card |
-| `DUPLICATE_PERSON` | R | Same ID number already verified under another subject |
+| `DUPLICATE_PERSON` | R | Same ID number already verified under another subject. **Not written since CCR-27**: the same person may be verified any number of times; kept so older results still parse |
 | `ACCESSIBILITY_ROUTE` | R | Person used "I can't do this" |
 | `REVIEWER_DECLINED` | H | Reviewer declined; carries a second code |
 | `AUTHENTICITY_NOT_PERFORMED` | I | No chip or forgery analysis at this level |
@@ -1069,3 +1069,13 @@ answers `{ changed, dry_run }`; audit `settings.imported`. Secrets are never set
 
 Audit actions added: `agreement.accepted`, `legal.draft_saved`, `legal.draft_discarded`,
 `legal.published`, `settings.restored`, `settings.imported`.
+
+## 35. No duplicate-person rule (CCR-27, 2026-11-29)
+
+Owner decision: "we can have the same person verified multiple times … for different services
+and companies, even within the same company". A T.C. Kimlik No already approved under another
+`subject_ref` no longer sends a session to review: no `duplicate_person` check is written.
+`tckn_hash` is still stored (expected-identity and data-subject requests use it). The kind
+`duplicate_person` and the reason `DUPLICATE_PERSON` remain in the lists for older results.
+Layers 1–2 exceptions keep going to the customer's own review queue; only layer 3 goes to the
+back office (owner confirmed, unchanged).

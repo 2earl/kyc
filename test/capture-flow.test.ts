@@ -405,7 +405,7 @@ describe('capture flow (WP-09…18, server side)', () => {
     ]);
   });
 
-  it('a second person with the same card under another subject is flagged', async () => {
+  it('the same card verified again under another subject is approved too (CCR-27)', async () => {
     const t = await seedTenant({ origins: ['https://app.example.com'] });
     await env.DB.prepare("UPDATE workflows SET review_policy = 'auto' WHERE tenant_id = ?")
       .bind(t.tenant)
@@ -429,7 +429,8 @@ describe('capture flow (WP-09…18, server side)', () => {
       return j<{ state: string }>(await b.call('POST', '/c/v1/complete', {}));
     };
     expect((await make('alice')).state).toBe('approved');
-    expect((await make('mallory')).state).toBe('review');
+    // The same person may be verified many times, also under another reference.
+    expect((await make('alice-second-account')).state).toBe('approved');
   });
 });
 
