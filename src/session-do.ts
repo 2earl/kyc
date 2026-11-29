@@ -165,7 +165,8 @@ export class SessionDO extends DurableObject<Env> {
   async open(args: { jwk: JsonWebKey; now: number }): Promise<{ ok: true; token: string } | Fail> {
     const d = this.load();
     if (!d) return fail(404, 'not_found');
-    if (d.state !== 'created') return fail(409, 'link_used');
+    // A finished verification says so; one still running was opened in another browser.
+    if (d.state !== 'created') return fail(409, isActive(d.state) ? 'link_used' : 'session_closed');
     if (args.now >= d.expiresAt) return fail(410, 'session_expired');
     if (args.jwk.kty !== 'EC' || args.jwk.crv !== 'P-256' || args.jwk.d !== undefined)
       return fail(400, 'invalid_key');

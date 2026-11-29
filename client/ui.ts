@@ -931,9 +931,9 @@ export class DomUi implements Ui, HandoffUi {
   finish(state: FinalState, returnUrl: string | null, documentsUrl?: string | null): void {
     this.video.srcObject = null;
     const kind =
-      state === 'approved' || state === 'sent'
+      state === 'approved' || state === 'sent' || state === 'submitted'
         ? 'good'
-        : state === 'review' || state === 'incomplete'
+        : state === 'review' || state === 'incomplete' || state === 'elsewhere'
           ? 'wait'
           : 'alert';
     const ic = kind === 'good' ? CircleCheck : kind === 'wait' ? Hourglass : CircleX;

@@ -832,3 +832,22 @@ shows the QR code of `https://kyc.2earl.com/s/<link>` (target `browser`) or of `
 tenant_name, locale }`, `404 not_found` (unknown link or wrong secret, the same answer),
 `422 invalid_field`, `429 rate_limited` (30 misses per address per 10 minutes; known links are
 not counted). Unsigned like `/open`, it opens nothing and returns no personal data.
+
+## 28. Resuming a verification, plan versions, the link in the console (CCR-20, 2026-11-29)
+
+- **Resume.** After `/c/v1/open` the capture page keeps the capture token and its key pair
+  (private key non-extractable) in the browser's IndexedDB (`kyc-capture`, store `sessions`, by
+  session id), and the tab keeps the session id in `sessionStorage` (`kyc-session-id`). A reload
+  lands on the bare `/s/` (the link was taken out of the address bar), which the Worker now serves
+  like `/s/:link`; the page signs `GET /c/v1/session` with the kept key and goes on from the state:
+  `opened` → consent, `consented`/`liveness` → camera and face, `document` → card and documents,
+  anything else → "already sent". The entry is deleted at the end of the run, on expiry, and
+  after two days. `/d/` likewise keeps its link in `sessionStorage` (`kyc-later-link`).
+- **`POST /c/v1/open` on a used link.** `409 link_used` while the session is still running
+  (opened in another browser: "continue there"); `409 session_closed` once it has ended
+  ("already sent"). Before, both were `link_used`.
+- **Plan versions.** Admin → Plans → "Create a new version" opens the plan form filled from that
+  version, code fixed; `POST /admin/v1/plans` makes the next version as a draft (unchanged). The
+  landing page and onboarding list only the newest active public version of each code.
+- **New verification in the console** may pick the workflow (`workflow_id`, so the layer) when
+  the customer has more than one, and shows the link as a QR code.

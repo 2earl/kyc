@@ -179,6 +179,10 @@ const tr = {
   d_pickTenant: 'Kurum seçin',
   d_noTenant: 'Henüz KYC kullanan bir kurumunuz yok',
   d_new_session: 'Yeni doğrulama',
+  d_workflow_pick_hint: 'Katman, kişinin hangi adımlardan geçeceğini belirler.',
+  d_link_qr: 'Doğrulama bağlantısının QR kodu',
+  d_link_qr_hint:
+    'Kişi bu kodu telefonuyla tarayıp hemen başlayabilir. Bağlantı yalnızca bir cihazda açılır.',
   d_new_session_hint:
     'Kişinin telefonunda açacağı bir doğrulama bağlantısı oluşturur. Planınızdaki doğrulama hakkından düşer.',
   d_subject_ref: 'Kişinin sizdeki referansı',
@@ -461,6 +465,10 @@ const tr = {
   a_no_plan: 'Plan yok',
   a_client_hint: 'Müşterinin API istemcisini (login’deki client_id) bu müşteriye bağlar.',
   a_new_plan: 'Yeni plan',
+  a_new_version: '{code} için yeni sürüm',
+  a_new_version_hint:
+    'Değerler mevcut sürümden gelir. Kaydedince sürüm {v} taslak olarak oluşur. Etkinleştirince yeni müşteriler bu sürümü görür; mevcut abonelikler kendi sürümünde kalır.',
+  a_version_action: 'Yeni sürüm oluştur',
   a_plan_hint:
     'Fiyatlar TL olarak, KDV hariç. Kaydedilen plan taslaktır; etkinleştirilince değiştirilemez, yeni sürüm açılır.',
   a_price_tl: 'TL',
@@ -1159,6 +1167,10 @@ const en: Record<Key, string> = {
   d_pickTenant: 'Choose an organisation',
   d_noTenant: 'None of your organizations uses KYC yet',
   d_new_session: 'New verification',
+  d_workflow_pick_hint: 'The layer decides which steps the person goes through.',
+  d_link_qr: 'QR code of the verification link',
+  d_link_qr_hint:
+    'The person can scan this code with their phone and start at once. The link opens on one device only.',
   d_new_session_hint:
     'Creates a verification link for the person to open on their phone. It counts against your plan’s verifications.',
   d_subject_ref: 'Your reference for the person',
@@ -1438,6 +1450,10 @@ const en: Record<Key, string> = {
   a_no_plan: 'No plan',
   a_client_hint: "Links the customer's API client (its client_id in login) to this customer.",
   a_new_plan: 'New plan',
+  a_new_version: 'New version of {code}',
+  a_new_version_hint:
+    'Values come from the current version. Saving creates version {v} as a draft. Once activated, new customers see this version; existing subscriptions keep theirs.',
+  a_version_action: 'Create a new version',
   a_plan_hint:
     'Prices in lira, excluding VAT. A saved plan is a draft; once active it cannot change, a new version is made instead.',
   a_price_tl: 'TL',

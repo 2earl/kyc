@@ -84,6 +84,22 @@ step(
 await p.keyboard.press('Escape');
 await shot('d3-workflows');
 
+// New verification (CCR-20): two workflows now, so the layer is chosen; the link comes as a QR.
+await p.goto(`${BASE}/console#/acme/sessions`);
+await p.getByRole('button', { name: 'Yeni doğrulama' }).first().click();
+await drawer().locator('input[name=subject_ref]').waitFor();
+const flows = await drawer().locator('select[name=workflow_id] option').allTextContents();
+step(`new verification workflows: ${flows.length}`);
+await drawer()
+  .locator('select[name=workflow_id]')
+  .selectOption({ index: flows.length - 1 });
+await drawer().locator('input[name=subject_ref]').fill('e2e-ref-1');
+await drawer().locator('button[type=submit]').click();
+await p.waitForSelector('dialog.drawer[open] .link-qr svg.qr');
+step('link qr shown: true');
+await shot('d3b-link-ready');
+await p.keyboard.press('Escape');
+
 await p.goto(`${BASE}/console#/acme/developers`);
 // A callback for layers 1–2 and a webhook for layer 3 (CONTRACTS §26).
 for (const [label, url] of [
@@ -149,6 +165,8 @@ const expected = [
   'sessions show subject_ref: false',
   'workflow create: Oluşturuldu',
   'layer 1 hides documents: true',
+  'new verification workflows: 2',
+  'link qr shown: true',
   'Geri arama adresi ekle: secret shown: true',
   'Webhook ekle: secret shown: true',
   'api key secret shown: true',

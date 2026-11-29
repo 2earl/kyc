@@ -1,3 +1,4 @@
+import { create } from 'qrcode';
 import {
   Activity,
   CircleCheck,
@@ -191,7 +192,26 @@ function startButton(
 ): HTMLElement | null {
   if (!mayStart(ctx)) return null;
   const { t, api } = ctx;
-  const open = () => {
+  const open = async () => {
+    // The layer is the workflow's (CONTRACTS §26): the person verifies what that workflow asks.
+    const flows = (
+      await api
+        .get<{ data: { id: string; name: string; is_default: boolean; layer?: number }[] }>(
+          `${base}/workflows`,
+        )
+        .catch(() => ({ data: [] }))
+    ).data;
+    const workflow = h(
+      'select',
+      { name: 'workflow_id' },
+      ...flows.map((w) =>
+        h(
+          'option',
+          { value: w.id, ...(w.is_default ? { selected: '' } : {}) },
+          `${w.name} · ${t(`layer_${w.layer ?? 2}`)}`,
+        ),
+      ),
+    );
     const ref = h('input', {
       type: 'text',
       name: 'subject_ref',
@@ -210,6 +230,7 @@ function startButton(
       title: t('d_new_session'),
       description: t('d_new_session_hint'),
       body: [
+        ...(flows.length > 1 ? [field(t('d_workflow'), workflow, t('d_workflow_pick_hint'))] : []),
         field(t('d_subject_ref'), ref, t('d_subject_ref_hint')),
         field(t('d_locale'), locale),
         h('p', { class: 'field-hint' }, t('d_try_yourself')),
@@ -222,7 +243,11 @@ function startButton(
         try {
           const r = await api.post<{ id: string; url?: string; expires_at: string }>(
             `${base}/sessions`,
-            { subject_ref: v, locale: locale.value },
+            {
+              subject_ref: v,
+              locale: locale.value,
+              ...(flows.length > 1 && workflow.value ? { workflow_id: workflow.value } : {}),
+            },
           );
           linkReady(ctx, r);
           return null;
@@ -234,7 +259,7 @@ function startButton(
       },
     });
   };
-  return button(t('d_new_session'), { kind, icon: Plus, onClick: open });
+  return button(t('d_new_session'), { kind, icon: Plus, onClick: () => void open() });
 }
 
 /** The link just made: copy it, open it, or send it; it is shown once here. */
@@ -249,6 +274,15 @@ function linkReady(ctx: DashCtx, r: { id: string; url?: string; expires_at: stri
     title: t('d_link_ready'),
     description: t('d_link_ready_hint').replace('{date}', date(r.expires_at)),
     body: [
+      // Scanned with the person's phone at a desk, or with your own to try it (CCR-20).
+      url
+        ? h(
+            'figure',
+            { class: 'link-qr' },
+            qrSvg(url, t('d_link_qr')),
+            h('figcaption', { class: 'field-hint' }, t('d_link_qr_hint')),
+          )
+        : null,
       h('p', { class: 'copy-line' }, h('span', { class: 'mono' }, url), copy),
       h(
         'a',
@@ -260,6 +294,32 @@ function linkReady(ctx: DashCtx, r: { id: string; url?: string; expires_at: stri
     cancelLabel: t('close'),
   });
   ctx.go(`#/${ctx.route[0] ?? ''}/sessions`);
+}
+
+/** The link as a QR code: one SVG path, black on white in both themes. */
+function qrSvg(text: string, label: string): SVGElement {
+  const qr = create(text, { errorCorrectionLevel: 'M' });
+  const n = qr.modules.size;
+  const q = 4;
+  const ns = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(ns, 'svg');
+  svg.setAttribute('viewBox', `0 0 ${n + 2 * q} ${n + 2 * q}`);
+  svg.setAttribute('role', 'img');
+  svg.setAttribute('aria-label', label);
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  svg.setAttribute('class', 'qr');
+  let d = '';
+  for (let r = 0; r < n; r++)
+    for (let c = 0; c < n; c++) if (qr.modules.get(r, c)) d += `M${c + q} ${r + q}h1v1h-1z`;
+  const bg = document.createElementNS(ns, 'rect');
+  bg.setAttribute('width', '100%');
+  bg.setAttribute('height', '100%');
+  bg.setAttribute('fill', '#fff');
+  const path = document.createElementNS(ns, 'path');
+  path.setAttribute('d', d);
+  path.setAttribute('fill', '#000');
+  svg.append(bg, path);
+  return svg;
 }
 
 // ── Sessions ─────────────────────────────────────────────────────────────────────────────────

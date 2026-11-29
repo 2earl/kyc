@@ -53,6 +53,9 @@ export const pages = new Hono<AppEnv>();
 /** The follow-up link for documents serves the same app; the app reads the path (WP-56). */
 pages.get('/d/:link', (c) => capturePage(c, false));
 pages.get('/s/:link', (c) => capturePage(c, true));
+// A reload: the page took the link out of the address bar and picks the verification up itself.
+pages.get('/d/', (c) => capturePage(c, false));
+pages.get('/s/', (c) => capturePage(c, true));
 
 const attr = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -155,7 +158,8 @@ pages.get('/', async (c) => {
   const [plans, support, op] = await Promise.all([
     c.env.DB.prepare(
       `SELECT name, currency, monthly_fee_minor, included_sessions, prices, features FROM plans
-       WHERE status = 'active' AND public = 1 ORDER BY monthly_fee_minor, name`,
+       WHERE status = 'active' AND public = 1
+       AND version = (SELECT MAX(version) FROM plans q WHERE q.code = plans.code AND q.status = 'active' AND q.public = 1) ORDER BY monthly_fee_minor, name`,
     ).all<LandingPlan>(),
     supportContact(c.env.DB),
     setting(c.env.DB, 'legal_entity'),

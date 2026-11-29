@@ -3,8 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CaptureApi, LaterApi } from '../client/api';
 import {
   Cannot,
+  resumeStep,
   runCapture,
   runLater,
+  type Resumable,
   type DocumentOffer,
   type DocumentPick,
   type FinalState,
@@ -17,7 +19,7 @@ import {
   errorCode,
   watchWindow,
 } from '../client/flow';
-import { DOC_CONSENT_VERSION } from '../client/i18n';
+import { DOC_CONSENT_VERSION, NOTICE_VERSION, consentVersion } from '../client/i18n';
 import { CameraError, ModelsMissing, type Vision } from '../client/vision';
 import type { ChallengeType } from '../src/contracts';
 import { cardAnswer } from './fixtures/card';
@@ -160,6 +162,7 @@ class FakeUi implements Ui {
     this.info = info;
   }
   consent() {
+    this.log.push('consent');
     return Promise.resolve(this.consent_);
   }
   cameraStarting() {}
@@ -231,6 +234,95 @@ const read = async (t: { client: string }, id: string) =>
   (await (
     await exports.default.fetch(`${HOST}/v1/sessions/${id}`, { headers: bearer(t.client) })
   ).json()) as { state: string; decision: string; checks: { kind: string; reasons: string[] }[] };
+
+/** What client/resume.ts keeps in IndexedDB, in memory. */
+class MemoryStore {
+  kept = new Map<string, Resumable>();
+  save(id: string, token: string, pair: CryptoKeyPair) {
+    this.kept.set(id, { token, pair });
+    return Promise.resolve();
+  }
+  forget(id: string) {
+    this.kept.delete(id);
+    return Promise.resolve();
+  }
+}
+
+describe('a reload picks the verification up (CCR-20)', () => {
+  it('the kept key goes on after consent: no second consent, no second /open, same decision', async () => {
+    const { t, id, link } = await session(true);
+    const store = new MemoryStore();
+    // The first page: opened, consented, then the tab was closed before the camera.
+    const first = api();
+    await first.open(link, 'good');
+    const c = first.credentials();
+    if (!c) throw new Error('no credentials');
+    await store.save(id, c.token, c.pair);
+    await first.json('POST', '/c/v1/consent', {
+      accepted: true,
+      notice_version: NOTICE_VERSION,
+      consent_version: consentVersion(2),
+    });
+    // The reload.
+    const ui = new FakeUi();
+    await runCapture(api(), new FakeVision(), ui, link, null, {
+      store,
+      saved: store.kept.get(id) ?? null,
+    });
+    expect(ui.log).not.toContain('consent');
+    expect(ui.final?.state).toBe('approved');
+    expect((await read(t, id)).decision).toBe('approved');
+    expect(store.kept.has(id)).toBe(false); // finished: nothing kept on the device
+  });
+
+  it('a fresh run keeps the key while it runs and drops it at the end', async () => {
+    const { id, link } = await session(true);
+    const store = new MemoryStore();
+    let keptDuring = false;
+    const vision = new FakeVision();
+    const start = vision.start.bind(vision);
+    vision.start = () => {
+      keptDuring = store.kept.has(id);
+      return start();
+    };
+    await runCapture(api(), vision, new FakeUi(), link, 'good', { store });
+    expect(keptDuring).toBe(true);
+    expect(store.kept.has(id)).toBe(false);
+  });
+
+  it('a link opened in another browser says so instead of failing', async () => {
+    const { link } = await session();
+    await api().open(link, 'good');
+    const ui = new FakeUi();
+    await runCapture(api(), new FakeVision(), ui, link, 'good');
+    expect(ui.final?.state).toBe('elsewhere');
+  });
+
+  it('a reload after the end says it was sent', async () => {
+    const { id, link } = await session(true);
+    const store = new MemoryStore();
+    const keep = { ...store, forget: () => Promise.resolve() }; // as if the tab died at the end
+    await runCapture(api(), new FakeVision(), new FakeUi(), link, 'good', {
+      store: { save: store.save.bind(store), forget: keep.forget },
+    });
+    const ui = new FakeUi();
+    await runCapture(api(), new FakeVision(), ui, link, null, {
+      store,
+      saved: store.kept.get(id) ?? null,
+    });
+    expect(ui.final?.state).toBe('submitted');
+    expect(store.kept.has(id)).toBe(false);
+  });
+
+  it('decides where to go on from the server state', () => {
+    expect(resumeStep('opened')).toBe('consent');
+    expect(resumeStep('consented')).toBe('camera');
+    expect(resumeStep('liveness')).toBe('camera');
+    expect(resumeStep('document')).toBe('document');
+    expect(resumeStep('processing')).toBe('finished');
+    expect(resumeStep(undefined)).toBe('finished');
+  });
+});
 
 describe('capture client flow against the real Worker', () => {
   it('a cooperative person is taken from link to a decision, and sees the tenant return URL', async () => {
@@ -319,7 +411,7 @@ describe('capture client flow against the real Worker', () => {
     expect(ui.final?.state).toBe('declined');
   });
 
-  it('a wrong link or a reused link ends in an error screen, never a crash', async () => {
+  it('a wrong link ends in an error screen; a finished one says it was sent (CCR-20)', async () => {
     const { link } = await session();
     const ui1 = new FakeUi();
     await runCapture(api(), new FakeVision(), ui1, link.slice(0, -2) + 'AA', 'good');
@@ -327,7 +419,7 @@ describe('capture client flow against the real Worker', () => {
     await runCapture(api(), new FakeVision(), new FakeUi(), link, 'good');
     const ui2 = new FakeUi();
     await runCapture(api(), new FakeVision(), ui2, link, 'good');
-    expect(ui2.final?.state).toBe('error');
+    expect(ui2.final?.state).toBe('submitted');
   });
 
   it('a person whose similarity is low is sent to review, not declined', async () => {

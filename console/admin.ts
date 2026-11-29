@@ -1,6 +1,7 @@
 import {
   Ban,
   Building2,
+  Copy,
   CreditCard,
   FileCheck2,
   KeyRound,
@@ -85,6 +86,20 @@ interface Plan {
   monthly_fee_minor: number;
   included_sessions: number;
   status: string;
+  description?: string | null;
+  features?: {
+    layers?: number[];
+    documents?: string[];
+    sensitive_documents?: boolean;
+    sla_hours?: number;
+    seats?: number;
+    max_open_tasks?: number | null;
+  };
+  prices?: {
+    session?: number;
+    documents?: Record<string, number>;
+    layers?: Partial<Record<string, number>>;
+  };
 }
 interface Staff extends PersonView {
   roles: string[];
@@ -705,7 +720,8 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
   const plans = await api.get<{ data: Plan[] }>('/admin/v1/plans');
   const finance = has(me, 'finance');
 
-  const create = async () => {
+  /** A new plan, or the next version of `from` (same code, its values as the starting point). */
+  const create = async (from?: Plan) => {
     const types = (
       await api.get<{
         data: { code: string; name_tr: string; sensitive: number; status: string }[];
@@ -713,34 +729,49 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
     ).data.filter((d) => d.status === 'active');
     const money = (name: string, value = '0') =>
       text(name, value, { inputmode: 'decimal', class: 'money' });
-    const code = text('code', '', { spellcheck: 'false' });
-    const name = text('name');
+    const f = from?.features ?? {};
+    const pr = from?.prices ?? {};
+    const lira = (minor: number | undefined) => (minor === undefined ? '' : minorToText(minor));
+    const code = text('code', from?.code ?? '', { spellcheck: 'false' });
+    if (from) code.readOnly = true;
+    const name = text('name', from?.name ?? '');
     const description = area('description');
+    if (from?.description) description.value = from.description;
     const currency = select('currency', [
       ['TRY', 'TRY ₺'],
       ['EUR', 'EUR €'],
       ['USD', 'USD $'],
     ]);
-    const offered = check('public', t('a_plan_public'), false);
-    const fee = money('fee');
-    const included = text('included', '0', { inputmode: 'numeric' });
-    const sla = text('sla_hours', '8', { inputmode: 'numeric' });
-    const seats = text('seats', '5', { inputmode: 'numeric' });
-    const maxOpen = text('max_open_tasks', '', { inputmode: 'numeric' });
+    if (from) currency.value = from.currency;
+    const offered = check('public', t('a_plan_public'), from?.public ?? false);
+    const fee = money('fee', from ? minorToText(from.monthly_fee_minor) : '0');
+    const included = text('included', String(from?.included_sessions ?? 0), {
+      inputmode: 'numeric',
+    });
+    const sla = text('sla_hours', String(f.sla_hours ?? 8), { inputmode: 'numeric' });
+    const seats = text('seats', String(f.seats ?? 5), { inputmode: 'numeric' });
+    const maxOpen = text('max_open_tasks', f.max_open_tasks ? String(f.max_open_tasks) : '', {
+      inputmode: 'numeric',
+    });
     // Verification layers (CONTRACTS §26): what the plan offers and what a session costs at each.
     const layers = ([1, 2, 3] as const).map((l) => {
-      const c = check(`layer_${l}`, t(`layer_${l}`), l !== 3);
-      const price = money(`layer_price_${l}`);
+      const c = check(`layer_${l}`, t(`layer_${l}`), f.layers ? f.layers.includes(l) : l !== 3);
+      // A version made before layer prices starts from its single session price.
+      const price = money(
+        `layer_price_${l}`,
+        from ? lira(pr.layers?.[String(l)] ?? pr.session) || '0' : '0',
+      );
       price.setAttribute('aria-label', `${t(`layer_${l}`)} · ${t('a_layer_price')}`);
       return { l, ...c, price };
     });
-    const sensitive = check('sensitive', t('a_sensitive_docs'));
+    const sensitive = check('sensitive', t('a_sensitive_docs'), f.sensitive_documents ?? false);
     const docs = types.map((d) => {
       const c = check(
         `doc_${d.code}`,
         `${d.name_tr}${d.sensitive === 1 ? ` · ${t('sensitive')}` : ''}`,
+        f.documents?.includes(d.code) ?? false,
       );
-      const price = money(`price_${d.code}`, '');
+      const price = money(`price_${d.code}`, lira(pr.documents?.[d.code]));
       price.placeholder = '0,00';
       price.setAttribute('aria-label', `${d.name_tr} ${t('a_price_tl')}`);
       return { d, ...c, price };
@@ -767,8 +798,8 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
     syncDocs();
     openDrawer(
       ctx,
-      t('a_new_plan'),
-      t('a_plan_hint'),
+      from ? t('a_new_version').replace('{code}', from.code) : t('a_new_plan'),
+      from ? t('a_new_version_hint').replace('{v}', String(from.version + 1)) : t('a_plan_hint'),
       [
         group(
           t('a_plan_basics'),
@@ -805,17 +836,6 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
           ),
         ),
         docGroup,
-        group(
-          t('a_plan_limits'),
-          docs.length === 0
-            ? h('p', { class: 'muted' }, t('a_none'))
-            : h(
-                'div',
-                { class: 'doc-prices' },
-                ...docs.map((x) => h('div', { class: 'doc-price' }, x.el, x.price)),
-              ),
-          sensitive.el,
-        ),
         group(
           t('a_plan_limits'),
           h(
@@ -918,6 +938,7 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
                 icon: Package,
                 onSelect: () => void offer(p),
               },
+              { label: t('a_version_action'), icon: Copy, onSelect: () => void create(p) },
             ])
           : null,
       ]),

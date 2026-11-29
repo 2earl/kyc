@@ -127,6 +127,19 @@ step(`plan create: ${await outcome(f)}`);
 await f.waitForSelector('table.data');
 await rowAction(f, 'Internal', 'Activate');
 step(`plan activate: ${await outcome(f)}`);
+// The next version starts from the current one (CCR-20): same code, values carried over.
+await rowAction(f, 'Internal', 'Create a new version');
+step(
+  `version form: ${await drawer(f).locator('input[name=code]').inputValue()} readonly=${await drawer(
+    f,
+  )
+    .locator('input[name=code]')
+    .evaluate((e) => e.readOnly)}`,
+);
+await drawer(f).locator('input[name=layer_price_2]').fill('2,50');
+await submitDrawer(f);
+step(`version create: ${await outcome(f)}`);
+await f.waitForSelector('table.data');
 await shot(f, '03-finance-plans');
 step(`plan rows: ${(await f.locator('tbody tr').allTextContents()).join(' | ')}`);
 await f.goto(`${BASE}/admin#/tenants`);
@@ -233,6 +246,8 @@ const expected = [
   'menu not clipped: true',
   'plan create: toast: Created',
   'plan activate: toast: Activated',
+  'version form: internal readonly=true',
+  'version create: toast: Created',
   'subscription: toast: Saved.',
   'activate: toast: Activated',
   'staff page: https://login.2earl.com/admin/team',

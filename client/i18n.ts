@@ -213,6 +213,18 @@ const tr = {
       title: 'Bazı belgeler hâlâ eksik',
       text: 'Aynı bağlantıyla daha sonra yükleyebilirsiniz.',
     },
+    elsewhere: {
+      title: 'Bu bağlantı başka bir cihazda açıldı',
+      text: 'Doğrulamaya bağlantıyı ilk açtığınız telefonda ve tarayıcıda devam edin. Bağlantıyı siz açmadıysanız sizi yönlendiren kurumdan yeni bir bağlantı isteyin.',
+    },
+    nolink: {
+      title: 'Bağlantıyı yeniden açın',
+      text: 'Size gönderilen mesajdaki bağlantıya yeniden dokunun. Başladığınız doğrulama kaldığı yerden devam eder.',
+    },
+    submitted: {
+      title: 'Doğrulamanız zaten gönderildi',
+      text: 'Bu bağlantıyla yapılacak bir şey kalmadı. Sonucu sizi yönlendiren kurum bildirecek.',
+    },
     expired: {
       title: 'Bu bağlantı artık geçerli değil',
       text: 'Süresi dolmuş ya da zaten kullanılmış. Sizi yönlendiren kurumdan yeni bir bağlantı isteyin.',
@@ -226,7 +238,8 @@ const tr = {
   returnPlain: 'Geri dön',
   closeHint: 'Bu sayfayı kapatabilirsiniz.',
   laterTitle: 'Eksik belgeyi sonra getirin',
-  laterNote: 'Bu bağlantıyı saklayın; kamera adımlarını tekrarlamanız gerekmez. 7 gün geçerlidir.',
+  laterNote:
+    'Bu bağlantıyı saklayın; kamera adımlarını tekrarlamanız gerekmez. Bağlantı birkaç gün geçerlidir.',
   laterCopy: 'Bağlantıyı kopyala',
   laterCopied: 'Kopyalandı',
   laterPageTitle: 'Eksik belgeler',
@@ -433,6 +446,18 @@ const en: Strings = {
       title: 'Some documents are still missing',
       text: 'You can upload them later with the same link.',
     },
+    elsewhere: {
+      title: 'This link was opened on another device',
+      text: 'Continue on the phone and browser where you first opened the link. If that was not you, ask the organisation that sent you for a new link.',
+    },
+    nolink: {
+      title: 'Open the link again',
+      text: 'Tap the link in the message you were sent once more. A verification you started goes on where it stopped.',
+    },
+    submitted: {
+      title: 'Your verification was already sent',
+      text: 'There is nothing left to do with this link. The organisation that sent you will tell you the result.',
+    },
     expired: {
       title: 'This link is no longer valid',
       text: 'It has expired or was already used. Ask the organisation that sent you for a new link.',
@@ -447,7 +472,7 @@ const en: Strings = {
   closeHint: 'You can close this page.',
   laterTitle: 'Bring the missing document later',
   laterNote:
-    'Keep this link; you will not need to repeat the camera steps. It is valid for 7 days.',
+    'Keep this link; you will not need to repeat the camera steps. It stays valid for a few days.',
   laterCopy: 'Copy link',
   laterCopied: 'Copied',
   laterPageTitle: 'Missing documents',
