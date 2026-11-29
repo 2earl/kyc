@@ -180,6 +180,9 @@ Reason codes (stable strings; H = hard decline, R = review, I = informational):
 | `DOC_SUSPICIOUS` | R | The card looks photographed from a screen, printed, or altered (§26) |
 | `AUTHENTICITY_VISUAL_ONLY` | I | The card was looked at by the card reader only; no chip or forgery analysis (§26) |
 | `CARD_READER_UNAVAILABLE` | R | The server could not read the card; a person reads it (§26) |
+| `DOC_DATES_IMPLAUSIBLE` | R | Card dates no genuine card carries (§33) |
+| `DOC_IMAGE_REUSED` | R | A card image already sent in another session of the customer (§33) |
+| `FACE_IMAGE_REUSED` | R | A face image sent before, or a liveness frame repeated (§33) |
 
 ## 5. Document: T.C. Kimlik Kartı (`tr_id_card`)
 
