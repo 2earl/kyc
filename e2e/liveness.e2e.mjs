@@ -107,9 +107,10 @@ async function attempt() {
   step('session created');
 
   // ── The synthetic person ──────────────────────────────────────────────────────────────────────
+  // Scale 1: a CPU-only runner spends its time on the face model, not on painting a 2x page.
   const ctx = await browser.newContext({
     viewport: { width: 390, height: 844 },
-    deviceScaleFactor: 2,
+    deviceScaleFactor: 1,
   });
   await ctx.route('https://challenges.cloudflare.com/**', (r) =>
     r.fulfill({
@@ -262,9 +263,12 @@ async function attempt() {
         draw(g, c.width, c.height);
         window.__pose = { ...pose };
       };
-      setInterval(tick, 33);
+      // 15 frames a second: the mesh is ~900 painted triangles, and painting them 30 times a
+      // second on a CPU-only runner left the face model a reading only every ~250 ms (gaps the
+      // server rightly refuses). The movement speed above is per second, so it is unchanged.
+      setInterval(tick, 66);
       tick();
-      return c.captureStream(30);
+      return c.captureStream(15);
     };
   }, OBJ);
 
