@@ -1,3 +1,4 @@
+import { DRAFT } from '../src/stage';
 import '@fontsource-variable/readex-pro/wght.css';
 import {
   Building2,
@@ -106,6 +107,10 @@ const api = new Api();
 const appEl = document.getElementById('app');
 if (!appEl) throw new Error('no root');
 const app: HTMLElement = appEl;
+if (DRAFT) {
+  // Outside #app, so no view replaces it (src/stage.ts).
+  appEl.before(h('p', { class: 'draft-strip', role: 'note' }, t('draft_service')));
+}
 document.title =
   AREA === 'home'
     ? '2earl KYC'

@@ -1251,6 +1251,8 @@ const tr = {
   ag_done: 'Sözleşme kabul edildi.',
   ag_failed: 'Kabul kaydedilemedi. Sayfayı yenileyip yeniden deneyin.',
   ag_owner_only: 'Kabulü kurumun sahibi ya da bir yöneticisi verir.',
+  draft_service:
+    'Taslak hizmet: 2earl KYC henüz yayında değildir ve yalnız deneme içindir. Ücret alınmaz; gerçek müşterilerinizin kimliğini doğrulamak ya da yasal bir yükümlülüğü yerine getirmek için kullanmayın.',
 } as const;
 type Key = keyof typeof tr;
 const en: Record<Key, string> = {
@@ -2505,6 +2507,8 @@ const en: Record<Key, string> = {
   ag_done: 'Agreement accepted.',
   ag_failed: 'The acceptance could not be saved. Reload and try again.',
   ag_owner_only: 'The organization’s owner or an admin accepts.',
+  draft_service:
+    'Draft service: 2earl KYC is not launched yet and is for trying out only. No fees are charged; do not use it to verify your real customers or to meet a legal obligation.',
 };
 const tables: Record<Lang, Record<Key, string>> = { tr, en };
 export const pickLang = (nav: string | undefined): Lang =>

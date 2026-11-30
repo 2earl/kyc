@@ -72,7 +72,9 @@ describe('the agreement customers accept (CCR-13)', () => {
     const r = await get('/legal/agreement');
     expect(r.status).toBe(200);
     const html = await r.text();
-    expect(html).toContain('Sürüm / Version 2026-11-28');
+    expect(html).toContain('Sürüm / Version 2026-11-30');
+    // The draft service says so above the text (src/stage.ts).
+    expect(html).toContain('class="draft-strip"');
     expect(html).toContain('Örnek İşletmeci A.Ş.');
     expect(html).toContain('information@2earl.com');
     expect(html).not.toContain('<script');
@@ -156,6 +158,16 @@ describe('the front page (src/landing.ts)', () => {
     expect(html).not.toContain('Sürüm Bir');
     expect(html).toContain('Katman 2 · yüz ve kimlik kartı, otomatik, tanesi');
     await env.DB.prepare("DELETE FROM plans WHERE code = 'verplan'").run();
+  });
+
+  it('says the service is a draft, takes no money and names Anthropic for card photos', async () => {
+    const tr = await (await page('/')).text();
+    expect(tr).toContain('class="draft-strip"');
+    expect(tr).toContain('Taslak hizmet');
+    expect(tr).not.toContain('PayPal');
+    expect(tr).toContain('ABD’deki Anthropic');
+    const docs = await (await page('/docs?lang=en')).text();
+    expect(docs).toContain('Draft service');
   });
 
   it('a reload of the bare capture page is served too (CCR-20)', async () => {

@@ -3,6 +3,7 @@
  * Server-rendered on the front page's stylesheet, no script. Turkish by default, English beside
  * it; code, field names and error codes are the same in both, as CONTRACTS.md has them.
  */
+import { DRAFT, DRAFT_TEXT } from './stage';
 import { type Lang, sealSvg } from './landing';
 
 const esc = (s: string) =>
@@ -362,6 +363,7 @@ const { payload } = await jwtVerify(session.attestation, keys, {
 <link rel="stylesheet" href="/site/site.css">
 </head>
 <body class="docs">
+${DRAFT ? `<p class="draft-strip" role="note">${esc(DRAFT_TEXT[lang])}</p>` : ''}
 <header class="top"><div class="wrap bar">
 <a class="brand" href="/?lang=${lang}">${sealSvg('brand-mark')}<span class="brand-name">2earl <span>KYC</span></span></a>
 <div class="actions"><a class="lang" href="/docs?lang=${other}" hreflang="${other}" lang="${other}">${t.other_lang}</a><a class="btn action" href="/console">${t.console}</a></div>
