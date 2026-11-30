@@ -12,8 +12,9 @@ import {
   parseMarkup,
   versionId,
 } from './domain/legal-text';
-import { BUILTIN, LEGACY_VERSIONS, type LegalText } from './legal-builtin';
+import { BUILTIN, BUILTIN_SUPERSEDED, LEGACY_VERSIONS, type LegalText } from './legal-builtin';
 import { config } from './config';
+import { DRAFT, DRAFT_TEXT } from './stage';
 
 export type { LegalText } from './legal-builtin';
 
@@ -73,6 +74,8 @@ export async function textVersion(
   version: string,
 ): Promise<StoredText | null> {
   if (version === BUILTIN[doc].version) return fromBuiltin(BUILTIN[doc]);
+  const old = (BUILTIN_SUPERSEDED[doc] ?? []).find((t) => t.version === version);
+  if (old) return fromBuiltin(old);
   const r = await db
     .prepare("SELECT * FROM legal_texts WHERE doc = ? AND version = ? AND status = 'published'")
     .bind(doc, version)
@@ -95,7 +98,11 @@ export async function history(db: D1Database, doc: LegalDoc) {
   const rows = results.map(fromRow);
   return {
     draft: rows.find((r) => r.status === 'draft') ?? null,
-    versions: [...rows.filter((r) => r.status === 'published'), fromBuiltin(BUILTIN[doc])],
+    versions: [
+      ...rows.filter((r) => r.status === 'published'),
+      fromBuiltin(BUILTIN[doc]),
+      ...(BUILTIN_SUPERSEDED[doc] ?? []).map(fromBuiltin),
+    ],
   };
 }
 
@@ -155,7 +162,11 @@ export async function publish(
     .bind(doc)
     .all<{ version: string }>();
   const day = new Date(now * 1000).toISOString().slice(0, 10);
-  const version = versionId(doc, day, [...results.map((r) => r.version), BUILTIN[doc].version]);
+  const version = versionId(doc, day, [
+    ...results.map((r) => r.version),
+    BUILTIN[doc].version,
+    ...(BUILTIN_SUPERSEDED[doc] ?? []).map((t) => t.version),
+  ]);
   const sha = await digest(draft);
   const reaccept = doc === 'agreement' ? opts.reaccept : 'none';
   await db
@@ -237,7 +248,11 @@ export function textPage(
   const title = f.tr.title || f.en.title || 'Metin';
   return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/legal/legal.css"></head>
-<body><div class="band"></div><main>
+<body><div class="band"></div>${
+    DRAFT
+      ? `<p class="draft-strip" role="note">${esc(DRAFT_TEXT.tr)}<br><span lang="en">${esc(DRAFT_TEXT.en)}</span></p>`
+      : ''
+  }<main>
 <h1>${esc(title)}</h1>
 <p class="meta">Sürüm / Version ${esc(t.version)}${when ? ` · ${esc(when)}` : ''} · Türkçe metin esastır; İngilizcesi bilgi içindir. The Turkish text prevails.</p>
 ${

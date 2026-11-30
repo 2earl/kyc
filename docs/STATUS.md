@@ -148,6 +148,11 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   (public key, JWKS URL, federated workload identity, secret), test or live chosen by the
   customer, step-up before changes, a public API reference at `/docs` and `/openapi.json`.
   Needs 2earl/login#115 deployed first. CONTRACTS.md §25.
+- CCR-28 (owner 2026-11-30: "fix anything illegal on the KYC site, make it clear the service is a
+  draft"; implemented): `src/stage.ts` `DRAFT` puts a draft line on the site, API docs, legal
+  pages, console and capture app; built-in agreement 2026-11-30 and notice-2026-11-30 (draft,
+  no payment, Anthropic in the USA with its retention, no consent-based transfer claim); old
+  built-ins kept word for word (`BUILTIN_SUPERSEDED`). Launch: claude/KYC_REGULATORY_REVIEW.md.
 - CCR-27 (owner 2026-11-29: the same person may be verified many times; implemented): the
   duplicate-person rule is removed. CONTRACTS §35.
 - CCR-26 (owner 2026-11-29: "enhance the configuration part in admin panel, including

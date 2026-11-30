@@ -7,6 +7,7 @@
  * choose (D1), so the page never disagrees with sign-up.
  */
 import { seal } from './brand';
+import { DRAFT } from './stage';
 import { featuresOf } from './domain/billing';
 
 export type Lang = 'tr' | 'en';
@@ -70,13 +71,13 @@ const T = {
       'Dünyanın her ülkesini kapsamaya çalışmıyoruz. Türkiye’de bir kişinin kim olduğunu, belgeleriyle birlikte, açık ve denetlenebilir biçimde göstermeye odaklanıyoruz.',
     why1_t: 'Türkiye için yapıldı',
     why1_d:
-      'T.C. kimlik kartı, e-Devlet belgeleri, Türkçe akış ve KVKK’ya göre kurulmuş veri işleyen sözleşmesi. İngilizce de hazır.',
+      'T.C. kimlik kartı, e-Devlet belgeleri, Türkçe akış ve KVKK esas alınarak yazılmış bir veri işleyen sözleşmesi (henüz hukukçu incelemesinden geçmedi). İngilizce de hazır.',
     why2_t: 'Neyi kanıtladığını söyler',
     why2_d:
       'Her sonuçta güvence seviyesi ve kalıcı gerekçe kodları var. Yapılmayan bir kontrol de sessizce geçilmez; sonuçta yazar.',
     why3_t: 'Kanıtı korur, gerekeni siler',
     why3_d:
-      'Görüntüler AB’de şifreli durur, yüz şablonu hiçbir yerde saklanmaz, süre dolunca ya da siz istediğinizde silinir.',
+      'Görüntüler AB’de şifreli durur, yüz şablonu hiçbir yerde saklanmaz, süre dolunca ya da siz istediğinizde silinir. Kart fotoğrafları okunmak için ABD’deki Anthropic’e gider.',
     how_title: 'Nasıl çalışır',
     how1_t: 'Bağlantı oluşturun',
     how1_d:
@@ -119,7 +120,7 @@ const T = {
       'Kimlik verisi bir şirketin taşıdığı en ağır sorumluluklardan biri. Bu yüzden kanıtı az tutuyor, şifreliyor ve süresi gelince siliyoruz.',
     sec1_t: 'AB’de şifreli',
     sec1_d:
-      'Görüntüler AB yetki alanındaki depolamada, AES-256-GCM ile ve her oturum için ayrı anahtarla şifrelenir.',
+      'Görüntüler AB yetki alanındaki depolamada, AES-256-GCM ile ve her oturum için ayrı anahtarla şifrelenir. Kimlik kartının fotoğrafları okunmak için ABD’deki Anthropic’e gönderilir; Anthropic bunları en çok 30 gün saklayabilir.',
     sec2_t: 'Yüz şablonu yok',
     sec2_d: 'Yüz karşılaştırması anlık yapılır; biyometrik şablon hiçbir yerde saklanmaz.',
     sec3_t: 'Saklama sizin elinizde',
@@ -164,14 +165,16 @@ const T = {
     ent2: 'Yönetilen inceleme ve hizmet seviyesi',
     ent3: 'Sözleşmeli fiyat, fatura ile ödeme',
     ent_cta: 'Bize yazın',
-    paypal: 'Ödemeler PayPal ile alınır.',
+    paypal: 'Hizmet taslak aşamasında: şu an ücret alınmaz, fiyatlar yayına giriş için plandır.',
+    draft:
+      'Taslak hizmet: 2earl KYC henüz yayında değildir ve yalnız deneme içindir. Ücret alınmaz; gerçek müşterilerinizin kimliğini doğrulamak ya da yasal bir yükümlülüğü yerine getirmek için kullanmayın.',
     faq_title: 'Sık sorulanlar',
     q1: 'Bankaların uzaktan müşteri edinimi için kullanılabilir mi?',
     a1: 'Hayır, tek başına değil. BDDK’nın uzaktan kimlik tespiti düzenlemesi, eğitimli bir müşteri temsilcisiyle görüntülü görüşme ister. 2earl KYC temsilcisiz çalışır; görüşme öncesi ön kontrol ve belge toplama için kullanılabilir.',
     q2: 'Kişinin bir uygulama indirmesi gerekir mi?',
     a2: 'Hayır. Bağlantı telefonun tarayıcısında açılır; kamera izni yeterlidir.',
     q3: 'Veriler nerede ve ne kadar saklanır?',
-    a3: 'Görüntüler AB yetki alanında şifreli durur. Varsayılan saklama, karardan sonra 30 gündür; iş akışı başına 7 güne indirebilir ya da karar anında sildirebilirsiniz. Karar ve gerekçe kodları sözleşmede yazan süre boyunca kalır.',
+    a3: 'Görüntüler AB yetki alanında şifreli durur; kimlik kartı fotoğrafları okunmak için ABD’deki Anthropic’e gönderilir ve orada en çok 30 gün kalabilir. Varsayılan saklama, karardan sonra 30 gündür; iş akışı başına 7 güne indirebilir ya da karar anında sildirebilirsiniz. Karar ve gerekçe kodları sözleşmede yazan süre boyunca kalır.',
     q4: 'Kimlik kartının gerçek olduğunu doğruluyor musunuz?',
     a4: 'Bugün kartın çipini okumuyoruz; bu yüzden sonuçta “orijinallik kontrolü yapılmadı” yazar. Kart verisinin tutarlılığını, canlılığı ve yüz eşleşmesini kontrol ediyor, şüpheli olanı bir kişiye gösteriyoruz. Çip okuma planlı.',
     q5: 'İncelemeyi kendi ekibimiz yapabilir mi?',
@@ -229,13 +232,13 @@ const T = {
       'We don’t try to cover every country in the world. We focus on showing who a person in Türkiye is, with their documents, clearly and in a way you can audit.',
     why1_t: 'Made for Türkiye',
     why1_d:
-      'The Turkish ID card, e-Devlet documents, a Turkish flow and a processing agreement built around KVKK. English is ready too.',
+      'The Turkish ID card, e-Devlet documents, a Turkish flow and a processing agreement written around KVKK (not yet reviewed by a lawyer). English is ready too.',
     why2_t: 'Says what it proved',
     why2_d:
       'Every result carries an assurance level and stable reason codes. A check that wasn’t done is never skipped quietly; the result says so.',
     why3_t: 'Keeps the evidence safe, deletes what it should',
     why3_d:
-      'Images stay encrypted in the EU, no face template is kept anywhere, and they are deleted when their time is up or when you ask.',
+      'Images stay encrypted in the EU, no face template is kept anywhere, and they are deleted when their time is up or when you ask. Card photos go to Anthropic in the USA to be read.',
     how_title: 'How it works',
     how1_t: 'Create a link',
     how1_d: 'From the dashboard or with one API call. Send it by text, email or from your own app.',
@@ -277,7 +280,7 @@ const T = {
       'Identity data is one of the heaviest responsibilities a company carries. So we keep little evidence, encrypt it, and delete it when its time comes.',
     sec1_t: 'Encrypted in the EU',
     sec1_d:
-      'Images are stored in EU-jurisdiction storage, encrypted with AES-256-GCM and a separate key per session.',
+      'Images are stored in EU-jurisdiction storage, encrypted with AES-256-GCM and a separate key per session. ID card photos are sent to Anthropic in the USA to be read; Anthropic may keep them for up to 30 days.',
     sec2_t: 'No face template',
     sec2_d: 'Faces are compared on the spot; no biometric template is kept anywhere.',
     sec3_t: 'Retention is yours',
@@ -321,14 +324,16 @@ const T = {
     ent2: 'Managed review and a service level',
     ent3: 'Contract pricing, paid by invoice',
     ent_cta: 'Write to us',
-    paypal: 'Payments are taken by PayPal.',
+    paypal: 'The service is a draft: no fees are charged now; the prices are planned for launch.',
+    draft:
+      'Draft service: 2earl KYC is not launched yet and is for trying out only. No fees are charged; do not use it to verify your real customers or to meet a legal obligation.',
     faq_title: 'Questions',
     q1: 'Can banks use it for remote customer onboarding?',
     a1: 'Not on its own. BDDK’s remote identification rule requires a video call with a trained customer representative. 2earl KYC works without an agent; it can do the checks and collect documents before that call.',
     q2: 'Does the person need to install an app?',
     a2: 'No. The link opens in the phone’s browser; camera permission is enough.',
     q3: 'Where is data kept, and for how long?',
-    a3: 'Images stay encrypted in the EU. By default they are kept for 30 days after the decision; per workflow you can make it 7 days or delete them at the decision. The decision and reason codes stay for as long as the agreement says.',
+    a3: 'Images stay encrypted in the EU; ID card photos are sent to Anthropic in the USA to be read and may stay there for up to 30 days. By default they are kept for 30 days after the decision; per workflow you can make it 7 days or delete them at the decision. The decision and reason codes stay for as long as the agreement says.',
     q4: 'Do you verify that the ID card is genuine?',
     a4: 'We don’t read the card’s chip today, so the result says “authenticity not checked”. We check that the card data is consistent, liveness and the face match, and show anything doubtful to a person. Chip reading is planned.',
     q5: 'Can our own team do the reviews?',
@@ -484,6 +489,7 @@ export function landingHtml(d: LandingData): string {
 </head>
 <body>
 <a class="skip" href="#main">${s('skip')}</a>
+${DRAFT ? `<p class="draft-strip" role="note">${s('draft')}</p>` : ''}
 <header class="top">
 <div class="wrap bar">
 <a class="brand" href="/?lang=${lang}">${sealSvg('brand-mark')}<span class="brand-name">2earl <span>KYC</span></span></a>

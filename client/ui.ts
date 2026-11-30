@@ -32,6 +32,7 @@ import {
 } from 'lucide';
 import type { ChallengeType, ReasonCode } from '../src/contracts';
 import { seal } from '../src/brand';
+import { DRAFT } from '../src/stage';
 import type { Bytes, HandoffStatus } from './api';
 import type { HandoffUi } from './handoff';
 import {
@@ -539,6 +540,7 @@ export class DomUi implements Ui, HandoffUi {
             t.welcomeTitle,
             this.tenant ? fill(t.requestedBy, { tenant: this.tenant }) : t.requestedByNone,
           ),
+          DRAFT ? this.draftNote(t.draftService) : null,
           h(
             'div',
             { class: 'card' },

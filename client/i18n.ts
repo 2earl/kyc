@@ -64,6 +64,7 @@ const tr = {
   readyFace: 'Gözlük, şapka veya maske varsa çıkarın.',
   privacyTitle: 'Kişisel verileriniz',
   noticeDraft: 'TASLAK: Aydınlatma metni (KVKK m.10) hukuk danışmanı tarafından yazılacaktır.',
+  draftService: 'Taslak hizmet: bu doğrulama deneme amaçlıdır; hizmet henüz yayında değildir.',
   consent:
     'Yüzümün ve kimlik kartımın görüntülerinin, kimlik doğrulama amacıyla işlenmesine açık rıza veriyorum. Kimlik kartımın fotoğraflarının, okunması için yurt dışındaki bir hizmet sağlayıcıya (Anthropic) aktarılmasına da açık rıza veriyorum.',
   consentFace: 'Yüzümün görüntülerinin, kimlik doğrulama amacıyla işlenmesine açık rıza veriyorum.',
@@ -320,6 +321,7 @@ const en: Strings = {
   readyFace: 'Take off glasses, hat or mask.',
   privacyTitle: 'Your personal data',
   noticeDraft: 'DRAFT: The privacy notice (KVKK art. 10) is to be written by counsel.',
+  draftService: 'Draft service: this verification is a trial; the service is not launched yet.',
   consent:
     'I explicitly consent to the processing of images of my face and ID card for identity verification, including the transfer of my ID card photos to a service provider abroad (Anthropic) to read them.',
   consentFace:

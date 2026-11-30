@@ -179,10 +179,57 @@ export function en(op: string, support: string): Section[] {
   ];
 }
 
+/** Replace paragraphs of numbered sections: `{ index: paragraphs }` (0-based section index). */
+function revise(base: Section[], changes: Record<number, (ps: string[]) => string[]>): Section[] {
+  return base.map(([title, ps], i) => [title, changes[i] ? changes[i](ps) : ps]);
+}
+
+/**
+ * Version 2026-11-30 (draft service): says the service is a draft, takes no payment while it is,
+ * and names Anthropic as the card reader abroad next to Cloudflare. Everything else is 2026-11-28
+ * word for word.
+ */
+export function trDraft(op: string, support: string): Section[] {
+  return revise(tr(op, support), {
+    1: (ps) => [
+      'Hizmet taslak aşamasındadır: henüz ticari olarak yayında değildir, yalnız deneme içindir ve hiçbir hizmet seviyesi taahhüdü içermez. Müşteri bu aşamada hizmeti gerçek Kişilerin kimliğini doğrulamak ya da yasal bir yükümlülüğü yerine getirmek için kullanmaz.',
+      ...ps,
+    ],
+    2: (ps) => [
+      ...ps.slice(0, 1),
+      'Hizmet taslak aşamasındayken ücret alınmaz ve ödeme yapılmaz. Ücretli planlar, hizmet yayına girdiğinde İşletmecinin bildireceği ödeme yöntemleriyle ödenir. Vadesinde ödenmeyen ücret için İşletmeci, yazılı bildirimden 14 gün sonra hizmeti askıya alabilir.',
+      ...ps.slice(2),
+    ],
+    7: (ps) => [
+      'Hizmet, Cloudflare, Inc. altyapısında çalışır; veriler Avrupa Birliği içindeki veri merkezlerinde saklanır, istekler Kişiye yakın Cloudflare konumlarında işlenir. Doğrulama kimlik kartı içeriyorsa kartın görüntüleri, okunmaları için Anthropic PBC’ye (ABD) gönderilir; Anthropic bu görüntüleri kendi kurallarına göre en çok 30 gün, kötüye kullanım şüphesiyle işaretlenenleri daha uzun saklayabilir. Bunlar KVKK m. 9 kapsamında yurt dışına aktarımdır; İşletmeci her iki alt işleyenle Kurulun ilan ettiği standart sözleşmeyi yapar ve Kurula bildirir. Hizmet taslak aşamasındayken bu sözleşmeler henüz yapılmamıştır. Müşteri bu aktarımları Kişilere yaptığı aydınlatmada belirtir.',
+      ...ps.slice(1),
+    ],
+  });
+}
+
+export function enDraft(op: string, support: string): Section[] {
+  return revise(en(op, support), {
+    1: (ps) => [
+      'The service is a draft: it is not commercially launched, it is for trying out only, and it carries no service-level commitment. While it is a draft the Customer does not use it to verify real Persons or to meet a legal obligation.',
+      ...ps,
+    ],
+    2: (ps) => [
+      ...ps.slice(0, 1),
+      'While the service is a draft no fees are charged and no payment is made. Paid plans are paid, once the service is launched, by the payment methods the Operator announces. For a fee not paid when due the Operator may suspend the service 14 days after written notice.',
+      ...ps.slice(2),
+    ],
+    7: (ps) => [
+      'The service runs on the infrastructure of Cloudflare, Inc.; data is stored in data centres in the European Union and requests are processed at Cloudflare locations near the Person. If a verification includes the ID card, its images are sent to Anthropic PBC (USA) to be read; under its own rules Anthropic may keep them for up to 30 days, and longer when flagged for suspected misuse. These are transfers abroad under KVKK art. 9; the Operator concludes the Board’s standard contract with both sub-processors and notifies the Board. While the service is a draft these contracts have not been concluded yet. The Customer mentions these transfers in its notice to Persons.',
+      ...ps.slice(1),
+    ],
+  });
+}
+
 export const LEGAL_CSS = `body{margin:0;background:#f7f7f8;color:#1c1b1f;font:16px/1.6 system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
 .band{height:6px;background:linear-gradient(90deg,#ed1c24 0 25%,#f15a24 25% 50%,#f7931e 50% 75%,#fbb03b 75%)}
 main{max-width:760px;margin:0 auto;padding:32px 20px 64px}
 h1{font-size:28px;line-height:1.25;margin:0 0 8px}h2{font-size:18px;margin:28px 0 8px}
 .meta{color:#5c5a60;font-size:14px}.lang{border-top:1px solid #e2e1e5;margin-top:40px;padding-top:8px}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;font-size:14px}dt{color:#5c5a60}
-a{color:#b23a0c}@media (prefers-color-scheme:dark){body{background:#151417;color:#ece9ee}.meta,dt{color:#b0acb5}a{color:#ff9a6b}}`;
+a{color:#b23a0c}.draft-strip{margin:0;padding:10px 16px;background:#fff4dc;color:#4a3200;border-bottom:1px solid #f2c46b;font-size:14px;line-height:1.45;text-align:center}
+@media (prefers-color-scheme:dark){body{background:#151417;color:#ece9ee}.meta,dt{color:#b0acb5}a{color:#ff9a6b}.draft-strip{background:#3a2a05;color:#ffe2a8;border-bottom-color:#6b4d10}}`;

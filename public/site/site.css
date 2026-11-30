@@ -982,3 +982,22 @@ details p {
   font-family: var(--mono);
   font-size: 0.9em;
 }
+
+/* Draft service (src/stage.ts): one line above everything, on every server-rendered page. */
+.draft-strip {
+  margin: 0;
+  padding: 0.6rem 1rem;
+  background: #fff4dc;
+  color: #4a3200;
+  border-bottom: 1px solid #f2c46b;
+  font-size: 0.9rem;
+  line-height: 1.45;
+  text-align: center;
+}
+@media (prefers-color-scheme: dark) {
+  .draft-strip {
+    background: #3a2a05;
+    color: #ffe2a8;
+    border-bottom-color: #6b4d10;
+  }
+}

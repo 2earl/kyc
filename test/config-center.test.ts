@@ -10,7 +10,9 @@ import {
   versionId,
 } from '../src/domain/legal-text';
 import { DEFAULT_POLICY, applyFloor, flooredAge } from '../src/domain/policy';
-import { BUILTIN } from '../src/legal-builtin';
+import { BUILTIN, BUILTIN_SUPERSEDED } from '../src/legal-builtin';
+import { history, textVersion } from '../src/legal-store';
+import { DRAFT } from '../src/stage';
 import { NO_FLOOR, config } from '../src/config';
 import { CONSENT_V, HOST, NOTICE_V, j, newSession, Browser } from './flow';
 import { memberSession, seedStaff } from './helpers';
@@ -110,11 +112,39 @@ describe('legal text markup (CCR-26)', () => {
     ]);
   });
 
-  it('the built-in agreement is the 2026-11-28 text, word for word', () => {
-    const blocks = parseMarkup(BUILTIN.agreement.body_tr);
+  it('the superseded built-in agreement is the 2026-11-28 text, word for word', () => {
+    const old = BUILTIN_SUPERSEDED.agreement?.[0];
+    expect(old?.version).toBe('2026-11-28');
+    const blocks = parseMarkup(old?.body_tr ?? '');
     expect(blocks[0]).toEqual({ t: 'h', text: '1. Taraflar ve konu' });
-    expect(BUILTIN.agreement.version).toBe('2026-11-28');
-    expect(BUILTIN.agreement.body_tr).toContain('standart 30 gün, kısa 7 gün');
+    expect(old?.body_tr).toContain('standart 30 gün, kısa 7 gün');
+    expect(old?.body_tr).toContain('Ödeme PayPal ile ya da havale/EFT ile yapılır');
+  });
+
+  it('the draft service: the built-in agreement and notice say draft and name Anthropic', () => {
+    expect(DRAFT).toBe(true);
+    expect(BUILTIN.agreement.version).toBe('2026-11-30');
+    for (const t of [BUILTIN.agreement, BUILTIN.privacy_notice]) {
+      expect(t.body_tr).toContain('taslak aşamasında');
+      expect(t.body_en).toContain('draft');
+      expect(t.body_en).toMatch(/USA/);
+      expect(t.body_en).toContain('30 days');
+    }
+    expect(BUILTIN.agreement.body_tr).toContain('Anthropic PBC’ye (ABD)');
+    expect(BUILTIN.agreement.body_tr).not.toContain('PayPal');
+    // The 2026-11-29 notice said the reader keeps nothing and that consent carries the transfer.
+    expect(BUILTIN.privacy_notice.body_tr).not.toContain('görüntüleri saklamaz');
+    expect(BUILTIN.privacy_notice.body_en).not.toContain('rests on your explicit consent');
+    expect(BUILTIN_SUPERSEDED.privacy_notice?.[0]?.version).toBe('notice-2026-11-29');
+  });
+
+  it('a consent recorded under a superseded built-in notice still resolves to its text', async () => {
+    const t = await textVersion(env.DB, 'privacy_notice', 'notice-2026-11-29');
+    expect(t?.body_en).toContain('that provider does not keep the images');
+    const h = await history(env.DB, 'agreement');
+    expect(h.versions.map((v) => v.version)).toEqual(
+      expect.arrayContaining(['2026-11-30', '2026-11-28']),
+    );
   });
 });
 
