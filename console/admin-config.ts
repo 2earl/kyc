@@ -383,12 +383,8 @@ export async function configPage(ctx: Ctx): Promise<Node[]> {
         ctx,
         ['capture'],
         [
-          h(
-            'div',
-            { class: 'grid-2' },
-            field(t('cf_handoff'), handoff, t('cf_handoff_hint')),
-            field(t('cf_target'), target, t('cf_target_hint')),
-          ),
+          field(t('cf_handoff'), handoff, t('cf_handoff_hint')),
+          field(t('cf_target'), target, t('cf_target_hint')),
           field(t('cf_app_link'), appLink, t('cf_app_link_hint')),
           auto.el,
           h('p', { class: 'field-hint' }, t('cf_auto_capture_hint')),

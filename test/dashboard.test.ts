@@ -252,4 +252,47 @@ describe('customer dashboard API (WP-55)', () => {
     ).json()) as { data: { role: string }[] };
     expect(r.data.map((m) => m.role).sort()).toEqual(['owner', 'reviewer']);
   });
+
+  it('rejected second retry does not lock out the reviewer', async () => {
+    const t = await seedTenant();
+    const s = await seedReviewSession(t);
+    const rev1 = await member(t.tenant, 'reviewer');
+    const rev2 = await member(t.tenant, 'reviewer');
+    const post = (m: { cookie: string; csrf: string }, body: Record<string, string>) =>
+      call(`/console/v1/t/${t.tenant}/reviews/${s.id}/decision`, {
+        method: 'POST',
+        headers: {
+          cookie: m.cookie,
+          origin: HOST,
+          'x-csrf-token': m.csrf,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify(body),
+      });
+
+    // First retry reopens the session and resets prior claims/cannot state.
+    const r1 = await post(rev1, { outcome: 'retry' });
+    expect(r1.status).toBe(200);
+    expect(await r1.json()).toEqual({ status: 'retry_requested' });
+
+    // Move back into review as if the second attempt also went to review.
+    const stub = env.SESSION.get(env.SESSION.idFromName(s.id));
+    const now = Math.floor(Date.now() / 1000);
+    await stub.transition('document', now);
+    await stub.transition('processing', now);
+    await stub.transition('review', now);
+    const sum = await stub.summary();
+    expect(sum?.cannot).toBe(false);
+    expect(sum?.claims).toEqual({ same_face_min: null, spoof_max: null });
+
+    // Second retry is refused (409 already_retried) without locking out rev2.
+    const r2 = await post(rev2, { outcome: 'retry' });
+    expect(r2.status).toBe(409);
+    expect(await codeOf(r2)).toBe('already_retried');
+
+    // rev2 can still record a final decision.
+    const r3 = await post(rev2, { outcome: 'declined', reason: 'REVIEWER_DECLINED' });
+    expect(r3.status).toBe(200);
+    expect(await r3.json()).toMatchObject({ status: 'decided', decision: 'declined' });
+  });
 });

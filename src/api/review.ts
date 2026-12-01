@@ -147,6 +147,10 @@ review.post('/:id/decision', async (c) => {
     .bind(tenantId, id, userId)
     .first();
   if (already) return problem(c, 409, 'already_reviewed');
+  if (outcome === 'retry') {
+    const r = await sessionStub(c.env, id).reopen(now);
+    if (!r.ok) return problem(c, r.status, r.code);
+  }
   const ring = Keyring.parse(c.env.MASTER_KEY);
   const revId = newId('rev', systemClock, systemRandom);
   await c.env.DB.prepare(
@@ -193,11 +197,7 @@ review.post('/:id/decision', async (c) => {
     if ((n?.n ?? 0) < 2) return c.json({ status: 'awaiting_second_reviewer' });
   }
 
-  if (outcome === 'retry') {
-    const r = await sessionStub(c.env, id).reopen(now);
-    if (!r.ok) return problem(c, r.status, r.code);
-    return c.json({ status: 'retry_requested' });
-  }
+  if (outcome === 'retry') return c.json({ status: 'retry_requested' });
   await putCheck(
     c.env.DB,
     tenantId,

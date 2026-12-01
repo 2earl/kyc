@@ -21,7 +21,7 @@ import { type Api, ApiProblem, type Me } from './api';
 import { devBanner, money, planPicker, type PublicInfo } from './onboarding';
 import { keysPart } from './developers';
 import { h } from './dom';
-import { type T, checkLabel } from './i18n';
+import { type T, checkLabel, evidenceLabel, reasonsLabel, statusLabel } from './i18n';
 import {
   AUTO_CONFIRMATION,
   DECLINE_REASONS,
@@ -512,12 +512,12 @@ async function reviewsTab(ctx: DashCtx, base: string, id: string | undefined): P
         h(
           'figure',
           { class: 'evidence' },
-          h('img', { src: u, alt: e.kind }),
-          h('figcaption', {}, t(`ev_${e.kind}`) === `ev_${e.kind}` ? e.kind : t(`ev_${e.kind}`)),
+          h('img', { src: u, alt: evidenceLabel(t, e.kind) }),
+          h('figcaption', {}, evidenceLabel(t, e.kind)),
         ),
       );
     } catch {
-      images.append(h('p', { class: 'muted' }, `${e.kind}: –`));
+      images.append(h('p', { class: 'muted' }, `${evidenceLabel(t, e.kind)}: –`));
     }
   }
   if (d.evidence.length === 0) images.append(h('p', { class: 'muted' }, t('d_no_images')));
@@ -577,8 +577,8 @@ async function reviewsTab(ctx: DashCtx, base: string, id: string | undefined): P
             [{ label: t('checks') }, { label: t('d_state') }, { label: t('reason') }],
             d.session.checks.map((c) => [
               checkLabel(t, c.kind),
-              badge(c.status, tone(c.status)),
-              c.reasons.join(', ') || '–',
+              badge(statusLabel(t, c.status), tone(c.status)),
+              reasonsLabel(t, c.reasons),
             ]),
             h('p', { class: 'muted pad' }, '–'),
           ),
@@ -968,7 +968,10 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
         h(
           'div',
           { class: 'tags' },
-          badge(w.status, w.status === 'active' ? 'success' : 'neutral'),
+          badge(
+            w.status === 'active' ? t('a_active') : t('dv_disabled'),
+            w.status === 'active' ? 'success' : 'neutral',
+          ),
           w.previous_secret_until ? badge(t('d_rotating'), 'warning', false) : null,
         ),
         menu(t('d_actions'), [
