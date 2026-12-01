@@ -131,6 +131,10 @@ await a.waitForFunction(() =>
 );
 step(`published: ${await a.locator('.versions .version strong').first().textContent()}`);
 await shot(a, '01f-admin-legal-editor');
+await a.goto(`${BASE}/admin#/launch`);
+await a.waitForSelector('.initiation-summary');
+step(`initiation steps: ${await a.locator('.initiation-step').count()} steps`);
+await shot(a, '01g-admin-initiation');
 // Let the toasts go, so the next step reads its own.
 await a.waitForFunction(() => document.querySelectorAll('.toast').length === 0, null, {
   timeout: 15000,

@@ -8,6 +8,7 @@ import { docsHtml, openApi } from './docs';
 import { LEGAL_CSS } from './legal';
 import { isLegalDoc } from './domain/legal-text';
 import { currentText, placeholderValues, textPage, textVersion } from './legal-store';
+import { isDraft } from './stage-server';
 
 /**
  * The capture page and its static files. The link in /s/:link is a secret, so the page is never
@@ -69,7 +70,10 @@ async function capturePage(
   const res = await c.env.ASSETS.fetch(new URL('/capture/index.html', c.req.url));
   if (!res.ok) throw new ApiError(503, 'capture_unavailable');
   // The desktop hand-off (CCR-19): only the camera link has one; documents upload fine anywhere.
-  const cfg = camera ? await config(c.env.DB, 'capture') : null;
+  const [cfg, draft] = await Promise.all([
+    camera ? config(c.env.DB, 'capture') : Promise.resolve(null),
+    isDraft(c.env.DB),
+  ]);
   const handoff = cfg
     ? JSON.stringify({ mode: cfg.handoff, target: cfg.handoff_target, app_link: cfg.app_link })
     : '';
@@ -81,6 +85,10 @@ async function capturePage(
     .replace(
       '<meta name="capture-handoff" content="" />',
       `<meta name="capture-handoff" content="${attr(handoff)}" />`,
+    )
+    .replace(
+      '<meta name="service-stage" content="" />',
+      `<meta name="service-stage" content="${draft ? 'draft' : 'live'}" />`,
     );
   return new Response(html, {
     headers: {
@@ -130,9 +138,16 @@ pages.get('/models/:name', async (c) => {
 });
 
 async function consoleIndex(c: { env: Env; req: { url: string } }) {
-  const res = await c.env.ASSETS.fetch(new URL('/console-app/index.html', c.req.url));
+  const [res, draft] = await Promise.all([
+    c.env.ASSETS.fetch(new URL('/console-app/index.html', c.req.url)),
+    isDraft(c.env.DB),
+  ]);
   if (!res.ok) throw new ApiError(503, 'console_unavailable');
-  return new Response(res.body, {
+  const html = (await res.text()).replace(
+    '<meta name="service-stage" content="" />',
+    `<meta name="service-stage" content="${draft ? 'draft' : 'live'}" />`,
+  );
+  return new Response(html, {
     headers: {
       'content-type': 'text/html; charset=utf-8',
       'content-security-policy': CONSOLE_CSP,
@@ -157,7 +172,7 @@ const LANDING_CSP =
   "default-src 'none'; style-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 pages.get('/', async (c) => {
   const lang = pickLang(c.req.query('lang'), c.req.header('accept-language') ?? null);
-  const [plans, support, op] = await Promise.all([
+  const [plans, support, op, draft] = await Promise.all([
     c.env.DB.prepare(
       `SELECT name, currency, monthly_fee_minor, included_sessions, prices, features FROM plans
        WHERE status = 'active' AND public = 1
@@ -165,6 +180,7 @@ pages.get('/', async (c) => {
     ).all<LandingPlan>(),
     supportContact(c.env.DB),
     setting(c.env.DB, 'legal_entity'),
+    isDraft(c.env.DB),
   ]);
   const name = op?.value.name;
   return new Response(
@@ -173,6 +189,7 @@ pages.get('/', async (c) => {
       plans: plans.results,
       support,
       operator: typeof name === 'string' && name.trim() !== '' ? name : null,
+      draft,
     }),
     {
       headers: {
@@ -186,9 +203,10 @@ pages.get('/', async (c) => {
   );
 });
 // The API reference (CCR-16): public, no script; and its OpenAPI twin.
-pages.get('/docs', (c) => {
+pages.get('/docs', async (c) => {
   const lang = pickLang(c.req.query('lang'), c.req.header('accept-language') ?? null);
-  return new Response(docsHtml(lang, c.env.ORIGIN, c.env.LOGIN_ORIGIN, c.env.RESOURCE), {
+  const draft = await isDraft(c.env.DB);
+  return new Response(docsHtml(lang, c.env.ORIGIN, c.env.LOGIN_ORIGIN, c.env.RESOURCE, draft), {
     headers: {
       'content-type': 'text/html; charset=utf-8',
       'content-language': lang,
@@ -232,7 +250,8 @@ async function legalPage(c: Ctx, doc: string, version: string | null) {
   if (!isLegalDoc(d)) throw new ApiError(404, 'not_found');
   const text = version ? await textVersion(c.env.DB, d, version) : await currentText(c.env.DB, d);
   if (!text) throw new ApiError(404, 'not_found');
-  const html = textPage(text, await placeholderValues(c.env.DB, null));
+  const [values, draft] = await Promise.all([placeholderValues(c.env.DB, null), isDraft(c.env.DB)]);
+  const html = textPage(text, values, draft);
   return new Response(html, {
     headers: {
       'content-type': 'text/html; charset=utf-8',

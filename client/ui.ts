@@ -33,6 +33,13 @@ import {
 import type { ChallengeType, ReasonCode } from '../src/contracts';
 import { seal } from '../src/brand';
 import { DRAFT } from '../src/stage';
+
+const isServiceDraft = (): boolean => {
+  const m = document.querySelector('meta[name="service-stage"]')?.getAttribute('content');
+  if (m === 'live') return false;
+  if (m === 'draft') return true;
+  return DRAFT;
+};
 import type { Bytes, HandoffStatus } from './api';
 import type { HandoffUi } from './handoff';
 import {
@@ -540,7 +547,7 @@ export class DomUi implements Ui, HandoffUi {
             t.welcomeTitle,
             this.tenant ? fill(t.requestedBy, { tenant: this.tenant }) : t.requestedByNone,
           ),
-          DRAFT ? this.draftNote(t.draftService) : null,
+          isServiceDraft() ? this.draftNote(t.draftService) : null,
           h(
             'div',
             { class: 'card' },

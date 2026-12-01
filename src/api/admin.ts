@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { adminLegal } from './admin-legal';
+import { initiation } from './initiation';
 import { enrolByStaff, enrolments } from '../enrolment';
 import { systemClock, systemRandom } from '../adapters/system';
 import { appendAudit, safeId, safeKey, safeLabel } from '../audit';
@@ -36,6 +37,7 @@ import { ApiError, type AppEnv, isObject, problem, readJson } from '../http';
 /** The operator's administration API (docs/ADMIN.md). Staff only; no evidence or identity here. */
 export const admin = new Hono<AppEnv>();
 admin.route('/legal', adminLegal);
+admin.route('/initiation', initiation);
 const PLATFORM = 'platform';
 const text = (v: unknown, field: string, max: number, required = false): string | null => {
   if (v === undefined || v === null || v === '') {

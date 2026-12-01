@@ -26,6 +26,7 @@ export interface LandingData {
   plans: LandingPlan[];
   support: { email: string; hours: string };
   operator: string | null;
+  draft?: boolean;
 }
 
 const T = {
@@ -489,7 +490,7 @@ export function landingHtml(d: LandingData): string {
 </head>
 <body>
 <a class="skip" href="#main">${s('skip')}</a>
-${DRAFT ? `<p class="draft-strip" role="note">${s('draft')}</p>` : ''}
+${(d.draft ?? DRAFT) ? `<p class="draft-strip" role="note">${s('draft')}</p>` : ''}
 <header class="top">
 <div class="wrap bar">
 <a class="brand" href="/?lang=${lang}">${sealSvg('brand-mark')}<span class="brand-name">2earl <span>KYC</span></span></a>
