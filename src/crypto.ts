@@ -142,6 +142,40 @@ export class Keyring {
     return dec.decode(pt);
   }
 
+  /** Encrypts binary bytes as version(1) | iv(12) | ciphertext+tag under tenant+purpose AAD. */
+  async sealBytes(tenantId: string, purpose: string, body: Uint8Array): Promise<Uint8Array> {
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const key = await this.aes(tenantId, purpose);
+    const ct = new Uint8Array(
+      await crypto.subtle.encrypt(
+        { name: 'AES-GCM', iv, additionalData: enc.encode(`${tenantId}|${purpose}`) },
+        key,
+        body,
+      ),
+    );
+    const out = new Uint8Array(1 + 12 + ct.length);
+    out[0] = this.current;
+    out.set(iv, 1);
+    out.set(ct, 13);
+    return out;
+  }
+
+  async unsealBytes(tenantId: string, purpose: string, packed: Uint8Array): Promise<Uint8Array> {
+    if (packed.length < 1 + 12 + 16) throw new Error('not a sealed blob');
+    const version = packed[0] ?? 0;
+    const key = await this.aes(tenantId, purpose, version);
+    const pt = await crypto.subtle.decrypt(
+      {
+        name: 'AES-GCM',
+        iv: packed.slice(1, 13),
+        additionalData: enc.encode(`${tenantId}|${purpose}`),
+      },
+      key,
+      packed.slice(13),
+    );
+    return new Uint8Array(pt);
+  }
+
   /** A fresh data key for one session, returned wrapped (storable) and raw (usable now). */
   async newSessionKey(tenantId: string, sessionId: string) {
     const raw = crypto.getRandomValues(new Uint8Array(32));

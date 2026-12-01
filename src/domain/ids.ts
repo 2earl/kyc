@@ -19,6 +19,8 @@ export const ID_PREFIXES = [
   // CCR-13: invitations and checkouts.
   'inv',
   'cko',
+  // Admin initiation compliance documents.
+  'ini',
 ] as const;
 export type IdPrefix = (typeof ID_PREFIXES)[number];
 export type Id<P extends IdPrefix = IdPrefix> = `${P}_${string}`;

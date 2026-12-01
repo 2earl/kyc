@@ -13,3 +13,10 @@ export const DRAFT_TEXT = {
   tr: 'Taslak hizmet: 2earl KYC henüz yayında değildir ve yalnız deneme içindir. Ücret alınmaz; gerçek müşterilerinizin kimliğini doğrulamak ya da yasal bir yükümlülüğü yerine getirmek için kullanmayın.',
   en: 'Draft service: 2earl KYC is not launched yet and is for trying out only. No fees are charged; do not use it to verify your real customers or to meet a legal obligation.',
 } as const;
+
+export interface LaunchState {
+  status: 'draft' | 'live';
+  published_at: string | null;
+  published_by: string | null;
+  note: string | null;
+}

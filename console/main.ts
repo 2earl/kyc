@@ -12,6 +12,7 @@ import {
   Menu,
   Package,
   Receipt,
+  Rocket,
   ScanFace,
   Settings,
   SlidersHorizontal,
@@ -89,6 +90,7 @@ const SECTION_ICON: Record<string, IconNode> = {
   developers: Webhook,
   team: Users,
   plan: Receipt,
+  launch: Rocket,
 };
 
 // The person's choice of language wins over the browser's; storage may be unavailable.
@@ -107,7 +109,9 @@ const api = new Api();
 const appEl = document.getElementById('app');
 if (!appEl) throw new Error('no root');
 const app: HTMLElement = appEl;
-if (DRAFT) {
+const stageMeta = document.querySelector('meta[name="service-stage"]')?.getAttribute('content');
+const isDraftStage = stageMeta === 'live' ? false : stageMeta === 'draft' ? true : DRAFT;
+if (isDraftStage) {
   // Outside #app, so no view replaces it (src/stage.ts).
   appEl.before(h('p', { class: 'draft-strip', role: 'note' }, t('draft_service')));
 }

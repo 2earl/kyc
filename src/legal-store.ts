@@ -232,6 +232,7 @@ const esc = (v: string) =>
 export function textPage(
   t: StoredText,
   values: Partial<Record<Placeholder, string | null>>,
+  draft = DRAFT,
 ): string {
   const f = filled(t, values);
   const customer = DOCS[t.doc].audience === 'customer';
@@ -249,7 +250,7 @@ export function textPage(
   return `<!doctype html><html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>${esc(title)}</title><link rel="icon" href="/favicon.svg" type="image/svg+xml"><link rel="stylesheet" href="/legal/legal.css"></head>
 <body><div class="band"></div>${
-    DRAFT
+    draft
       ? `<p class="draft-strip" role="note">${esc(DRAFT_TEXT.tr)}<br><span lang="en">${esc(DRAFT_TEXT.en)}</span></p>`
       : ''
   }<main>

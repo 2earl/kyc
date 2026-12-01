@@ -111,6 +111,7 @@ export function docsHtml(
   origin: string,
   loginOrigin: string,
   resource: string,
+  draft = DRAFT,
 ): string {
   const t = T[lang];
   const token = `${loginOrigin}/oauth/token`;
@@ -363,7 +364,7 @@ const { payload } = await jwtVerify(session.attestation, keys, {
 <link rel="stylesheet" href="/site/site.css">
 </head>
 <body class="docs">
-${DRAFT ? `<p class="draft-strip" role="note">${esc(DRAFT_TEXT[lang])}</p>` : ''}
+${draft ? `<p class="draft-strip" role="note">${esc(DRAFT_TEXT[lang])}</p>` : ''}
 <header class="top"><div class="wrap bar">
 <a class="brand" href="/?lang=${lang}">${sealSvg('brand-mark')}<span class="brand-name">2earl <span>KYC</span></span></a>
 <div class="actions"><a class="lang" href="/docs?lang=${other}" hreflang="${other}" lang="${other}">${t.other_lang}</a><a class="btn action" href="/console">${t.console}</a></div>

@@ -1,5 +1,6 @@
 import { Hono } from 'hono';
 import { admin, setting, supportContact } from './api/admin';
+import { isDraft } from './stage-server';
 import { onboarding } from './api/onboarding';
 import { paypalWebhook } from './api/paypal-webhook';
 import { backoffice } from './api/backoffice';
@@ -30,13 +31,18 @@ app.get('/.well-known/jwks.json', async (c) => {
 });
 app.get('/operator', async (c) => {
   // Public by nature: who runs the service. Only the name and contact, never the tax numbers.
-  const s = await setting(c.env.DB, 'legal_entity');
+  const [s, support, draft] = await Promise.all([
+    setting(c.env.DB, 'legal_entity'),
+    supportContact(c.env.DB),
+    isDraft(c.env.DB),
+  ]);
   return c.json(
     {
       name: s?.value.name ?? null,
       email: s?.value.email ?? null,
       kep: s?.value.kep ?? null,
-      support: await supportContact(c.env.DB),
+      support,
+      draft,
     },
     200,
     { 'cache-control': 'public, max-age=300' },

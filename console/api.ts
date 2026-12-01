@@ -114,4 +114,24 @@ export class Api {
     if (!r.ok) return this.fail(r);
     return URL.createObjectURL(new Blob([await r.arrayBuffer()], { type }));
   }
+
+  async upload<T>(
+    path: string,
+    body: Blob | ArrayBuffer,
+    contentType: string,
+    headers: Record<string, string> = {},
+  ): Promise<T> {
+    const r = await fetch(path, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'x-csrf-token': this.csrf,
+        'content-type': contentType,
+        ...headers,
+      },
+      body,
+    });
+    if (!r.ok) return this.fail(r);
+    return (await r.json()) as T;
+  }
 }

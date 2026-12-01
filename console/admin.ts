@@ -16,6 +16,7 @@ import {
 import { type Api, ApiProblem, type Me } from './api';
 import { configPage } from './admin-config';
 import { legalPage } from './admin-legal';
+import { initiationTab } from './admin-initiation';
 import { h } from './dom';
 import { money as formatMoney } from './onboarding';
 import type { T } from './i18n';
@@ -122,7 +123,7 @@ export function adminTabs(me: Me): string[] {
   if (has(me, 'platform_admin', 'compliance', 'support')) tabs.push('capture');
   if (has(me, 'platform_admin')) tabs.push('staff', 'settings', 'config');
   // Legal texts (CCR-26): compliance reads and checks them; a platform admin publishes.
-  if (has(me, 'platform_admin', 'compliance')) tabs.push('texts');
+  if (has(me, 'platform_admin', 'compliance')) tabs.push('texts', 'launch');
   return tabs;
 }
 
@@ -1420,6 +1421,13 @@ export async function renderAdmin(ctx: AdminCtx): Promise<void> {
                   })
                 : tab === 'capture'
                   ? await captureTab(ctx)
-                  : [];
+                  : tab === 'launch'
+                    ? await initiationTab({
+                        api: ctx.api,
+                        t: ctx.t,
+                        root: ctx.root,
+                        canWrite: has(ctx.me, 'platform_admin'),
+                      })
+                    : [];
   ctx.root.replaceChildren(...body);
 }

@@ -101,7 +101,13 @@ export type AuditAction =
   | 'payment.renewed'
   | 'payment.past_due'
   | 'payment.cancelled'
-  | 'plan.visibility_changed';
+  | 'plan.visibility_changed'
+  | 'initiation.step_updated'
+  | 'initiation.document_uploaded'
+  | 'initiation.document_viewed'
+  | 'initiation.document_deleted'
+  | 'initiation.published'
+  | 'initiation.unpublished';
 
 const GENESIS = '0'.repeat(64);
 
