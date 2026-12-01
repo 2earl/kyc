@@ -982,6 +982,143 @@ details p {
   font-family: var(--mono);
   font-size: 0.9em;
 }
+.endpoint-card {
+  margin: 1.25rem 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  overflow: hidden;
+}
+.endpoint-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--rule);
+}
+.endpoint-path {
+  font-family: var(--mono);
+  font-size: 0.92rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.endpoint-body {
+  padding: 0.85rem 1rem 1rem;
+}
+.endpoint-body > :first-child {
+  margin-top: 0;
+}
+.endpoint-body > :last-child {
+  margin-bottom: 0;
+}
+.method {
+  display: inline-block;
+  padding: 0.18rem 0.5rem;
+  border-radius: 0.35rem;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.method-get {
+  background: #e0f2fe;
+  color: #075985;
+}
+.method-post {
+  background: #dcfce7;
+  color: #166534;
+}
+.method-patch {
+  background: #fef3c7;
+  color: #92400e;
+}
+.method-delete {
+  background: #fee2e2;
+  color: #991b1b;
+}
+.scope-pill {
+  margin-left: auto;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  font-family: var(--mono);
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+.docs-callout {
+  margin: 1.1rem 0;
+  padding: 0.85rem 1rem;
+  border-left: 3px solid var(--accent, #b7892b);
+  border-radius: 0 var(--radius-lg) var(--radius-lg) 0;
+  background: var(--surface);
+  color: var(--fg);
+  font-size: 0.94rem;
+}
+.docs-tabs {
+  margin: 1rem 0;
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.docs-tabs > input[type='radio'] {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.docs-tab-bar {
+  display: flex;
+  gap: 0.25rem;
+  padding: 0.4rem 0.6rem;
+  background: var(--surface);
+  border-bottom: 1px solid var(--rule);
+}
+.docs-tab-bar label {
+  padding: 0.28rem 0.7rem;
+  border-radius: 0.4rem;
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--muted);
+  cursor: pointer;
+}
+.docs-tabs > input:nth-of-type(1):checked ~ .docs-tab-bar label:nth-of-type(1),
+.docs-tabs > input:nth-of-type(2):checked ~ .docs-tab-bar label:nth-of-type(2),
+.docs-tabs > input:nth-of-type(3):checked ~ .docs-tab-bar label:nth-of-type(3) {
+  background: var(--fg);
+  color: var(--bg);
+}
+.docs-tab-panel {
+  display: none;
+}
+.docs-tab-panel .code {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+.docs-tabs > input:nth-of-type(1):checked ~ .docs-tab-panel:nth-of-type(2),
+.docs-tabs > input:nth-of-type(2):checked ~ .docs-tab-panel:nth-of-type(3),
+.docs-tabs > input:nth-of-type(3):checked ~ .docs-tab-panel:nth-of-type(4) {
+  display: block;
+}
+@media (prefers-color-scheme: dark) {
+  .method-get {
+    background: #0c4a6e;
+    color: #bae6fd;
+  }
+  .method-post {
+    background: #14532d;
+    color: #bbf7d0;
+  }
+  .method-patch {
+    background: #78350f;
+    color: #fde68a;
+  }
+  .method-delete {
+    background: #7f1d1d;
+    color: #fecaca;
+  }
+}
 
 /* Draft service (src/stage.ts): one line above everything, on every server-rendered page. */
 .draft-strip {

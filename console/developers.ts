@@ -447,18 +447,42 @@ function checklist(ctx: DashCtx, k: Keys, webhooks: number): HTMLElement {
       h(
         'dd',
         {},
-        h('code', {}, k.organization_id),
+        copyable(t, k.organization_id),
         h('span', { class: 'muted' }, ' · ', t('dv_org_id_hint')),
       ),
       h('dt', {}, 'API'),
-      h('dd', {}, h('code', {}, k.api_base)),
+      h('dd', {}, copyable(t, k.api_base)),
+      h('dt', {}, 'Token'),
+      h('dd', {}, copyable(t, k.token_endpoint)),
+      h('dt', {}, 'Resource'),
+      h('dd', {}, copyable(t, k.resource)),
     ),
     h(
-      'p',
-      { class: 'muted' },
-      t('dv_docs_hint'),
-      ' ',
-      h('a', { href: '/docs', target: '_blank', rel: 'noopener' }, t('dv_docs')),
+      'div',
+      { class: 'row-actions' },
+      button(t('dv_copy_env'), {
+        kind: 'secondary',
+        icon: Copy,
+        onClick: () => {
+          const envBlock = [
+            `KYC_API_BASE=${k.api_base}`,
+            `KYC_TOKEN_URL=${k.token_endpoint}`,
+            `KYC_RESOURCE=${k.resource}`,
+            `KYC_ORG_ID=${k.organization_id}`,
+          ].join('\n');
+          void navigator.clipboard.writeText(envBlock).then(() => toast(t('copied')));
+        },
+      }),
+      h(
+        'a',
+        { class: 'btn secondary', href: '/docs', target: '_blank', rel: 'noopener' },
+        t('dv_docs'),
+      ),
+      h(
+        'a',
+        { class: 'btn ghost', href: '/openapi.json', target: '_blank', rel: 'noopener' },
+        t('dv_openapi'),
+      ),
     ),
   ]);
 }

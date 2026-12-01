@@ -11,7 +11,9 @@ import {
   Pencil,
   Plus,
   Receipt,
+  RotateCw,
   ScanFace,
+  Send,
   Trash2,
   Users,
   Webhook,
@@ -835,6 +837,7 @@ interface Endpoint {
 }
 interface Delivery {
   id: string;
+  session_id: string | null;
   type: string;
   attempt: number;
   status: string;
@@ -845,6 +848,17 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
   const { t, api } = ctx;
   const list = await api.get<{ data: Endpoint[] }>(`${base}/webhook-endpoints`);
   const deliveries = h('div');
+  const retryDelivery = async (w: Endpoint, d: Delivery) => {
+    try {
+      await api.post(
+        `${base}/webhook-endpoints/${encodeURIComponent(w.id)}/deliveries/${encodeURIComponent(d.id)}/retry`,
+      );
+      toast(t('d_retried'));
+      await showDeliveries(w);
+    } catch (e) {
+      toast(fail(t, e), 'danger');
+    }
+  };
   const showDeliveries = async (w: Endpoint) => {
     try {
       const d = await api.get<{ data: Delivery[] }>(
@@ -858,9 +872,11 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
                 [
                   { label: t('d_created') },
                   { label: t('d_events') },
+                  { label: 'Session' },
                   { label: t('d_attempt'), align: 'right' },
                   { label: t('d_state') },
                   { label: t('d_code'), align: 'right' },
+                  { label: '' },
                 ],
                 d.data.map((x) => [
                   h(
@@ -869,6 +885,7 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
                     new Date(x.created_at * 1000).toISOString().slice(0, 16).replace('T', ' '),
                   ),
                   h('span', { class: 'mono' }, x.type),
+                  x.session_id ? h('span', { class: 'mono' }, x.session_id) : '–',
                   String(x.attempt),
                   badge(
                     x.status,
@@ -879,6 +896,13 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
                         : 'neutral',
                   ),
                   x.response_code === null ? '–' : String(x.response_code),
+                  x.status === 'failed'
+                    ? button(t('d_retry_delivery'), {
+                        kind: 'ghost',
+                        icon: RotateCw,
+                        onClick: () => void retryDelivery(w, x),
+                      })
+                    : '',
                 ]),
                 h('span'),
               ),
@@ -938,6 +962,20 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
       toast(fail(t, e), 'danger');
     }
   };
+  const testEndpoint = async (w: Endpoint) => {
+    try {
+      const r = await api.post<{
+        ok: boolean;
+        status: number | null;
+        duration_ms: number;
+        error?: string;
+      }>(`${base}/webhook-endpoints/${encodeURIComponent(w.id)}/test`);
+      const detail = `${r.status ?? r.error ?? 'error'} · ${r.duration_ms} ms`;
+      toast(`${t(r.ok ? 'd_test_ok' : 'd_test_fail')} (${detail})`, r.ok ? 'success' : 'danger');
+    } catch (e) {
+      toast(fail(t, e), 'danger');
+    }
+  };
   const remove = async (w: Endpoint) => {
     try {
       await api.delete(`${base}/webhook-endpoints/${encodeURIComponent(w.id)}`);
@@ -975,6 +1013,7 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
           w.previous_secret_until ? badge(t('d_rotating'), 'warning', false) : null,
         ),
         menu(t('d_actions'), [
+          { label: t('d_test_webhook'), icon: Send, onSelect: () => void testEndpoint(w) },
           { label: t('d_deliveries'), icon: Activity, onSelect: () => void showDeliveries(w) },
           { label: t('d_rotate_secret'), icon: KeyRound, onSelect: () => void rotate(w) },
           {
