@@ -121,8 +121,8 @@ export async function syncDocumentsCheck(
 }
 
 export async function dueAt(db: D1Database, tenantId: string, now: number): Promise<number> {
-  const plan = await activePlan(db, tenantId);
-  return now + (plan?.features.sla_hours ?? 8) * 3600;
+  const [plan, bo] = await Promise.all([activePlan(db, tenantId), backOfficeSettings(db)]);
+  return now + (plan?.features.sla_hours ?? bo.defaultSlaHours) * 3600;
 }
 
 /** One back-office task per uploaded document that does not have one yet. */
@@ -276,9 +276,15 @@ export function edevletCheckUrl(qr: string): string | null {
 }
 
 /** The operator's back-office settings (`platform_settings` key `backoffice`), with defaults. */
-export async function backOfficeSettings(
-  db: D1Database,
-): Promise<{ maxOpenTasks: number | null; samplePercent: number }> {
+export const DEFAULT_HOLD_SECONDS = 900;
+export const DEFAULT_SLA_HOURS = 8;
+
+export async function backOfficeSettings(db: D1Database): Promise<{
+  maxOpenTasks: number | null;
+  samplePercent: number;
+  holdSeconds: number;
+  defaultSlaHours: number;
+}> {
   const r = await db
     .prepare(
       "SELECT value FROM platform_settings WHERE key = 'backoffice' ORDER BY version DESC LIMIT 1",
@@ -289,6 +295,8 @@ export async function backOfficeSettings(
   return {
     maxOpenTasks: n(v.max_open_tasks),
     samplePercent: n(v.sample_percent) ?? DEFAULT_SAMPLE_PERCENT,
+    holdSeconds: n(v.hold_seconds) ?? DEFAULT_HOLD_SECONDS,
+    defaultSlaHours: n(v.default_sla_hours) ?? DEFAULT_SLA_HOURS,
   };
 }
 

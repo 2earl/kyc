@@ -135,6 +135,10 @@ await a.goto(`${BASE}/admin#/launch`);
 await a.waitForSelector('.initiation-summary');
 step(`initiation steps: ${await a.locator('.initiation-step').count()} steps`);
 await shot(a, '01g-admin-initiation');
+await a.goto(`${BASE}/admin#/audit`);
+await a.waitForSelector('.audit-filters');
+step(`audit rows: ${await a.locator('table.data tbody tr').count()}`);
+await shot(a, '01h-admin-audit');
 // Let the toasts go, so the next step reads its own.
 await a.waitForFunction(() => document.querySelectorAll('.toast').length === 0, null, {
   timeout: 15000,

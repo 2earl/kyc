@@ -25,7 +25,6 @@ import { readEvidence } from './data';
 export const backoffice = new Hono<AppEnv>();
 backoffice.use('*', requireStaff('kyc:tasks.review', 'kyc:tasks.sensitive', 'kyc:tasks.lead'));
 
-const CLAIM_S = 900;
 const REJECT_REASONS = ['not_found_at_source', 'content_differs', 'other_person'] as const;
 const UNUSABLE_REASONS = ['too_old', 'unreadable', 'wrong_document', 'expired_at_source'] as const;
 
@@ -322,11 +321,13 @@ backoffice.post('/tasks/:id/claim', async (c) => {
     .bind(userId, now, id)
     .first();
   if (holding) return problem(c, 409, 'already_holding_a_task');
+  const { holdSeconds } = await backOfficeSettings(c.env.DB);
+  const until = now + holdSeconds;
   const r = await c.env.DB.prepare(
     `UPDATE backoffice_tasks SET claimed_by = ?1, claimed_until = ?2
      WHERE id = ?3 AND status = 'open' AND (claimed_by IS NULL OR claimed_until <= ?4 OR claimed_by = ?1)`,
   )
-    .bind(userId, now + CLAIM_S, id, now)
+    .bind(userId, until, id, now)
     .run();
   if (r.meta.changes === 0) return problem(c, 409, 'claimed_by_someone_else');
   await appendAudit(c.env.DB, {
@@ -336,7 +337,32 @@ backoffice.post('/tasks/:id/claim', async (c) => {
     action: 'backoffice.task_claimed',
     target: safeId(id),
   });
-  return c.json({ id, claimed_until: now + CLAIM_S });
+  return c.json({ id, claimed_until: until });
+});
+
+backoffice.post('/tasks/:id/extend', async (c) => {
+  const id = c.req.param('id');
+  const userId = c.get('userId');
+  const now = systemClock.now();
+  const { holdSeconds } = await backOfficeSettings(c.env.DB);
+  const until = now + holdSeconds;
+  const r = await c.env.DB.prepare(
+    "UPDATE backoffice_tasks SET claimed_until = ?1 WHERE id = ?2 AND claimed_by = ?3 AND claimed_until > ?4 AND status = 'open'",
+  )
+    .bind(until, id, userId, now)
+    .run();
+  if (r.meta.changes === 0) return problem(c, 403, 'task_not_held');
+  const t = await load(c.env.DB, id);
+  if (t) {
+    await appendAudit(c.env.DB, {
+      tenant_id: t.tenant_id,
+      at: now,
+      actor: `staff:${userId}`,
+      action: 'backoffice.task_extended',
+      target: safeId(id),
+    });
+  }
+  return c.json({ id, claimed_until: until });
 });
 
 backoffice.post('/tasks/:id/release', async (c) => {
@@ -345,6 +371,26 @@ backoffice.post('/tasks/:id/release', async (c) => {
   )
     .bind(c.req.param('id'), c.get('userId'))
     .run();
+  return c.json({ ok: true });
+});
+
+backoffice.post('/tasks/:id/force-release', lead, async (c) => {
+  const id = c.req.param('id');
+  const now = systemClock.now();
+  const t = await load(c.env.DB, id);
+  if (t?.status !== 'open') return problem(c, 404, 'not_found');
+  await c.env.DB.prepare(
+    "UPDATE backoffice_tasks SET claimed_by = NULL, claimed_until = NULL WHERE id = ? AND status = 'open'",
+  )
+    .bind(id)
+    .run();
+  await appendAudit(c.env.DB, {
+    tenant_id: t.tenant_id,
+    at: now,
+    actor: `staff:${c.get('userId')}`,
+    action: 'backoffice.task_force_released',
+    target: safeId(id),
+  });
   return c.json({ ok: true });
 });
 
