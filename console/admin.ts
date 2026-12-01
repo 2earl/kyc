@@ -17,6 +17,7 @@ import { type Api, ApiProblem, type Me } from './api';
 import { configPage } from './admin-config';
 import { legalPage } from './admin-legal';
 import { initiationTab } from './admin-initiation';
+import { auditTab } from './admin-audit';
 import { h } from './dom';
 import { money as formatMoney } from './onboarding';
 import type { T } from './i18n';
@@ -123,7 +124,7 @@ export function adminTabs(me: Me): string[] {
   if (has(me, 'platform_admin', 'compliance', 'support')) tabs.push('capture');
   if (has(me, 'platform_admin')) tabs.push('staff', 'settings', 'config');
   // Legal texts (CCR-26): compliance reads and checks them; a platform admin publishes.
-  if (has(me, 'platform_admin', 'compliance')) tabs.push('texts', 'launch');
+  if (has(me, 'platform_admin', 'compliance')) tabs.push('texts', 'launch', 'audit');
   return tabs;
 }
 
@@ -1053,6 +1054,14 @@ async function settingsTab(ctx: AdminCtx): Promise<Node[]> {
   const hours = text('hours', support.hours ?? '');
   const maxOpen = text('max_open_tasks', bo.max_open_tasks ?? '', { inputmode: 'numeric' });
   const percent = text('sample_percent', bo.sample_percent ?? '', { inputmode: 'numeric' });
+  const holdSeconds = text('hold_seconds', bo.hold_seconds ?? '', {
+    inputmode: 'numeric',
+    placeholder: '900',
+  });
+  const defaultSlaHours = text('default_sla_hours', bo.default_sla_hours ?? '', {
+    inputmode: 'numeric',
+    placeholder: '8',
+  });
   return [
     pageHeader({ title: t('a_settings'), subtitle: t('a_lead_settings') }),
     section(
@@ -1092,9 +1101,12 @@ async function settingsTab(ctx: AdminCtx): Promise<Node[]> {
             { class: 'grid-2' },
             field(t('f_max_open_tasks'), maxOpen, t('f_max_open_tasks_hint')),
             field(t('f_sample_percent'), percent, t('f_sample_percent_hint')),
+            field(t('f_hold_seconds'), holdSeconds, t('f_hold_seconds_hint')),
+            field(t('f_default_sla_hours'), defaultSlaHours, t('f_default_sla_hours_hint')),
           ),
         ],
-        () => backofficeBody(maxOpen.value, percent.value),
+        () =>
+          backofficeBody(maxOpen.value, percent.value, holdSeconds.value, defaultSlaHours.value),
         (b) => api.put('/admin/v1/settings/backoffice', b),
       ),
     ),
@@ -1428,6 +1440,13 @@ export async function renderAdmin(ctx: AdminCtx): Promise<void> {
                         root: ctx.root,
                         canWrite: has(ctx.me, 'platform_admin'),
                       })
-                    : [];
+                    : tab === 'audit'
+                      ? await auditTab({
+                          api: ctx.api,
+                          t: ctx.t,
+                          root: ctx.root,
+                          canWrite: has(ctx.me, 'platform_admin'),
+                        })
+                      : [];
   ctx.root.replaceChildren(...body);
 }

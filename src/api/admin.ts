@@ -33,6 +33,7 @@ import { newId } from '../domain/ids';
 import { CONFIG_DEFAULTS, CONFIG_KEYS, isConfigKey, parseConfig, storedConfig } from '../config';
 import { activePlan, usageOf } from '../entitlements';
 import { ApiError, type AppEnv, isObject, problem, readJson } from '../http';
+import { deliver } from '../queue';
 
 /** The operator's administration API (docs/ADMIN.md). Staff only; no evidence or identity here. */
 export const admin = new Hono<AppEnv>();
@@ -96,15 +97,18 @@ function parseSetting(key: string, b: Record<string, unknown>): Record<string, s
   }
   if (key === 'backoffice') {
     // Whole numbers as strings, like every setting value; empty means "no limit" / the default.
-    const int = (v: unknown, f: string, max: number) => {
+    const int = (v: unknown, f: string, max: number, min = 0) => {
       const t = text(typeof v === 'number' ? String(v) : v, f, 6);
       if (t === null) return null;
-      if (!/^\d{1,6}$/.test(t) || Number(t) > max) throw new ApiError(422, 'invalid_field', f);
+      if (!/^\d{1,6}$/.test(t) || Number(t) < min || Number(t) > max)
+        throw new ApiError(422, 'invalid_field', f);
       return t;
     };
     return {
       max_open_tasks: int(b.max_open_tasks, 'max_open_tasks', 100000),
       sample_percent: int(b.sample_percent, 'sample_percent', 100),
+      hold_seconds: int(b.hold_seconds, 'hold_seconds', 3600, 60),
+      default_sla_hours: int(b.default_sla_hours, 'default_sla_hours', 72, 1),
     };
   }
   throw new ApiError(404, 'not_found');
@@ -1213,4 +1217,124 @@ admin.get('/statements/:id/export', requireStaff('kyc:statements.manage'), async
   if (format === 'pdf') return pdfResponse(statementPdf(doc), name);
   if (format === 'csv') return csvResponse(statementCsv(doc), name);
   return problem(c, 422, 'invalid_field', 'format');
+});
+
+/** Platform & tenant audit log viewer (zero PII — IDs and codes only). */
+admin.get('/audit', requireStaff('kyc:operator.read', 'kyc:operator.settings'), async (c) => {
+  const tenant = c.req.query('tenant_id')?.trim() || null;
+  const action = c.req.query('action')?.trim() || null;
+  const limit = Math.min(100, Math.max(1, Number(c.req.query('limit') ?? '50') || 50));
+  const where: string[] = [];
+  const binds: (string | number)[] = [];
+  if (tenant) {
+    where.push('tenant_id = ?');
+    binds.push(tenant);
+  }
+  if (action) {
+    where.push('action LIKE ?');
+    binds.push(`${action}%`);
+  }
+  const sql = `SELECT seq, tenant_id, at, actor, action, target, detail, hash AS entry_hash
+               FROM audit_log ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+               ORDER BY seq DESC LIMIT ?`;
+  binds.push(limit);
+  const rows = await c.env.DB.prepare(sql)
+    .bind(...binds)
+    .all<{
+      seq: number;
+      tenant_id: string;
+      at: number;
+      actor: string;
+      action: string;
+      target: string;
+      detail: string;
+      entry_hash: string;
+    }>();
+  const userIds = rows.results
+    .map((r) => /^(?:staff|user):(.+)$/.exec(r.actor)?.[1] ?? null)
+    .filter((x): x is string => x !== null);
+  const people = await profilesOf(c.env, userIds);
+  return c.json({
+    data: rows.results.map((r) => {
+      const uid = /^(?:staff|user):(.+)$/.exec(r.actor)?.[1] ?? null;
+      return {
+        seq: r.seq,
+        tenant_id: r.tenant_id,
+        at: r.at,
+        actor: r.actor,
+        actor_email: uid ? personFields(people, uid).email : null,
+        action: r.action,
+        target: r.target,
+        detail: JSON.parse(r.detail) as Record<string, unknown>,
+        entry_hash: r.entry_hash,
+      };
+    }),
+  });
+});
+
+/** 24h webhook delivery health and recent failed/pending deliveries. */
+admin.get(
+  '/webhooks/deliveries',
+  requireStaff('kyc:operator.read', 'kyc:operator.settings'),
+  async (c) => {
+    const since = systemClock.now() - 86400;
+    const [counts, recent] = await Promise.all([
+      c.env.DB.prepare(
+        `SELECT status, COUNT(*) AS n FROM webhook_deliveries WHERE created_at >= ? GROUP BY status`,
+      )
+        .bind(since)
+        .all<{ status: string; n: number }>(),
+      c.env.DB.prepare(
+        `SELECT d.id, d.tenant_id, d.endpoint_id, d.session_id, d.type, d.status, d.attempt,
+                d.response_code, d.next_attempt_at, d.created_at, e.url
+         FROM webhook_deliveries d
+         JOIN webhook_endpoints e ON e.id = d.endpoint_id
+         WHERE d.status IN ('failed', 'pending')
+         ORDER BY d.created_at DESC LIMIT 40`,
+      ).all<{
+        id: string;
+        tenant_id: string;
+        endpoint_id: string;
+        session_id: string;
+        type: string;
+        status: string;
+        attempt: number;
+        response_code: number | null;
+        next_attempt_at: number | null;
+        created_at: number;
+        url: string;
+      }>(),
+    ]);
+    const summary = { delivered: 0, pending: 0, failed: 0 };
+    for (const r of counts.results) {
+      if (r.status === 'delivered') summary.delivered = r.n;
+      else if (r.status === 'pending') summary.pending = r.n;
+      else if (r.status === 'failed') summary.failed = r.n;
+    }
+    return c.json({ summary, data: recent.results });
+  },
+);
+
+admin.post('/webhooks/deliveries/:id/retry', requireStaff('kyc:operator.settings'), async (c) => {
+  const id = c.req.param('id');
+  const row = await c.env.DB.prepare('SELECT id, tenant_id FROM webhook_deliveries WHERE id = ?')
+    .bind(id)
+    .first<{ id: string; tenant_id: string }>();
+  if (!row) return problem(c, 404, 'not_found');
+  const now = systemClock.now();
+  await c.env.DB.prepare(
+    "UPDATE webhook_deliveries SET status = 'pending', attempt = 0, next_attempt_at = ? WHERE id = ?",
+  )
+    .bind(now, id)
+    .run();
+  const outcome = await deliver(c.env, id);
+  await appendAudit(c.env.DB, {
+    tenant_id: row.tenant_id,
+    at: now,
+    actor: `staff:${c.get('userId')}`,
+    action: 'webhook.delivery_retried',
+    target: safeId(id),
+    detail: { outcome: safeKey(outcome) },
+  });
+  return c.json({ id, outcome });
 });

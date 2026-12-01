@@ -309,16 +309,29 @@ export function dashTabs(role: string): string[] {
 }
 
 /** Back-office settings (WP-57): whole numbers or empty (no limit / default share). */
-export function backofficeBody(maxOpen: string, percent: string): Made {
+export function backofficeBody(
+  maxOpen: string,
+  percent: string,
+  holdSeconds = '',
+  defaultSlaHours = '',
+): Made {
   const m = maxOpen.trim();
   const p = percent.trim();
+  const hs = holdSeconds.trim();
+  const sla = defaultSlaHours.trim();
   if (m !== '' && (!/^\d{1,6}$/.test(m) || Number(m) > 100000)) return bad('max_open_tasks');
   if (p !== '' && (!/^\d{1,3}$/.test(p) || Number(p) > 100)) return bad('sample_percent');
+  if (hs !== '' && (!/^\d{1,4}$/.test(hs) || Number(hs) < 60 || Number(hs) > 3600))
+    return bad('hold_seconds');
+  if (sla !== '' && (!/^\d{1,2}$/.test(sla) || Number(sla) < 1 || Number(sla) > 72))
+    return bad('default_sla_hours');
   return {
     ok: true,
     body: {
       ...(m === '' ? {} : { max_open_tasks: m }),
       ...(p === '' ? {} : { sample_percent: p }),
+      ...(hs === '' ? {} : { hold_seconds: hs }),
+      ...(sla === '' ? {} : { default_sla_hours: sla }),
     },
   };
 }

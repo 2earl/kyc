@@ -107,7 +107,10 @@ export type AuditAction =
   | 'initiation.document_viewed'
   | 'initiation.document_deleted'
   | 'initiation.published'
-  | 'initiation.unpublished';
+  | 'initiation.unpublished'
+  | 'backoffice.task_extended'
+  | 'backoffice.task_force_released'
+  | 'webhook.delivery_retried';
 
 const GENESIS = '0'.repeat(64);
 

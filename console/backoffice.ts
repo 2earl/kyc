@@ -10,8 +10,10 @@ import {
   Inbox,
   Play,
   RefreshCw,
+  RotateCw,
   TriangleAlert,
   Undo2,
+  ZoomIn,
 } from 'lucide';
 import { type Api, ApiProblem, type Me } from './api';
 import { h } from './dom';
@@ -36,11 +38,13 @@ import {
   emptyState,
   facts,
   field,
+  filterBar,
   icon,
   kpi,
   linkButton,
   pageHeader,
   toast,
+  twoLine,
 } from './ui';
 
 interface QueueItem {
@@ -182,7 +186,21 @@ export async function renderQueue(x: Ctx): Promise<void> {
               kind: 'secondary',
               onClick: () => void claim(x, q),
             })
-          : null,
+          : x.me.staff_roles.includes('backoffice_lead')
+            ? button(t('q_force_release'), {
+                kind: 'ghost',
+                icon: Undo2,
+                onClick: () => {
+                  void api
+                    .post(`${BASE}/tasks/${encodeURIComponent(q.id)}/force-release`)
+                    .then(() => {
+                      toast(t('q_released'));
+                      x.go('#/');
+                    })
+                    .catch((e: unknown) => toast(`${t('failed')}: ${code(e)}`, 'danger'));
+                },
+              })
+            : null,
       ];
     }),
     emptyState({ icon: CircleCheck, title: t('empty'), text: t('q_empty_hint') }),
@@ -261,6 +279,7 @@ export async function renderQueue(x: Ctx): Promise<void> {
           ),
         )
       : '',
+    list.data.length ? filterBar(t('q_search'), table) : '',
     table,
   );
 }
@@ -508,6 +527,44 @@ export async function renderTask(x: Ctx, id: string): Promise<() => void> {
     }
   };
 
+  const extendBtn = button(t('q_extend'), {
+    kind: 'ghost',
+    icon: Clock,
+    onClick: () => {
+      extendBtn.disabled = true;
+      void api
+        .post<{ claimed_until: number }>(`${BASE}/tasks/${encodeURIComponent(id)}/extend`)
+        .then((res) => {
+          task.claimed_until = res.claimed_until;
+          left.textContent = countdown(task.claimed_until, nowS());
+          hold.classList.remove('low');
+          toast(t('q_extended'));
+        })
+        .catch((e: unknown) => toast(`${t('failed')}: ${code(e)}`, 'danger'))
+        .finally(() => {
+          extendBtn.disabled = false;
+        });
+    },
+  });
+
+  const onKey = (e: KeyboardEvent) => {
+    const tag = (e.target as HTMLElement | null)?.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.key === '1' || e.key === '2' || e.key === '3') {
+      const radios = [...root.querySelectorAll<HTMLInputElement>('.decision input[type=radio]')];
+      const target = radios[Number(e.key) - 1];
+      if (target) {
+        target.checked = true;
+        target.dispatchEvent(new Event('change', { bubbles: true }));
+      }
+    }
+  };
+  window.addEventListener('keydown', onKey);
+  const fullCleanup = () => {
+    window.removeEventListener('keydown', onKey);
+    cleanup();
+  };
+
   const view =
     task.kind === 'document'
       ? await documentView(x, task, urls, send, out)
@@ -526,6 +583,7 @@ export async function renderTask(x: Ctx, id: string): Promise<() => void> {
       ],
       actions: [
         hold,
+        extendBtn,
         button(t('release'), {
           kind: 'secondary',
           icon: Undo2,
@@ -541,7 +599,7 @@ export async function renderTask(x: Ctx, id: string): Promise<() => void> {
       h('aside', { class: 'case-side' }, ...view.side),
     ),
   );
-  return cleanup;
+  return fullCleanup;
 }
 
 async function release(x: Ctx, id: string): Promise<void> {
@@ -809,11 +867,36 @@ async function identityView(
         'image/jpeg',
       );
       urls.push(u);
+      let deg = 0;
+      let zoomed = false;
+      const img = h('img', { src: u, alt: evidenceLabel(t, e.kind) });
+      const rotBtn = button(t('q_rotate'), {
+        kind: 'ghost',
+        icon: RotateCw,
+        onClick: () => {
+          img.classList.remove(`rot-${deg}`);
+          deg = (deg + 90) % 360;
+          if (deg > 0) img.classList.add(`rot-${deg}`);
+        },
+      });
+      const zoomBtn = button(t('q_zoom'), {
+        kind: 'ghost',
+        icon: ZoomIn,
+        onClick: () => {
+          zoomed = !zoomed;
+          img.classList.toggle('zoom-2', zoomed);
+        },
+      });
       return h(
         'figure',
         { class: 'evidence' },
-        h('img', { src: u, alt: evidenceLabel(t, e.kind) }),
-        h('figcaption', {}, evidenceLabel(t, e.kind)),
+        h('div', { class: 'evidence-frame' }, img),
+        h(
+          'figcaption',
+          { class: 'evidence-cap' },
+          h('span', {}, evidenceLabel(t, e.kind)),
+          h('span', { class: 'evidence-tools' }, rotBtn, zoomBtn),
+        ),
       );
     }),
   );
