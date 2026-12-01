@@ -55,6 +55,7 @@ export type AuditAction =
   | 'webhook.created'
   | 'webhook.secret_rotated'
   | 'webhook.deleted'
+  | 'webhook.tested'
   | 'tenant.activated'
   | 'tenant.suspended'
   | 'tenant.created'

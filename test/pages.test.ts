@@ -238,6 +238,10 @@ describe('API reference (CCR-16)', () => {
       `resource=${env.RESOURCE}`,
       'sandbox_approve',
       'workflow_not_in_plan',
+      'Idempotency-Key',
+      'X-Request-Id',
+      '/v1/workflows',
+      '/v1/webhook-endpoints/{id}/test',
     ])
       expect(html, s).toContain(s.replace(/&/g, '&amp;'));
     const en = await (await get('/docs?lang=en')).text();
@@ -258,6 +262,7 @@ describe('API reference (CCR-16)', () => {
         };
       };
       paths: Record<string, unknown>;
+      webhooks: Record<string, unknown>;
     }>();
     expect(doc.openapi).toBe('3.1.0');
     expect(doc.servers[0]?.url).toBe(`${env.ORIGIN}/v1`);
@@ -265,7 +270,25 @@ describe('API reference (CCR-16)', () => {
     expect(flow.tokenUrl).toBe(`${env.LOGIN_ORIGIN}/oauth/token`);
     const { FULL_SCOPES } = await import('../src/api/developers');
     expect(Object.keys(flow.scopes).sort()).toEqual([...FULL_SCOPES].sort());
-    expect(Object.keys(doc.paths)).toContain('/sessions/{id}');
+    for (const p of [
+      '/sessions/{id}',
+      '/sessions/{id}/document-link',
+      '/sessions/{id}/identity',
+      '/workflows',
+      '/webhook-endpoints',
+      '/webhook-endpoints/{id}/test',
+      '/webhook-endpoints/{id}/deliveries/{did}/retry',
+      '/usage/plan',
+    ]) {
+      expect(Object.keys(doc.paths)).toContain(p);
+    }
+    expect(Object.keys(doc.webhooks)).toEqual([
+      'session.completed',
+      'session.review_required',
+      'session.expired',
+      'session.data_deleted',
+      'webhook.test',
+    ]);
   });
 
   it('is linked from the front page', async () => {
