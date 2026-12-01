@@ -409,6 +409,8 @@ export class SessionDO extends DurableObject<Env> {
     d.cursor = 0;
     d.attempts = 1;
     d.docAttempts = { back: 0, front: 0 };
+    d.cannot = false;
+    d.claims = { same_face_min: null, spoof_max: null };
     this.startAttempt(d);
     await this.move(d, 'liveness', now);
     await this.env.DB.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?')

@@ -59,6 +59,27 @@ class VerifierTest(unittest.TestCase):
     def test_never_logs_requests(self):
         self.assertIsNone(server.Handler.log_message(None, "%s", "x"))
 
+    def test_concurrent_different_sizes(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        def make_img(w, h):
+            img = np.zeros((h, w, 3), dtype=np.uint8)
+            ok, buf = cv2.imencode(".jpg", img)
+            self.assertTrue(ok)
+            return base64.b64encode(buf.tobytes()).decode()
+
+        sizes = [(120, 120), (200, 140), (160, 240), (300, 180)] * 3
+
+        def call(sz):
+            img = make_img(*sz)
+            return self.post({"reference": img, "probes": [img]})
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(call, sizes))
+        for code, body in results:
+            self.assertEqual(code, 200)
+            self.assertFalse(body["reference_face"])
+
 
 if __name__ == "__main__":
     unittest.main()

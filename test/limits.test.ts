@@ -56,10 +56,19 @@ describe('abuse limits (WP-27)', () => {
     expect(await peek(env.DB, 'k:a', 60, t + 120)).toBe(0);
   });
 
+  const seedHits = async (key: string, windowS: number, n: number, t = now()) => {
+    const window = Math.floor(t / windowS);
+    await env.DB.prepare(
+      'INSERT INTO rate_limits (key, window, n, at) VALUES (?, ?, ?, ?) ON CONFLICT (key, window) DO UPDATE SET n = excluded.n',
+    )
+      .bind(key, window, n, window * windowS)
+      .run();
+  };
+
   it('limits sessions per tenant per hour', async () => {
     const t = await seedTenant();
     const max = LIMITS.sessionsPerTenantHour;
-    for (let i = 0; i < max.max; i++) await hit(env.DB, `tenant:${t.tenant}`, max.windowS, now());
+    await seedHits(`tenant:${t.tenant}`, max.windowS, max.max);
     const r = await create(t.client);
     expect(r.status).toBe(429);
     expect(((await r.json()) as { type: string }).type).toContain('tenant_rate_limited');
@@ -71,7 +80,7 @@ describe('abuse limits (WP-27)', () => {
     const t = await seedTenant();
     const first = (await (await create(t.client)).json()) as { url: string };
     const threshold = LIMITS.dailySessions * LIMITS.guardRatio;
-    for (let i = 0; i < threshold; i++) await hit(env.DB, today(), 86400, now());
+    await seedHits(today(), 86400, threshold);
     const r = await create(t.client);
     expect(r.status).toBe(503);
     const wait = Number(r.headers.get('retry-after'));

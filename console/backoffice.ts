@@ -15,7 +15,7 @@ import {
 } from 'lucide';
 import { type Api, ApiProblem, type Me } from './api';
 import { h } from './dom';
-import { type T, checkLabel } from './i18n';
+import { type T, checkLabel, evidenceLabel, reasonsLabel, sourceLabel, statusLabel } from './i18n';
 import {
   DECLINE_REASONS,
   type DocForm,
@@ -812,8 +812,8 @@ async function identityView(
       return h(
         'figure',
         { class: 'evidence' },
-        h('img', { src: u, alt: e.kind }),
-        h('figcaption', {}, t(`ev_${e.kind}`) === `ev_${e.kind}` ? e.kind : t(`ev_${e.kind}`)),
+        h('img', { src: u, alt: evidenceLabel(t, e.kind) }),
+        h('figcaption', {}, evidenceLabel(t, e.kind)),
       );
     }),
   );
@@ -875,10 +875,10 @@ async function identityView(
             h(
               'div',
               { class: 'tags' },
-              badge(c.status, tone(c.status)),
-              h('span', { class: 'muted' }, c.source),
+              badge(statusLabel(t, c.status), tone(c.status)),
+              h('span', { class: 'muted' }, sourceLabel(t, c.source)),
             ),
-            c.reasons.join(', ') || '–',
+            reasonsLabel(t, c.reasons),
           ]),
           h('p', { class: 'muted pad' }, '–'),
         ),

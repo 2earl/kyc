@@ -212,6 +212,7 @@ export function drawer(p: {
       onsubmit: (e) => {
         e.preventDefault();
         if (!onSubmit) return;
+        error.hidden = true;
         submit.disabled = true;
         void onSubmit().then(
           (err) => {
@@ -222,8 +223,10 @@ export function drawer(p: {
               error.hidden = false;
             }
           },
-          () => {
+          (err: unknown) => {
             submit.disabled = false;
+            error.textContent = err instanceof Error && err.message ? err.message : 'Error';
+            error.hidden = false;
           },
         );
       },

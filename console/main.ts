@@ -319,16 +319,33 @@ function shell(m: Me): void {
       h('div', { class: 'side-actions' }, langButton(), signOutButton()),
     ),
   );
+  const backdrop = h('div', { class: 'nav-backdrop', 'aria-hidden': 'true' });
+  const setMenuOpen = (open: boolean) => {
+    sidebar.classList.toggle('open', open);
+    backdrop.classList.toggle('open', open);
+    toggle.setAttribute('aria-expanded', String(open));
+  };
   const toggle = h(
     'button',
     {
       type: 'button',
       class: 'btn ghost icon-only menu-toggle',
       'aria-label': t('s_menu'),
-      onclick: () => sidebar.classList.toggle('open'),
+      'aria-expanded': 'false',
+      onclick: () => setMenuOpen(!sidebar.classList.contains('open')),
     },
     icon(Menu, 18),
   );
+  backdrop.addEventListener('click', () => setMenuOpen(false));
+  sidebar.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest('a.nav-item')) setMenuOpen(false);
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && sidebar.classList.contains('open')) {
+      setMenuOpen(false);
+      toggle.focus();
+    }
+  });
   const main = h(
     'div',
     { class: 'main' },
@@ -338,10 +355,15 @@ function shell(m: Me): void {
   // On a small screen the sidebar lies over the page; a tap on the page closes it.
   main.addEventListener('click', (e) => {
     if (sidebar.classList.contains('open') && !toggle.contains(e.target as Node))
-      sidebar.classList.remove('open');
+      setMenuOpen(false);
   });
   app.className = 'app';
-  app.replaceChildren(h('a', { class: 'skip', href: '#content' }, t('s_skip')), sidebar, main);
+  app.replaceChildren(
+    h('a', { class: 'skip', href: '#content' }, t('s_skip')),
+    sidebar,
+    backdrop,
+    main,
+  );
 }
 
 async function route(): Promise<void> {

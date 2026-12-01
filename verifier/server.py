@@ -10,7 +10,7 @@ GET  /health   -> {"ok": true}
 Images are decoded in memory, never written anywhere, and never logged. The KYC Worker decrypts
 them and is the only caller (the container has no internet access and no other route in).
 """
-import base64, binascii, json, os
+import base64, binascii, json, os, threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import cv2
@@ -24,6 +24,7 @@ MIN_SCORE = 0.8  # detector confidence; lower faces are treated as absent
 cv2.setNumThreads(1)
 _detector = cv2.FaceDetectorYN.create(f"{MODELS}/face_detection_yunet_2023mar.onnx", "", (320, 320), MIN_SCORE)
 _recognizer = cv2.FaceRecognizerSF.create(f"{MODELS}/face_recognition_sface_2021dec.onnx", "")
+_lock = threading.Lock()
 
 
 def embed(jpeg: bytes):
@@ -32,12 +33,13 @@ def embed(jpeg: bytes):
     if img is None:
         return None, 0
     h, w = img.shape[:2]
-    _detector.setInputSize((w, h))
-    _, faces = _detector.detect(img)
-    if faces is None or len(faces) == 0:
-        return None, 0
-    face = max(faces, key=lambda f: f[2] * f[3])
-    return _recognizer.feature(_recognizer.alignCrop(img, face)), int(len(faces))
+    with _lock:
+        _detector.setInputSize((w, h))
+        _, faces = _detector.detect(img)
+        if faces is None or len(faces) == 0:
+            return None, 0
+        face = max(faces, key=lambda f: f[2] * f[3])
+        return _recognizer.feature(_recognizer.alignCrop(img, face)), int(len(faces))
 
 
 def compare(body: dict) -> dict:
@@ -47,7 +49,8 @@ def compare(body: dict) -> dict:
         e, count = embed(base64.b64decode(p, validate=True))
         sim = None
         if ref is not None and e is not None:
-            sim = float(_recognizer.match(ref, e, cv2.FaceRecognizerSF_FR_COSINE))
+            with _lock:
+                sim = float(_recognizer.match(ref, e, cv2.FaceRecognizerSF_FR_COSINE))
         out.append({"face": e is not None, "similarity": sim, "faces": count})
     return {"reference_face": ref is not None, "reference_faces": ref_count, "probes": out}
 
@@ -80,7 +83,10 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path != "/compare":
             return self.send(404, {"error": "not_found"})
-        n = int(self.headers.get("content-length") or 0)
+        try:
+            n = int(self.headers.get("content-length") or 0)
+        except ValueError:
+            return self.send(400, {"error": "bad_request"})
         if n <= 0 or n > MAX_BODY:
             return self.send(413, {"error": "too_large"})
         try:
