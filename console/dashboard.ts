@@ -674,6 +674,8 @@ interface Workflow {
   is_default: boolean;
   required_level: string;
   review_mode: string;
+  own_review?: boolean;
+  review_gates?: number[];
   documents: string[];
   layer: 1 | 2 | 3;
 }
@@ -715,9 +717,37 @@ async function workflowsTab(ctx: DashCtx, base: string, redraw: () => void): Pro
         ? [h('p', { class: 'muted' }, t('d_no_documents'))]
         : docs.map((x) => x.el)),
     );
+    const ownReviewBox = h('input', { type: 'checkbox', name: 'own_review' });
+    ownReviewBox.checked = w?.own_review ?? true;
+    const gate1Box = h('input', { type: 'checkbox', name: 'gate_1' });
+    gate1Box.checked = w?.review_gates?.includes(1) ?? false;
+    const gate2Box = h('input', { type: 'checkbox', name: 'gate_2' });
+    gate2Box.checked = w?.review_gates?.includes(2) ?? false;
+    const gate1Label = h('label', { class: 'check' }, gate1Box, h('span', {}, t('d_gate_1')));
+    const gate2Label = h('label', { class: 'check' }, gate2Box, h('span', {}, t('d_gate_2')));
+    const gatesGroup = h(
+      'fieldset',
+      { class: 'group' },
+      h('legend', {}, t('d_review_gates')),
+      gate1Label,
+      gate2Label,
+    );
+    const reviewGroup = h(
+      'fieldset',
+      { class: 'group' },
+      h('legend', {}, t('d_own_review')),
+      h('label', { class: 'check' }, ownReviewBox, h('span', {}, t('d_own_review'))),
+      h('p', { class: 'field-hint' }, t('d_own_review_hint')),
+      gatesGroup,
+    );
     const sync = () => {
       docGroup.hidden = layer !== 3;
+      const own = ownReviewBox.checked;
+      gatesGroup.hidden = !own || layer === 1;
+      gate1Label.hidden = layer < 2;
+      gate2Label.hidden = layer < 3;
     };
+    ownReviewBox.addEventListener('change', sync);
     const choices = h(
       'div',
       { class: 'choices', role: 'radiogroup', 'aria-label': t('d_layer') },
@@ -750,6 +780,7 @@ async function workflowsTab(ctx: DashCtx, base: string, redraw: () => void): Pro
       body: [
         field(t('d_name'), name),
         h('fieldset', { class: 'group' }, h('legend', {}, t('d_layer')), choices),
+        reviewGroup,
         docGroup,
       ],
       submitLabel: w ? t('save') : t('a_create'),
@@ -762,12 +793,19 @@ async function workflowsTab(ctx: DashCtx, base: string, redraw: () => void): Pro
               name: w?.name ?? name.value,
               layer,
               documents: docs.filter((x) => x.box.checked).map((x) => x.d),
+              own_review: ownReviewBox.checked,
+              review_gates: [...(gate1Box.checked ? [1] : []), ...(gate2Box.checked ? [2] : [])],
             },
             plan,
           ),
           (b) =>
             w
-              ? api.patch(`${base}/workflows/${w.id}`, { layer: b.layer, documents: b.documents })
+              ? api.patch(`${base}/workflows/${w.id}`, {
+                  layer: b.layer,
+                  documents: b.documents,
+                  own_review: b.own_review,
+                  review_gates: b.review_gates,
+                })
               : api.post(`${base}/workflows`, b),
           () => {
             toast(w ? t('a_saved') : t('a_created'));
@@ -804,7 +842,15 @@ async function workflowsTab(ctx: DashCtx, base: string, redraw: () => void): Pro
           h('span', {}, t(`layer_${w.layer}`)),
           h('span', { class: 'muted' }, t(`layer_${w.layer}_short`)),
         ),
-        t(w.layer === 3 ? 'd_decides_operator' : 'd_decides_auto'),
+        h(
+          'div',
+          { class: 'tags' },
+          h('span', {}, t(w.layer === 3 ? 'd_decides_operator' : 'd_decides_auto')),
+          w.own_review === false ? badge(t('d_leave_to_us'), 'info', false) : null,
+          ...(w.review_gates ?? []).map((g) =>
+            badge(`L${g} → ${t('d_own_review')}`, 'warning', false),
+          ),
+        ),
         w.documents.length === 0
           ? h('span', { class: 'muted' }, '–')
           : h(

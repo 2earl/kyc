@@ -196,7 +196,7 @@ pages.get('/', async (c) => {
         'content-type': 'text/html; charset=utf-8',
         'content-language': lang,
         'content-security-policy': LANDING_CSP,
-        'cache-control': 'public, max-age=300',
+        'cache-control': 'public, max-age=60, stale-while-revalidate=300',
         vary: 'Accept-Language',
       },
     },

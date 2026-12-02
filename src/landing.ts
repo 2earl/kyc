@@ -434,7 +434,9 @@ function planCard(p: LandingPlan, t: (k: Key) => string, lang: Lang, featured: b
   }
   if (p.monthly_fee_minor > 0 && prices.session && !priced)
     lines.push(t('over').replace('{p}', money(prices.session, p.currency, lang)));
-  lines.push(t('own_review'));
+  if (!features.review_modes || features.review_modes.includes('tenant')) {
+    lines.push(t('own_review'));
+  }
   if (features.review_modes?.includes('managed') && prices.managed_review)
     lines.push(t('managed').replace('{p}', money(prices.managed_review, p.currency, lang)));
   if (features.documents?.some((d) => d === 'residence' || d === 'population_register'))

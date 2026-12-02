@@ -46,6 +46,7 @@ interface Doc {
   sigs: Record<string, number>;
   cannot: boolean;
   reopened: number;
+  gateResumed?: boolean;
 }
 
 export type Fail = { ok: false; status: number; code: string };
@@ -166,7 +167,8 @@ export class SessionDO extends DurableObject<Env> {
     const d = this.load();
     if (!d) return fail(404, 'not_found');
     // A finished verification says so; one still running was opened in another browser.
-    if (d.state !== 'created') return fail(409, isActive(d.state) ? 'link_used' : 'session_closed');
+    if (d.state !== 'created' && !(d.state === 'document' && d.gateResumed === true))
+      return fail(409, isActive(d.state) ? 'link_used' : 'session_closed');
     if (args.now >= d.expiresAt) return fail(410, 'session_expired');
     if (args.jwk.kty !== 'EC' || args.jwk.crv !== 'P-256' || args.jwk.d !== undefined)
       return fail(400, 'invalid_key');
@@ -186,7 +188,11 @@ export class SessionDO extends DurableObject<Env> {
     if (typeof args.jwk.x !== 'string' || typeof args.jwk.y !== 'string')
       return fail(400, 'invalid_key');
     d.jwk = { kty: 'EC', crv: 'P-256', x: args.jwk.x, y: args.jwk.y };
-    await this.move(d, 'opened', args.now);
+    if (d.state === 'created') await this.move(d, 'opened', args.now);
+    else {
+      d.gateResumed = false;
+      this.write(d);
+    }
     return { ok: true, token };
   }
 
@@ -415,6 +421,40 @@ export class SessionDO extends DurableObject<Env> {
     await this.move(d, 'liveness', now);
     await this.env.DB.prepare('UPDATE sessions SET expires_at = ? WHERE id = ?')
       .bind(d.expiresAt, d.sessionId)
+      .run();
+    await this.ctx.storage.setAlarm(d.expiresAt * 1000);
+    return { ok: true };
+  }
+
+  /** Pauses a session between layers for own-team review (`review_gate` 1 or 2). */
+  async pauseForGate(gate: 1 | 2, now: number): Promise<{ ok: true } | Fail> {
+    const d = this.load();
+    if (!d) return fail(404, 'not_found');
+    if (d.state === 'liveness') await this.move(d, 'document', now, false);
+    if (d.state === 'document') await this.move(d, 'processing', now, false);
+    if (d.state !== 'processing' || !(await this.move(d, 'review', now))) {
+      return fail(409, 'invalid_state');
+    }
+    await this.env.DB.prepare(
+      "UPDATE sessions SET decision = 'review', review_gate = ? WHERE tenant_id = ? AND id = ?",
+    )
+      .bind(gate, d.tenantId, d.sessionId)
+      .run();
+    await emitEvent(this.env, d.tenantId, d.sessionId, 'session.review_required', now);
+    return { ok: true };
+  }
+
+  /** Resumes a session to `document` after own-team gate approval so the user proceeds to the next layer. */
+  async resumeAfterGate(now: number): Promise<{ ok: true } | Fail> {
+    const d = this.load();
+    if (d?.state !== 'review') return fail(409, 'invalid_state');
+    d.gateResumed = true;
+    d.expiresAt = now + d.policy.limits.session_lifetime_s;
+    await this.move(d, 'document', now);
+    await this.env.DB.prepare(
+      'UPDATE sessions SET expires_at = ?, decision = NULL, review_gate = NULL WHERE tenant_id = ? AND id = ?',
+    )
+      .bind(d.expiresAt, d.tenantId, d.sessionId)
       .run();
     await this.ctx.storage.setAlarm(d.expiresAt * 1000);
     return { ok: true };

@@ -1094,6 +1094,13 @@ const tr = {
   d_layers: 'Katmanlar ve doğrulama başına ücret',
   d_change_layer: 'Katmanı değiştir',
   d_layer3_documents: 'İstenecek e-Devlet belgeleri',
+  d_own_review: 'Kendi ekibinizin incelemesi',
+  d_own_review_hint:
+    'Kapatırsanız inceleme gerektiren oturumlar doğrudan 2earl arka ofisine bırakılır.',
+  d_review_gates: 'Katmanlar arası kendi ekibinizin incelemesi',
+  d_gate_1: 'Katman 1 sonrası (Katman 2’ye geçmeden önce)',
+  d_gate_2: 'Katman 2 sonrası (Katman 3’e geçmeden önce)',
+  d_leave_to_us: '2earl’e bırakıldı',
   d_layer3_documents_hint:
     'Yalnız e-Devlet belgeleri seçilebilir; her birinin karekodu kaynağında doğrulanır.',
   d_no_documents: 'Planınızda belge yok.',
@@ -2582,6 +2589,12 @@ const en: Record<Key, string> = {
   d_layers: 'Layers and price per verification',
   d_change_layer: 'Change layer',
   d_layer3_documents: 'e-Devlet documents to ask for',
+  d_own_review: 'Review by your own team',
+  d_own_review_hint: 'Turn off to leave all manual reviews to 2earl back office.',
+  d_review_gates: 'Own-team review between layers',
+  d_gate_1: 'After Layer 1 (before proceeding to Layer 2)',
+  d_gate_2: 'After Layer 2 (before proceeding to Layer 3)',
+  d_leave_to_us: 'Left to 2earl',
   d_layer3_documents_hint:
     'Only e-Devlet documents; each is checked at its source with its QR code.',
   d_no_documents: 'Your plan has no documents.',

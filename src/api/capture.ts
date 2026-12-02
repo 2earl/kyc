@@ -2,6 +2,7 @@ import { config } from '../config';
 import { currentText, filled, knownVersion, placeholderValues } from '../legal-store';
 import { deviceClass, gapBand, stepBand, traceTiming } from '../domain/capture-stats';
 import { isActive } from '../domain/session';
+import { type ReviewGate, parseReviewGates } from '../domain/layers';
 import { type Context, Hono } from 'hono';
 import { systemClock, todayUtc } from '../adapters/system';
 import { appendAudit, safeId, safeKey, safeToken } from '../audit';
@@ -95,17 +96,24 @@ interface Ctx2 {
   display_name: string;
   expires_at: number;
   layer: 1 | 2 | 3;
+  review_gates: ReviewGate[];
 }
 
 async function context(env: Env, tenantId: string, sessionId: string): Promise<Ctx2> {
   const r = await env.DB.prepare(
     `SELECT s.subject_ref, s.expect_sealed, s.identity_sealed, s.wrapped_key, s.return_url, s.locale, s.expires_at,
-            w.policy, w.min_age, w.layer, t.display_name
+            w.policy, w.min_age, w.layer, w.review_gates, w.own_review, t.display_name
      FROM sessions s JOIN workflows w ON w.id = s.workflow_id JOIN tenants t ON t.id = s.tenant_id
      WHERE s.tenant_id = ? AND s.id = ?`,
   )
     .bind(tenantId, sessionId)
-    .first<Omit<Ctx2, 'tenantId' | 'sessionId' | 'policy'> & { policy: string }>();
+    .first<
+      Omit<Ctx2, 'tenantId' | 'sessionId' | 'policy' | 'review_gates'> & {
+        policy: string;
+        review_gates: string;
+        own_review: number;
+      }
+    >();
   if (!r) throw new ApiError(404, 'not_found');
   // The operator's floor under every workflow (CCR-26).
   const floor = await config(env.DB, 'policy_floor');
@@ -115,6 +123,7 @@ async function context(env: Env, tenantId: string, sessionId: string): Promise<C
     tenantId,
     sessionId,
     policy: applyFloor(resolvePolicy(JSON.parse(r.policy)), floor),
+    review_gates: parseReviewGates(JSON.parse(r.review_gates || '[]'), r.layer, r.own_review === 1),
   };
 }
 
@@ -241,6 +250,7 @@ capture.get('/session', async (c) => {
     locale: ctx.locale,
     tenant_name: ctx.display_name,
     layer: ctx.layer,
+    card_done: ctx.identity_sealed !== null,
     expires_at: new Date(ctx.expires_at * 1000).toISOString(),
     progress: sum ? { cursor: sum.cursor, total: sum.total } : null,
     capture: { auto_capture: cap.auto_capture, torch: cap.torch },
@@ -540,6 +550,21 @@ capture.post('/challenges/:id', async (c) => {
     if (!fin.ok) return problem(c, fin.status, fin.code);
     const result = await finalize(c.env, tenantId, sessionId, 'system', now);
     return c.json({ outcome: r.outcome, state: result.decision, return_url: ctx.return_url });
+  }
+  if (
+    r.outcome.status === 'accepted' &&
+    r.outcome.next === 'document' &&
+    ctx.layer >= 2 &&
+    ctx.review_gates.includes(1)
+  ) {
+    const paused = await stub.pauseForGate(1, now);
+    if (!paused.ok) return problem(c, paused.status, paused.code);
+    return c.json({
+      outcome: r.outcome,
+      state: 'review',
+      review_gate: 1,
+      return_url: ctx.return_url,
+    });
   }
   return c.json({ outcome: r.outcome });
 });
@@ -1039,7 +1064,14 @@ capture.post('/face-match', async (c) => {
             score: s,
             reasons: ['FACE_MISMATCH'],
           };
-  await putCheck(c.env.DB, tenantId, sessionId, draft, systemClock.now());
+  const now = systemClock.now();
+  await putCheck(c.env.DB, tenantId, sessionId, draft, now);
+  const ctx = await context(c.env, tenantId, sessionId);
+  if (ctx.layer === 3 && ctx.review_gates.includes(2)) {
+    const paused = await sessionStub(c.env, sessionId).pauseForGate(2, now);
+    if (!paused.ok) return problem(c, paused.status, paused.code);
+    return c.json({ ok: true, state: 'review', review_gate: 2, return_url: ctx.return_url });
+  }
   return c.json({ ok: true });
 });
 

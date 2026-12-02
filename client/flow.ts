@@ -54,6 +54,8 @@ export interface SessionInfo {
   tenant: string | null;
   /** What the company's workflow verifies (CONTRACTS §26): 1 face, 2 + card, 3 + documents. */
   layer: 1 | 2 | 3;
+  /** True when resuming after a Layer 2 -> 3 own-team review gate. */
+  card_done?: boolean;
   /** The operator's published notice and consents; absent from an older server. */
   legal?: { notice: ShownText; consent: ShownText; document_consent: ShownText };
   /** The operator's card-step switches (CCR-26). */
@@ -255,7 +257,9 @@ export async function runCapture(
     let state = step === 'document' ? 'document' : await liveness(api, vision, ui, cameraOk);
     if (state === 'document')
       state =
-        info.layer === 1 ? await faceOnly(api, vision) : await document(api, vision, ui, cameraOk);
+        info.layer === 1
+          ? await faceOnly(api, vision)
+          : await document(api, vision, ui, cameraOk, info.card_done === true);
     vision.stop();
     await forget();
     return end(api, ui, state);
@@ -467,6 +471,7 @@ async function liveness(
       if (r.outcome.status === 'retry') ui.retry(r.outcome.reason);
       else {
         await ui.stepDone();
+        if (r.state === 'review') return 'review';
         if (r.outcome.next === 'document') return 'document';
       }
     }
@@ -487,7 +492,14 @@ async function document(
   vision: Vision,
   ui: Ui,
   cameraOk: boolean,
+  cardDone = false,
 ): Promise<string> {
+  if (cardDone) {
+    vision.stop();
+    await documents(api, ui);
+    const done = await api.json<Finished>('POST', '/c/v1/complete', {});
+    return remember(api, done).state;
+  }
   if (!cameraOk || !vision.cardReader()) return photographCard(api, vision, ui, cameraOk);
   try {
     // Back of the card: the MRZ. The server says how many tries are left.
@@ -530,10 +542,16 @@ async function document(
     remember(api, fr);
     if (fr.status === 'failed') return fr.state ?? 'declined';
     const similarity = await vision.match(front.portrait);
-    await api.json('POST', '/c/v1/face-match', {
-      similarity,
-      reference_evidence_id: mem(api).reference ?? f.evidence_id,
-    });
+    const fm = await api.json<{ ok: boolean; state?: string; return_url?: string | null }>(
+      'POST',
+      '/c/v1/face-match',
+      {
+        similarity,
+        reference_evidence_id: mem(api).reference ?? f.evidence_id,
+      },
+    );
+    remember(api, fm);
+    if (fm.state === 'review') return 'review';
   } catch (e) {
     if (e instanceof Cannot || e instanceof ModelsMissing) {
       if (e instanceof ModelsMissing) await ui.modelsMissing();

@@ -246,7 +246,13 @@ export const layersOf = (plan: PlanLimits | null): number[] => plan?.layers ?? [
  * documents checked by the operator. Documents only with layer 3, which needs at least one.
  */
 export function workflowBody(
-  f: { name: string; layer: number; documents: string[] },
+  f: {
+    name: string;
+    layer: number;
+    documents: string[];
+    own_review?: boolean;
+    review_gates?: number[];
+  },
   plan: PlanLimits | null,
 ): Made {
   const name = f.name.trim();
@@ -257,7 +263,11 @@ export function workflowBody(
   if (f.layer === 3 && documents.length === 0) return bad('documents');
   if (documents.length > 10 || !documents.every((d) => allowed.includes(d)))
     return bad('documents');
-  return { ok: true, body: { name, layer: f.layer, documents } };
+  const own_review = f.own_review ?? true;
+  const review_gates = own_review
+    ? ([1, 2] as const).filter((g) => g < f.layer && (f.review_gates ?? []).includes(g))
+    : [];
+  return { ok: true, body: { name, layer: f.layer, documents, own_review, review_gates } };
 }
 
 /** Where an endpoint's events come from (CONTRACTS §26): results of layers 1–2, or of layer 3. */

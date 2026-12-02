@@ -4,7 +4,7 @@ import { appendAudit, safeId } from '../audit';
 import { requireScope } from '../auth/login-token';
 import { type AssuranceLevel } from '../contracts';
 import { REVIEW_MODES, type ReviewMode, notInPlan } from '../domain/billing';
-import { type Layer, isLayer, rulesOf } from '../domain/layers';
+import { type Layer, isLayer, parseReviewGates, rulesOf } from '../domain/layers';
 import { newId } from '../domain/ids';
 import { activePlan } from '../entitlements';
 import { resolvePolicy } from '../domain/policy';
@@ -27,6 +27,8 @@ interface Row {
   review_mode: string;
   documents: string;
   layer: number;
+  review_gates: string;
+  own_review: number;
 }
 const view = (r: Row) => ({
   id: r.id,
@@ -36,6 +38,8 @@ const view = (r: Row) => ({
   required_level: r.required_level,
   review_policy: r.review_policy,
   review_mode: r.review_mode,
+  own_review: r.own_review === 1,
+  review_gates: JSON.parse(r.review_gates || '[]') as number[],
   documents: JSON.parse(r.documents) as string[],
   retention: r.retention,
   four_eyes: r.four_eyes === 1,
@@ -43,7 +47,7 @@ const view = (r: Row) => ({
   policy: resolvePolicy(JSON.parse(r.policy)),
 });
 const COLS =
-  'id, name, is_default, required_level, review_policy, retention, four_eyes, min_age, policy, review_mode, documents, layer';
+  'id, name, is_default, required_level, review_policy, retention, four_eyes, min_age, policy, review_mode, documents, layer, review_gates, own_review';
 
 export const workflows = new Hono<AppEnv>();
 workflows.use('*', requireScope('kyc:config.write'));
@@ -71,6 +75,16 @@ function fields(b: Record<string, unknown>, partial: boolean) {
     out.layer = b.layer;
     out.review_policy = r.review_policy;
     out.review_mode = r.review_mode;
+  }
+  if (b.own_review !== undefined) {
+    if (typeof b.own_review !== 'boolean') throw new ApiError(422, 'invalid_field', 'own_review');
+    out.own_review = b.own_review ? 1 : 0;
+  }
+  if (b.review_gates !== undefined) {
+    if (!Array.isArray(b.review_gates) || !b.review_gates.every((g) => g === 1 || g === 2)) {
+      throw new ApiError(422, 'invalid_field', 'review_gates');
+    }
+    out.review_gates = JSON.stringify(b.review_gates);
   }
   if (b.documents !== undefined) {
     const d = b.documents;
@@ -186,6 +200,17 @@ workflows.post('/', async (c) => {
     const r = rulesOf(layer);
     Object.assign(f, { layer, review_mode: r.review_mode, review_policy: r.review_policy });
   }
+  const ownReview = (f.own_review ?? 1) === 1;
+  const parsedGates = parseReviewGates(
+    JSON.parse(String(f.review_gates ?? '[]')),
+    Number(f.layer) as Layer,
+    ownReview,
+  );
+  f.review_gates = JSON.stringify(parsedGates);
+  if (!ownReview) {
+    const plan = await activePlan(c.env.DB, tenantId);
+    f.review_mode = plan?.features.review_modes.includes('managed') ? 'managed' : 'auto';
+  }
   await checkAgainstPlan(c.env, tenantId, {
     required_level: String(f.required_level ?? 'AL1'),
     review_mode: String(f.review_mode ?? 'tenant'),
@@ -203,8 +228,8 @@ workflows.post('/', async (c) => {
       ? 1
       : 0;
   await c.env.DB.prepare(
-    `INSERT INTO workflows (id, tenant_id, name, is_default, required_level, review_policy, retention, four_eyes, min_age, policy, review_mode, documents, layer, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO workflows (id, tenant_id, name, is_default, required_level, review_policy, retention, four_eyes, min_age, policy, review_mode, documents, layer, review_gates, own_review, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -220,6 +245,8 @@ workflows.post('/', async (c) => {
       f.review_mode ?? 'tenant',
       f.documents ?? '[]',
       f.layer,
+      f.review_gates,
+      f.own_review ?? 1,
       now,
       now,
     )
@@ -246,13 +273,37 @@ workflows.patch('/:id', async (c) => {
   const id = c.req.param('id');
   if (Object.keys(f).length === 0) throw new ApiError(422, 'nothing_to_change');
   const current = await c.env.DB.prepare(
-    'SELECT required_level, review_mode, documents, layer FROM workflows WHERE tenant_id = ? AND id = ?',
+    'SELECT required_level, review_mode, documents, layer, review_gates, own_review FROM workflows WHERE tenant_id = ? AND id = ?',
   )
     .bind(tenantId, id)
-    .first<{ required_level: string; review_mode: string; documents: string; layer: number }>();
+    .first<{
+      required_level: string;
+      review_mode: string;
+      documents: string;
+      layer: number;
+      review_gates: string;
+      own_review: number;
+    }>();
   if (!current) return problem(c, 404, 'not_found');
   // Leaving layer 3 drops the documents that only layer 3 may ask for.
   if (f.layer !== undefined && f.layer !== 3 && f.documents === undefined) f.documents = '[]';
+  const nextLayer = Number(f.layer ?? current.layer) as Layer;
+  const nextOwn = (f.own_review ?? current.own_review) === 1;
+  if (f.own_review !== undefined || f.review_gates !== undefined || f.layer !== undefined) {
+    const rawGates: unknown = JSON.parse(String(f.review_gates ?? current.review_gates));
+    f.review_gates = JSON.stringify(parseReviewGates(rawGates, nextLayer, nextOwn));
+  }
+  if (f.own_review !== undefined || f.layer !== undefined) {
+    if (!nextOwn) {
+      const plan = await activePlan(c.env.DB, tenantId);
+      f.review_mode = plan?.features.review_modes.includes('managed') ? 'managed' : 'auto';
+      f.review_policy = rulesOf(nextLayer).review_policy;
+    } else {
+      const r = rulesOf(nextLayer);
+      f.review_mode = r.review_mode;
+      f.review_policy = r.review_policy;
+    }
+  }
   if (
     Object.keys(f).some((k) => ['required_level', 'review_mode', 'documents', 'layer'].includes(k))
   )
@@ -260,10 +311,14 @@ workflows.patch('/:id', async (c) => {
       required_level: String(f.required_level ?? current.required_level),
       review_mode: String(f.review_mode ?? current.review_mode),
       documents: String(f.documents ?? current.documents),
-      layer: Number(f.layer ?? current.layer),
+      layer: nextLayer,
     });
   // Review settings belong to the layer: an old client changing them alone cannot break it.
-  if (f.layer === undefined && (f.review_mode !== undefined || f.review_policy !== undefined)) {
+  if (
+    f.layer === undefined &&
+    f.own_review === undefined &&
+    (f.review_mode !== undefined || f.review_policy !== undefined)
+  ) {
     const r = rulesOf(current.layer as Layer);
     f.review_mode = r.review_mode;
     f.review_policy = r.review_policy;
