@@ -32,7 +32,8 @@ export const CONSOLE_SCOPE = 'kyc:console';
 /** A staff sign-in must show a second factor verified this recently. */
 export const AAL2_FRESH_S = 300;
 const LOGIN_COOKIE = 'kyc_login'; // __Host-kyc_login: state + PKCE verifier, ten minutes
-const SAFE_NEXT = /^\/(console|admin|backoffice|join|signup|start)(\/[A-Za-z0-9._~/-]*)?$/;
+const SAFE_NEXT =
+  /^\/(console|admin|backoffice|join|signup|start)(\/[A-Za-z0-9._~/-]*)?(\?org=org_[A-Za-z0-9_-]{1,60})?$/;
 const DEFAULT_NEXT = '/console/me';
 const BACKCHANNEL_EVENT = 'http://schemas.openid.net/event/backchannel-logout';
 
