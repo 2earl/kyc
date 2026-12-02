@@ -30,7 +30,7 @@ import { type DashCtx, renderDashboard } from './dashboard';
 import { h } from './dom';
 import { type Lang, pickLang, strings } from './i18n';
 import { dashTabs } from './logic';
-import { renderJoin, renderSignup } from './onboarding';
+import { onboardingSteps, renderJoin, renderSignup } from './onboarding';
 import { icon, initialsOf, mark } from './ui';
 
 /** One app, three areas: the customer dashboard, staff administration and the back office. */
@@ -432,7 +432,7 @@ const errorLine = () => {
 };
 
 const signInHref = (area: 'staff' | 'tenant', next: string) =>
-  `/console/login?area=${area}&next=${next}`;
+  `/console/login?area=${area}&next=${encodeURIComponent(next)}`;
 
 function gateFrame(wide: boolean, ...body: (Node | null)[]): void {
   app.className = 'gate-page';
@@ -494,15 +494,25 @@ function home(): void {
 
 /** Invitation (`/join/<link>`) and sign-up (`/signup`): one page each, outside the shell. */
 async function onboard(): Promise<void> {
-  const here = location.pathname;
+  const here = location.pathname + (AREA === 'signup' ? location.search : '');
   const title = t(AREA === 'join' ? 'o_join_title_plain' : 'o_signup_title');
   const primary = (href: string, label: string) =>
     h('a', { class: 'btn primary block', href }, label);
   if (!me) {
-    gate(
-      title,
-      t(AREA === 'join' ? 'o_join_sign_in' : 'o_signup_sign_in'),
-      primary(signInHref('tenant', here), t('o_sign_in_continue')),
+    gateFrame(
+      false,
+      onboardingSteps(t, 1),
+      h('h1', {}, title),
+      h('p', { class: 'gate-lead' }, t(AREA === 'join' ? 'o_join_sign_in' : 'o_signup_sign_in')),
+      errorLine(),
+      h(
+        'div',
+        { class: 'gate-actions' },
+        primary(signInHref('tenant', here), t('o_sign_in_continue')),
+        AREA === 'signup'
+          ? h('a', { class: 'btn ghost block', href: '/console' }, t('g_already_have'))
+          : null,
+      ),
     );
     return;
   }
@@ -514,13 +524,16 @@ async function onboard(): Promise<void> {
     );
     return;
   }
+  const switchAccount = () => {
+    void api.post('/console/logout').finally(() => location.assign(signInHref('tenant', here)));
+  };
   const page = h('div', { class: 'onboard' }, h('div', { class: 'loading' }, t('s_loading')));
   gateFrame(true, page);
   try {
     if (AREA === 'join') {
-      const token = here.slice('/join/'.length);
-      await renderJoin(page, api, t, token, signOutButton);
-    } else await renderSignup(page, api, t, me.candidates ?? []);
+      const token = location.pathname.slice('/join/'.length);
+      await renderJoin(page, api, t, token, signOutButton, me, switchAccount);
+    } else await renderSignup(page, api, t, me.candidates ?? [], me, switchAccount);
   } catch (e) {
     page.replaceChildren(
       h(
@@ -553,6 +566,16 @@ async function boot(): Promise<void> {
       title,
       t(wantStaff ? 'signInNote' : 'd_signInNote'),
       primary(signInHref(wantStaff ? 'staff' : 'tenant', next), t('signIn')),
+      !wantStaff
+        ? h('a', { class: 'btn secondary block', href: '/signup' }, t('g_register'))
+        : null,
+      h(
+        'div',
+        { class: 'gate-links' },
+        h('a', { href: '/' }, t('g_home_link')),
+        h('span', { class: 'muted', 'aria-hidden': 'true' }, '·'),
+        h('a', { href: '/docs' }, t('g_docs_link')),
+      ),
     );
     return;
   }

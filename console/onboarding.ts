@@ -110,6 +110,50 @@ function after(r: { tenant_id: string; checkout_url: string | null }) {
   location.assign(r.checkout_url ?? `/console#/${r.tenant_id}/overview`);
 }
 
+export interface OnboardUser {
+  email?: string | null;
+  name?: string | null;
+}
+
+/** 3-step onboarding progress bar: 1. 2earl account -> 2. Organization & plan -> 3. Ready. */
+export function onboardingSteps(t: T, active: 1 | 2 | 3): HTMLElement {
+  const steps: [1 | 2 | 3, string][] = [
+    [1, t('o_step_account')],
+    [2, t('o_step_org')],
+    [3, t('o_step_ready')],
+  ];
+  return h(
+    'ol',
+    { class: 'onboard-steps', 'aria-label': 'Steps' },
+    ...steps.map(([n, label]) =>
+      h(
+        'li',
+        {
+          class: `onboard-step${n < active ? ' done' : n === active ? ' active' : ''}`,
+          ...(n === active ? { 'aria-current': 'step' } : {}),
+        },
+        h('span', { class: 'step-num' }, n < active ? '✓' : String(n)),
+        h('span', { class: 'step-label' }, label),
+      ),
+    ),
+  );
+}
+
+function signedInBar(
+  t: T,
+  user: OnboardUser | undefined,
+  onSwitch?: () => void,
+): HTMLElement | null {
+  const label = user?.email ?? user?.name;
+  if (!label) return null;
+  return h(
+    'div',
+    { class: 'signed-in-bar' },
+    h('span', {}, t('o_signed_in_as'), ' ', h('strong', {}, label)),
+    onSwitch ? button(t('o_switch_account'), { kind: 'ghost', onClick: onSwitch }) : null,
+  );
+}
+
 /**
  * Sign-up. A person who owns or administers organizations in login (`candidates`, CCR-15) starts
  * KYC with one of them, the first chosen (or the one in `?org=`); "a new company" makes another.
@@ -119,6 +163,8 @@ export async function renderSignup(
   api: Api,
   t: T,
   candidates: { id: string; name: string }[] = [],
+  user?: OnboardUser,
+  onSwitch?: () => void,
 ): Promise<void> {
   const info = await api.get<PublicInfo>('/console/v1/plans');
   let plan: string | null = info.data[0]?.id ?? null;
@@ -129,9 +175,15 @@ export async function renderSignup(
     name: 'company_name',
     autocomplete: 'organization',
     maxlength: '120',
+    placeholder: t('o_company_hint'),
   });
   const nameField = field(t('o_company'), name, t('o_company_hint'));
   nameField.hidden = org !== null;
+  const out = h('p', { class: 'form-error', role: 'alert', hidden: true });
+  const clearErr = () => {
+    out.hidden = true;
+  };
+  name.addEventListener('input', clearErr);
   const which = candidates.length
     ? h(
         'fieldset',
@@ -149,6 +201,7 @@ export async function renderSignup(
               onchange: () => {
                 org = c.id === '' ? null : c.id;
                 nameField.hidden = org !== null;
+                clearErr();
                 if (org === null) name.focus();
               },
             }),
@@ -159,22 +212,36 @@ export async function renderSignup(
       )
     : null;
   const terms = agreement(t, info.agreement_version);
-  const out = h('p', { class: 'form-error', role: 'alert', hidden: true });
+  terms.box.addEventListener('change', clearErr);
   const submit = button(t('o_signup_submit'), { kind: 'primary', type: 'submit' });
   const form = h(
     'form',
     {
       class: 'onboard-form',
+      novalidate: true,
       onsubmit: (e) => {
         e.preventDefault();
         out.hidden = true;
         const named = org !== null || name.value.trim().length >= 2;
-        if (!named || plan === null || !terms.box.checked) {
+        if (!named) {
+          out.textContent = t('o_need_company');
+          out.hidden = false;
+          name.focus();
+          return;
+        }
+        if (plan === null) {
           out.textContent = t('o_fill_all');
           out.hidden = false;
           return;
         }
+        if (!terms.box.checked) {
+          out.textContent = t('o_need_agree');
+          out.hidden = false;
+          terms.box.focus();
+          return;
+        }
         submit.disabled = true;
+        submit.textContent = t('o_submitting');
         api
           .post<{ tenant_id: string; checkout_url: string | null }>('/console/v1/signup', {
             ...(org !== null ? { org_id: org } : { company_name: name.value.trim() }),
@@ -184,6 +251,7 @@ export async function renderSignup(
           })
           .then(after, (err: unknown) => {
             submit.disabled = false;
+            submit.textContent = t('o_signup_submit');
             out.textContent = problemText(t, err);
             out.hidden = false;
           });
@@ -199,8 +267,10 @@ export async function renderSignup(
     h('div', { class: 'form-foot' }, out, submit),
   );
   root.replaceChildren(
+    onboardingSteps(t, 2),
     h('h1', {}, t('o_signup_title')),
     h('p', { class: 'gate-lead' }, t('o_signup_lead')),
+    signedInBar(t, user, onSwitch) ?? '',
     devBanner(t, info.payments) ?? '',
     form,
     supportLine(t, info),
@@ -223,6 +293,8 @@ export async function renderJoin(
   t: T,
   token: string,
   signOut: () => Node,
+  user?: OnboardUser,
+  onSwitch?: () => void,
 ): Promise<void> {
   const info = await api.get<PublicInfo>('/console/v1/plans');
   let view: JoinView;
@@ -238,7 +310,9 @@ export async function renderJoin(
   }
   if (!view.address_matches) {
     root.replaceChildren(
+      onboardingSteps(t, 2),
       h('h1', {}, t('o_join_title').replace('{company}', view.company_name)),
+      signedInBar(t, user, onSwitch) ?? '',
       h(
         'div',
         { class: 'alert warning', role: 'alert' },
@@ -257,20 +331,31 @@ export async function renderJoin(
   let plan: string | null = plans[0]?.id ?? null;
   const terms = agreement(t, info.agreement_version);
   const out = h('p', { class: 'form-error', role: 'alert', hidden: true });
+  terms.box.addEventListener('change', () => {
+    out.hidden = true;
+  });
   const submit = button(t('o_join_submit'), { kind: 'primary', type: 'submit' });
   const form = h(
     'form',
     {
       class: 'onboard-form',
+      novalidate: true,
       onsubmit: (e) => {
         e.preventDefault();
         out.hidden = true;
-        if (plan === null || !terms.box.checked) {
+        if (plan === null) {
           out.textContent = t('o_fill_all');
           out.hidden = false;
           return;
         }
+        if (!terms.box.checked) {
+          out.textContent = t('o_need_agree');
+          out.hidden = false;
+          terms.box.focus();
+          return;
+        }
         submit.disabled = true;
+        submit.textContent = t('o_submitting');
         api
           .post<{ tenant_id: string; checkout_url: string | null }>(
             `/console/v1/join/${encodeURIComponent(token)}`,
@@ -282,6 +367,7 @@ export async function renderJoin(
           )
           .then(after, (err: unknown) => {
             submit.disabled = false;
+            submit.textContent = t('o_join_submit');
             out.textContent = problemText(t, err);
             out.hidden = false;
           });
@@ -295,9 +381,17 @@ export async function renderJoin(
     terms.el,
     h('div', { class: 'form-foot' }, out, submit),
   );
+  const expDate = new Date(view.expires_at * 1000).toISOString().slice(0, 10);
   root.replaceChildren(
+    onboardingSteps(t, 2),
     h('h1', {}, t('o_join_title').replace('{company}', view.company_name)),
     h('p', { class: 'gate-lead' }, t('o_join_lead')),
+    signedInBar(t, user, onSwitch) ?? '',
+    h(
+      'p',
+      { class: 'invite-meta' },
+      t('o_invite_details').replace('{email}', view.email_hint).replace('{date}', expDate),
+    ),
     devBanner(t, info.payments) ?? '',
     form,
     supportLine(t, info),
