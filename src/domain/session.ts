@@ -10,7 +10,7 @@ const NEXT: Readonly<Record<SessionState, readonly SessionState[]>> = {
   liveness: ['document', 'expired', 'abandoned', 'cancelled'],
   document: ['processing', 'expired', 'abandoned', 'cancelled'],
   processing: ['approved', 'declined', 'review'],
-  review: ['approved', 'declined', 'liveness', 'cancelled'],
+  review: ['approved', 'declined', 'liveness', 'document', 'cancelled'],
   approved: [],
   declined: [],
   expired: [],

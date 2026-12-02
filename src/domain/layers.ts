@@ -37,6 +37,23 @@ export function rulesOf(layer: Layer): LayerRules {
   }
 }
 
+export type ReviewGate = 1 | 2;
+
+/**
+ * Valid between-layer own-team review gates for a workflow layer:
+ * - If `ownReview` is false ("leave things to us"), no own-team gates are active.
+ * - Gate 1 pauses after Layer 1 (before Layer 2); valid when `layer >= 2`.
+ * - Gate 2 pauses after Layer 2 (before Layer 3); valid when `layer === 3`.
+ */
+export function parseReviewGates(raw: unknown, layer: Layer, ownReview: boolean): ReviewGate[] {
+  if (!ownReview || !Array.isArray(raw)) return [];
+  const valid = new Set<ReviewGate>();
+  for (const x of raw as unknown[]) {
+    if ((x === 1 || x === 2) && x < layer) valid.add(x);
+  }
+  return ([1, 2] as const).filter((g) => valid.has(g));
+}
+
 /** Checks only the server (or a reviewer) may vouch for, by layer: a client's pass never counts. */
 export function serverRequired(layer: Layer): CheckKind[] {
   const face: CheckKind[] = ['consent', 'liveness_protocol'];

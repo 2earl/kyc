@@ -135,10 +135,10 @@ review.post('/:id/decision', async (c) => {
   if (!loaded) return problem(c, 404, 'not_found');
   if (loaded.row.state !== 'review') return problem(c, 409, 'not_in_review');
   const wf = await c.env.DB.prepare(
-    'SELECT w.four_eyes FROM workflows w JOIN sessions s ON s.workflow_id = w.id WHERE s.tenant_id = ? AND s.id = ?',
+    'SELECT w.four_eyes, s.review_gate FROM workflows w JOIN sessions s ON s.workflow_id = w.id WHERE s.tenant_id = ? AND s.id = ?',
   )
     .bind(tenantId, id)
-    .first<{ four_eyes: number }>();
+    .first<{ four_eyes: number; review_gate: number | null }>();
 
   const now = systemClock.now();
   const already = await c.env.DB.prepare(
@@ -198,6 +198,16 @@ review.post('/:id/decision', async (c) => {
   }
 
   if (outcome === 'retry') return c.json({ status: 'retry_requested' });
+  if (outcome === 'approved' && (wf?.review_gate === 1 || wf?.review_gate === 2)) {
+    const res = await sessionStub(c.env, id).resumeAfterGate(now);
+    if (!res.ok) return problem(c, res.status, res.code);
+    const after = await loadSession(c.env.DB, tenantId, id);
+    return c.json({
+      status: 'advanced',
+      next_layer: wf.review_gate + 1,
+      session: after ? toResource(after.row, after.checks) : null,
+    });
+  }
   await putCheck(
     c.env.DB,
     tenantId,
