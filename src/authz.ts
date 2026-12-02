@@ -43,7 +43,7 @@ interface AuthzBinding {
   permissionsOf(q: {
     subject: Subject;
     orgId?: string | null;
-    context?: { aal2At?: number | null; scopes?: string[] };
+    context?: { aal2At?: number | null; scopes?: string[]; ip?: string | null };
   }): Promise<Answer>;
 }
 interface OrgsBinding {
@@ -65,7 +65,7 @@ export async function permissionsOf(
   env: Env,
   subject: Subject,
   orgId: string | null,
-  context: { aal2At?: number | null; scopes?: string[] } = {},
+  context: { aal2At?: number | null; scopes?: string[]; ip?: string | null } = {},
 ): Promise<{ permissions: Set<string>; roles: string[] }> {
   const authz = (env as unknown as { AUTHZ?: AuthzBinding }).AUTHZ;
   if (!authz) throw new AuthzUnavailable();
