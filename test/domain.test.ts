@@ -248,6 +248,7 @@ describe('session state machine (WP-09 AC1)', () => {
       'review>approved',
       'review>declined',
       'review>liveness',
+      'review>document',
       'review>cancelled',
     ]);
     for (const s of ['created', 'opened', 'consented', 'liveness', 'document']) {

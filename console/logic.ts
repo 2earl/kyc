@@ -267,7 +267,16 @@ export function workflowBody(
   const review_gates = own_review
     ? ([1, 2] as const).filter((g) => g < f.layer && (f.review_gates ?? []).includes(g))
     : [];
-  return { ok: true, body: { name, layer: f.layer, documents, own_review, review_gates } };
+  return {
+    ok: true,
+    body: {
+      name,
+      layer: f.layer,
+      documents,
+      ...(f.own_review !== undefined ? { own_review } : {}),
+      ...(f.own_review !== undefined || f.review_gates !== undefined ? { review_gates } : {}),
+    },
+  };
 }
 
 /** Where an endpoint's events come from (CONTRACTS §26): results of layers 1–2, or of layer 3. */
