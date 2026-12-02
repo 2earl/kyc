@@ -253,6 +253,11 @@ steps:
         -d client_id=$KYC_CLIENT_ID \\
         -d resource=${resource}`) +
         `<h3>${t.auth_secret}</h3><p>${t.auth_secret_p}</p>` +
+        `<div class="docs-callout">${
+          tr
+            ? '<strong>STS Yetki Devri (RFC 8693 / 9068) ve DPoP (RFC 9449):</strong> Mikroservisleriniz login.2earl.com STS üzerinden kapsamı daraltılmış veya <em>On-Behalf-Of</em> (<code>act</code> zincirli) JWT erişim belirteçleri alabilir. Anahtara bağlı (<code>DPoP</code>) belirteçlerde <code>Authorization: DPoP …</code> ve <code>DPoP</code> kanıt başlığı birlikte doğrulanır.'
+            : '<strong>STS Delegation (RFC 8693 / 9068) &amp; DPoP (RFC 9449):</strong> Workloads can exchange tokens at login.2earl.com for downscoped or <em>On-Behalf-Of</em> (<code>act</code>-chained) JWTs. Sender-constrained tokens sent with <code>Authorization: DPoP …</code> and a <code>DPoP</code> proof header are verified live.'
+        }</div>` +
         `<h3>${t.scopes}</h3><table><tbody>${[
           [
             'kyc:sessions.write',

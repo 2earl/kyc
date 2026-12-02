@@ -1,4 +1,5 @@
 import type { Context, MiddlewareHandler } from 'hono';
+import type { ActorClaim } from './authz';
 
 export interface Vars {
   requestId: string;
@@ -16,6 +17,10 @@ export interface Vars {
   memberRoles: readonly string[];
   /** When the console person last confirmed a second factor (CCR-16); null: not in this session. */
   aal2At: number | null;
+  /** RFC 8693 §4.1 delegation actor chain when authenticated via STS OBO token. */
+  actorChain?: ActorClaim | null;
+  /** Key thumbprint (RFC 9449) when authenticated with a DPoP-bound token. */
+  dpopJkt?: string | null;
 }
 export type AppEnv = { Bindings: Env; Variables: Vars };
 export type Ctx = Context<AppEnv>;

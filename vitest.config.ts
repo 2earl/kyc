@@ -39,9 +39,15 @@ const loginStandIn = {
       'kyc:data.delete': ['kyc:data.delete'], 'kyc:config.write': ['kyc:config.write'],
       'kyc:usage.read': ['kyc:usage.read'],
     };
+    const deniedIps = new Map(); // subjectId -> Set(ip)
+    let lastAuthzContext = null;
     export class Authorization extends WorkerEntrypoint {
       async permissionsOf({ subject, orgId, context }) {
         if (globalThis.__authzDown) throw new Error('down');
+        lastAuthzContext = { subject, orgId, context: context ?? null };
+        if (context && context.ip && deniedIps.get(subject.id)?.has(context.ip)) {
+          return { permissions: [], scoped: {}, roles: [], baseRole: null };
+        }
         if (orgId && enrolState(orgId) !== 'active')
           return { permissions: [], scoped: {}, roles: [], baseRole: null };
         const g = grants.get(subject.id + '|' + (orgId ?? ''));
@@ -54,6 +60,15 @@ const loginStandIn = {
         }
         return { permissions: permissions.sort(), scoped: {}, roles: g ? g.roles : [], baseRole: null };
       }
+      async check({ subject, action, orgId, context }) {
+        const res = await this.permissionsOf({ subject, orgId, context });
+        return { decision: res.permissions.includes(action) };
+      }
+      async testDenyIp(subjectId, ip) {
+        if (!deniedIps.has(subjectId)) deniedIps.set(subjectId, new Set());
+        deniedIps.get(subjectId).add(ip);
+      }
+      async testLastContext() { return lastAuthzContext; }
       async testGive(subjectId, orgId, permissions, roles = []) {
         grants.set(subjectId + '|' + (orgId ?? ''), { permissions, roles });
         if (orgId) {
@@ -190,10 +205,30 @@ const loginStandIn = {
         return { ok: true };
       }
     }
+    let testJwks = { keys: [] };
     export default class extends WorkerEntrypoint {
+      async testSetJwks(jwks) { testJwks = jwks; }
       async validateToken(resource, token) {
+        if (resource !== 'https://kyc.2earl.com') return null;
+        const obo = /^obo:([^:]+):([^:]+):([^:]+):(.*)$/.exec(token);
+        if (obo) {
+          const scopes = obo[4].split(',').filter(Boolean);
+          const id = 'user_' + obo[1];
+          const act = { sub: 'sa_' + obo[2], client_id: obo[2] };
+          return {
+            props: {
+              uid: id, authTime: 0,
+              aal2At: scopes.includes('aal2') ? Math.floor(Date.now() / 1000) : null,
+              org: obo[3],
+              act,
+            },
+            act,
+            audience: resource, expiresAt: Math.floor(Date.now() / 1000) + 900,
+            scope: scopes, userId: id, clientId: obo[2],
+          };
+        }
         const m = /^t:([^:]+):(.*)$/.exec(token);
-        if (!m || resource !== 'https://kyc.2earl.com') return null;
+        if (!m) return null;
         const org = saOrg.get(m[1]);
         const id = org ? 'sa_' + m[1] : 'user_' + m[1];
         return {
@@ -206,10 +241,40 @@ const loginStandIn = {
           scope: m[2].split(',').filter(Boolean), userId: id, clientId: m[1],
         };
       }
+      async validateRequest(resource, req) {
+        if (resource !== 'https://kyc.2earl.com') return { ok: false, error: 'invalid_token', description: 'Bad resource', wwwAuthenticate: 'Bearer error="invalid_token"' };
+        const m = /^(Bearer|DPoP) (.+)$/i.exec(req.authorization ?? '');
+        if (!m) return { ok: false, error: 'invalid_token', description: 'No access token', wwwAuthenticate: 'Bearer error="invalid_token"' };
+        const scheme = m[1].toLowerCase();
+        const raw = m[2];
+        const dpop = /^dpop:([^:]+):([^:]+):(.*)$/.exec(raw);
+        if (dpop) {
+          if (scheme !== 'dpop') return { ok: false, error: 'invalid_token', description: 'Needs DPoP', wwwAuthenticate: 'DPoP error="invalid_token"' };
+          if (req.dpop !== dpop[2]) return { ok: false, error: 'invalid_dpop_proof', description: 'Bad proof', wwwAuthenticate: 'DPoP error="invalid_dpop_proof"' };
+          const org = saOrg.get(dpop[1]);
+          const id = org ? 'sa_' + dpop[1] : 'user_' + dpop[1];
+          return {
+            ok: true,
+            token: {
+              props: { uid: id, authTime: 0, aal2At: null, ...(org ? { kind: 'service_account', org } : {}) },
+              audience: resource, expiresAt: Math.floor(Date.now() / 1000) + 900,
+              scope: dpop[3].split(',').filter(Boolean), userId: id, clientId: dpop[1],
+              jkt: dpop[2],
+            },
+          };
+        }
+        if (scheme === 'dpop') return { ok: false, error: 'invalid_token', description: 'Bearer token only', wwwAuthenticate: 'Bearer error="invalid_token"' };
+        const tok = await this.validateToken(resource, raw);
+        if (!tok) return { ok: false, error: 'invalid_token', description: 'Unknown token', wwwAuthenticate: 'Bearer error="invalid_token"' };
+        return { ok: true, token: tok };
+      }
       // Token endpoint for the console. Code form: c:<user>:<scopes>; 'aal2' in the scopes
       // means the user just verified a second factor.
       async fetch(req) {
         const u = new URL(req.url);
+        if (u.pathname === '/.well-known/jwks.json' && req.method === 'GET') {
+          return Response.json(testJwks);
+        }
         const bad = () => Response.json({ error: 'invalid_grant' }, { status: 400 });
         if (u.pathname !== '/oauth/token' || req.method !== 'POST') return new Response('', { status: 404 });
         const p = new URLSearchParams(await req.text());

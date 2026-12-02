@@ -14,6 +14,8 @@ export interface ConsoleSession {
   area: Area;
   csrf: string;
   aal2At: number | null;
+  expiresAt: number;
+  sid: string | null;
 }
 
 const randomToken = () => b64u.enc(crypto.getRandomValues(new Uint8Array(32)));
@@ -36,14 +38,15 @@ export async function createSession(
   area: Area,
   aal2At: number | null,
   now: number,
+  sid: string | null = null,
 ): Promise<void> {
   const token = randomToken();
   const csrf = randomToken();
   await c.env.DB.prepare(
-    `INSERT INTO console_sessions (id_hash, user_id, area, csrf, aal2_at, created_at, last_seen_at, expires_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO console_sessions (id_hash, user_id, area, csrf, aal2_at, sid, created_at, last_seen_at, expires_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(await sha256Hex(token), userId, area, csrf, aal2At, now, now, now + SESSION_MAX_S)
+    .bind(await sha256Hex(token), userId, area, csrf, aal2At, sid, now, now, now + SESSION_MAX_S)
     .run();
   setCookie(c, SESSION_COOKIE, token, cookieOpts(SESSION_MAX_S));
 }
@@ -54,7 +57,7 @@ export async function readSession(c: Context<AppEnv>, now: number): Promise<Cons
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   const id = await sha256Hex(token);
   const row = await c.env.DB.prepare(
-    'SELECT user_id, area, csrf, aal2_at, last_seen_at, expires_at FROM console_sessions WHERE id_hash = ?',
+    'SELECT user_id, area, csrf, aal2_at, sid, last_seen_at, expires_at FROM console_sessions WHERE id_hash = ?',
   )
     .bind(id)
     .first<{
@@ -62,6 +65,7 @@ export async function readSession(c: Context<AppEnv>, now: number): Promise<Cons
       area: Area;
       csrf: string;
       aal2_at: number | null;
+      sid: string | null;
       last_seen_at: number;
       expires_at: number;
     }>();
@@ -75,7 +79,14 @@ export async function readSession(c: Context<AppEnv>, now: number): Promise<Cons
     await c.env.DB.prepare('UPDATE console_sessions SET last_seen_at = ? WHERE id_hash = ?')
       .bind(now, id)
       .run();
-  return { userId: row.user_id, area: row.area, csrf: row.csrf, aal2At: row.aal2_at };
+  return {
+    userId: row.user_id,
+    area: row.area,
+    csrf: row.csrf,
+    aal2At: row.aal2_at,
+    expiresAt: row.expires_at,
+    sid: row.sid,
+  };
 }
 
 export async function destroySession(c: Context<AppEnv>): Promise<void> {
@@ -85,6 +96,21 @@ export async function destroySession(c: Context<AppEnv>): Promise<void> {
       .bind(await sha256Hex(token))
       .run();
   deleteCookie(c, SESSION_COOKIE, { prefix: 'host', secure: true, path: '/' });
+}
+
+/** Revokes console sessions for a user (all sessions, or one matching OIDC `sid`). */
+export async function revokeSessions(
+  db: D1Database,
+  userId: string,
+  sid: string | null = null,
+): Promise<number> {
+  const res = sid
+    ? await db
+        .prepare('DELETE FROM console_sessions WHERE user_id = ? AND (sid = ? OR sid IS NULL)')
+        .bind(userId, sid)
+        .run()
+    : await db.prepare('DELETE FROM console_sessions WHERE user_id = ?').bind(userId).run();
+  return res.meta.changes;
 }
 
 export const isUnsafe = (method: string) => !['GET', 'HEAD', 'OPTIONS'].includes(method);

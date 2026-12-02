@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { type JSONWebKeySet, createLocalJWKSet, jwtVerify } from 'jose';
 import { personFields, profilesOf } from '../people';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { systemClock } from '../adapters/system';
@@ -8,7 +9,15 @@ import { LIMITS, hit, ipKey } from '../limits';
 import { memberRole, orgs, permissionsOf, staffLabels } from '../authz';
 import { staffPermissionsOf } from './staff';
 import { enrolAsOwner, enrolmentOf } from '../enrolment';
-import { type Area, createSession, csrfOk, destroySession, isUnsafe, readSession } from './session';
+import {
+  type Area,
+  createSession,
+  csrfOk,
+  destroySession,
+  isUnsafe,
+  readSession,
+  revokeSessions,
+} from './session';
 
 /**
  * Console sign-in (WP-52): OAuth code flow with PKCE S256 against login. login issues opaque
@@ -25,11 +34,13 @@ export const AAL2_FRESH_S = 300;
 const LOGIN_COOKIE = 'kyc_login'; // __Host-kyc_login: state + PKCE verifier, ten minutes
 const SAFE_NEXT = /^\/(console|admin|backoffice|join|signup|start)(\/[A-Za-z0-9._~/-]*)?$/;
 const DEFAULT_NEXT = '/console/me';
+const BACKCHANNEL_EVENT = 'http://schemas.openid.net/event/backchannel-logout';
 
 export const consoleAuth = new Hono<AppEnv>();
 
 const clientId = (origin: string) => `${origin}/console/client.json`;
 const redirectUri = (origin: string) => `${origin}/console/callback`;
+const backchannelLogoutUri = (origin: string) => `${origin}/console/backchannel-logout`;
 
 export function safeNext(v: string | undefined): string {
   if (!v || v.includes('//') || v.includes('..') || !SAFE_NEXT.test(v)) return DEFAULT_NEXT;
@@ -49,6 +60,8 @@ consoleAuth.get('/client.json', (c) =>
       response_types: ['code'],
       token_endpoint_auth_method: 'none',
       scope: CONSOLE_SCOPE,
+      backchannel_logout_uri: backchannelLogoutUri(c.env.ORIGIN),
+      backchannel_logout_session_required: true,
     },
     200,
     { 'cache-control': 'public, max-age=300' },
@@ -185,22 +198,24 @@ consoleAuth.get('/callback', async (c) => {
   if (!v?.scope.includes(CONSOLE_SCOPE)) return fail('sign_in_failed');
 
   const aal2At = toSeconds(v.props?.aal2At);
+  const ip = c.req.header('cf-connecting-ip') ?? null;
   if (pending.a === 'staff') {
     try {
-      if (!(await staffPermissionsOf(c.env, v.userId, aal2At))) return fail('not_staff');
+      if (!(await staffPermissionsOf(c.env, v.userId, aal2At, ip))) return fail('not_staff');
     } catch {
       return fail('auth_unavailable');
     }
     if (aal2At === null || now - aal2At > AAL2_FRESH_S) return fail('second_factor_required');
   }
-  await createSession(c, v.userId, pending.a, aal2At, now);
+  const sid = typeof v.props?.sid === 'string' ? v.props.sid : null;
+  await createSession(c, v.userId, pending.a, aal2At, now, sid);
   return c.redirect(pending.n, 302);
 });
 
 interface Validated {
   userId: string;
   scope: string[];
-  props?: { aal2At?: unknown };
+  props?: { aal2At?: unknown; sid?: unknown };
 }
 async function validate(env: Env, token: string): Promise<Validated | null> {
   const svc = env.AUTH_SERVER as unknown as {
@@ -213,11 +228,12 @@ async function validate(env: Env, token: string): Promise<Validated | null> {
 consoleAuth.get('/me', async (c) => {
   const s = await readSession(c, systemClock.now());
   if (!s) return problem(c, 401, 'missing_token');
+  const ip = c.req.header('cf-connecting-ip') ?? null;
   let staff: Set<string> | null = null;
   let view: CustomerView = { tenants: [], setup: [], candidates: [] };
   try {
-    if (s.area === 'staff') staff = await staffPermissionsOf(c.env, s.userId, s.aal2At);
-    else view = await customerView(c.env, s.userId, s.aal2At);
+    if (s.area === 'staff') staff = await staffPermissionsOf(c.env, s.userId, s.aal2At, ip);
+    else view = await customerView(c.env, s.userId, s.aal2At, ip);
   } catch {
     return problem(c, 503, 'auth_unavailable');
   }
@@ -226,6 +242,8 @@ consoleAuth.get('/me', async (c) => {
     user_id: s.userId,
     ...personFields(people, s.userId),
     area: s.area,
+    aal2_at: s.aal2At,
+    session_expires_at: s.expiresAt,
     staff_roles: staff ? staffLabels(staff) : [],
     permissions: staff ? [...staff].sort() : [],
     tenants: view.tenants,
@@ -241,6 +259,54 @@ consoleAuth.post('/logout', async (c) => {
   if (s && isUnsafe(c.req.method) && !csrfOk(c, s)) return problem(c, 403, 'csrf');
   await destroySession(c);
   return c.json({ ok: true });
+});
+
+/**
+ * OIDC Back-Channel Logout 1.0 (login #128): receives a signed `logout+jwt` from login and
+ * revokes matching console sessions immediately.
+ */
+consoleAuth.post('/backchannel-logout', async (c) => {
+  const ct = (c.req.header('content-type') ?? '').toLowerCase();
+  if (!ct.startsWith('application/x-www-form-urlencoded')) {
+    return problem(c, 400, 'invalid_request');
+  }
+  const params = new URLSearchParams(await c.req.text());
+  const token = params.get('logout_token');
+  if (!token || token.length > 8192) return problem(c, 400, 'invalid_request');
+
+  let jwksRes: Response;
+  try {
+    jwksRes = await c.env.AUTH_SERVER.fetch(
+      new Request(new URL('/.well-known/jwks.json', c.env.LOGIN_ORIGIN)),
+    );
+  } catch {
+    return problem(c, 503, 'auth_unavailable');
+  }
+  if (!jwksRes.ok) return problem(c, 503, 'auth_unavailable');
+
+  try {
+    const jwks = await jwksRes.json<JSONWebKeySet>();
+    const { payload } = await jwtVerify(token, createLocalJWKSet(jwks), {
+      issuer: c.env.LOGIN_ORIGIN,
+      audience: clientId(c.env.ORIGIN),
+      typ: 'logout+jwt',
+    });
+    const events = payload.events as Record<string, unknown> | undefined;
+    if (
+      payload.nonce !== undefined ||
+      typeof payload.sub !== 'string' ||
+      !events ||
+      typeof events[BACKCHANNEL_EVENT] !== 'object' ||
+      events[BACKCHANNEL_EVENT] === null
+    ) {
+      return problem(c, 400, 'invalid_logout_token');
+    }
+    const sid = typeof payload.sid === 'string' ? payload.sid : null;
+    await revokeSessions(c.env.DB, payload.sub, sid);
+    return c.json({ ok: true }, 200, { 'cache-control': 'no-store' });
+  } catch {
+    return problem(c, 400, 'invalid_logout_token');
+  }
 });
 
 interface CustomerView {
@@ -268,6 +334,7 @@ async function customerView(
   env: Env,
   userId: string,
   aal2At: number | null,
+  ip: string | null = null,
 ): Promise<CustomerView> {
   const out: CustomerView = { tenants: [], setup: [], candidates: [] };
   const mine = await orgs(env).membershipsOf(userId);
@@ -283,14 +350,14 @@ async function customerView(
   for (const t of known.results) {
     const m = mine.find((x) => x.orgId === t.id);
     const name = m?.name ?? t.id;
-    let p = await permissionsOf(env, { type: 'user', id: userId }, t.id, { aal2At });
+    const ctx = { aal2At, ...(ip ? { ip } : {}) };
+    let p = await permissionsOf(env, { type: 'user', id: userId }, t.id, ctx);
     if (!kyc(p)) {
       let state = await enrolmentOf(env, t.id);
       if (state !== 'active' && state !== 'suspended' && m && ADMIN_ROLES.has(m.role)) {
         const r = await enrolAsOwner(env, t.id, userId);
         if (r === 'active' || r === 'suspended') state = r;
-        if (r === 'active')
-          p = await permissionsOf(env, { type: 'user', id: userId }, t.id, { aal2At });
+        if (r === 'active') p = await permissionsOf(env, { type: 'user', id: userId }, t.id, ctx);
       }
       if (!kyc(p)) {
         out.setup.push({
