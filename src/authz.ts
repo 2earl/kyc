@@ -34,6 +34,23 @@ export interface Subject {
   id: string;
 }
 
+export interface ActorClaim {
+  sub: string;
+  client_id?: string;
+  act?: ActorClaim;
+}
+
+export interface AuthzContext {
+  aal2At?: number | null;
+  scopes?: string[];
+  ip?: string | null;
+}
+
+export interface ResourceRef {
+  type: string;
+  id: string;
+}
+
 interface Answer {
   permissions: string[];
   roles: string[];
@@ -43,8 +60,22 @@ interface AuthzBinding {
   permissionsOf(q: {
     subject: Subject;
     orgId?: string | null;
-    context?: { aal2At?: number | null; scopes?: string[] };
+    context?: AuthzContext;
   }): Promise<Answer>;
+  check?(q: {
+    subject: Subject;
+    action: string;
+    orgId?: string | null;
+    resource?: ResourceRef;
+    context?: AuthzContext;
+  }): Promise<{ decision: boolean }>;
+  explain?(q: {
+    subject: Subject;
+    action: string;
+    orgId?: string | null;
+    resource?: ResourceRef;
+    context?: AuthzContext;
+  }): Promise<unknown>;
 }
 interface OrgsBinding {
   /** `kind` from login ≥ 2earl/login#110; app teams are never offered as customers. */
@@ -65,13 +96,42 @@ export async function permissionsOf(
   env: Env,
   subject: Subject,
   orgId: string | null,
-  context: { aal2At?: number | null; scopes?: string[] } = {},
+  context: AuthzContext = {},
 ): Promise<{ permissions: Set<string>; roles: string[] }> {
   const authz = (env as unknown as { AUTHZ?: AuthzBinding }).AUTHZ;
   if (!authz) throw new AuthzUnavailable();
   try {
     const a = await authz.permissionsOf({ subject, orgId, context });
     return { permissions: new Set(a.permissions), roles: a.roles };
+  } catch {
+    throw new AuthzUnavailable();
+  }
+}
+
+/** Resource-level AuthZEN / IAM check via login's `Authorization.check`, failing closed on outage. */
+export async function checkPermission(
+  env: Env,
+  q: {
+    subject: Subject;
+    action: Permission;
+    orgId: string | null;
+    resource?: ResourceRef;
+    context?: AuthzContext;
+  },
+): Promise<boolean> {
+  const authz = (env as unknown as { AUTHZ?: AuthzBinding }).AUTHZ;
+  if (!authz) throw new AuthzUnavailable();
+  try {
+    if (typeof authz.check === 'function') {
+      const res = await authz.check(q);
+      return res.decision;
+    }
+    const res = await authz.permissionsOf({
+      subject: q.subject,
+      orgId: q.orgId,
+      ...(q.context ? { context: q.context } : {}),
+    });
+    return res.permissions.includes(q.action);
   } catch {
     throw new AuthzUnavailable();
   }

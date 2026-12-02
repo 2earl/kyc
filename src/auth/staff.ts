@@ -25,8 +25,12 @@ export async function staffPermissionsOf(
   env: Env,
   userId: string,
   aal2At: number | null,
+  ip: string | null = null,
 ): Promise<Set<string> | null> {
-  const { permissions } = await permissionsOf(env, { type: 'user', id: userId }, null, { aal2At });
+  const { permissions } = await permissionsOf(env, { type: 'user', id: userId }, null, {
+    aal2At,
+    ...(ip ? { ip } : {}),
+  });
   return permissions.has('kyc:operator.read') ? permissions : null;
 }
 
@@ -54,9 +58,10 @@ export function requireStaff(...anyOf: Permission[]): MiddlewareHandler<AppEnv> 
       userId = s.userId;
       aal2At = s.aal2At;
     }
+    const ip = c.req.header('cf-connecting-ip') ?? null;
     let held: Set<string> | null;
     try {
-      held = await staffPermissionsOf(c.env, userId, aal2At);
+      held = await staffPermissionsOf(c.env, userId, aal2At, ip);
     } catch (e) {
       if (e instanceof AuthzUnavailable) return problem(c, 503, 'auth_unavailable');
       throw e;

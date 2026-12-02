@@ -41,8 +41,10 @@ export const requireMember: MiddlewareHandler<AppEnv> = async (c, next) => {
   let p: ReadonlySet<string>;
   let roles: string[];
   try {
+    const ip = c.req.header('cf-connecting-ip') ?? null;
     const a = await permissionsOf(c.env, { type: 'user', id: s.userId }, tenantId, {
       aal2At: s.aal2At,
+      ...(ip ? { ip } : {}),
     });
     p = a.permissions;
     roles = a.roles;
