@@ -69,6 +69,8 @@ export interface Provisioning {
     name: string;
     invitedBy: string;
     service: string;
+    /** The invitation: login answers a repeated request with the organization it made. */
+    ref?: string;
   }): Promise<{ ok: true; orgId: string } | { ok: false; reason: string }>;
   createSelfService(r: {
     ownerId: string;

@@ -562,3 +562,17 @@ without waiting, WP-52 to WP-56 were committed straight to `main`. Review them a
   customer can issue a new link. Not run: the DOM screens in a real browser.
 - Login registration: owner reports login's Apps page cannot fetch
   `https://kyc.2earl.com/console/client.json` yet. Expected until the Worker is deployed.
+
+## Invitations and login's provisioning (2026-12-03)
+
+Outside the work packages; no contract of KYC changes. From a review of how apps make
+organizations in login (2earl/login#139, login DESIGN §4.40).
+
+- `POST /c/v1/onboarding/join/:token` passes the invitation's ID to login as `ref`: one invitation
+  makes one organization, also when the request fails after login made it and the person tries
+  again. An older login ignores the field.
+- The `PROVISION` binding carries `props: { service: "kyc" }`: login lets it act for KYC only.
+- Not done here: when 2earl staff remove KYC from an organization on login's `/admin`, login now
+  answers the owner's sign-in repair with `not_customer` (`removed: true`) and KYC stays off, but
+  the console still shows that organization as `turning_on`. A state such as `kyc_removed` needs a
+  contract change (CONTRACTS, console states); proposed, not applied.
