@@ -183,6 +183,9 @@ onboarding.post('/join/:token', async (c) => {
       name: inv.company_name,
       invitedBy: inv.invited_by,
       service: 'kyc',
+      // One invitation makes one organization, also when this request fails after login
+      // made it and the person tries again (login DESIGN §4.40).
+      ref: inv.id,
     });
   } catch {
     made = { ok: false, reason: 'unavailable' };

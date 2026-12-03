@@ -96,7 +96,13 @@
       "props": { "service": "kyc" },
     },
     { "binding": "ORGS", "service": "login", "entrypoint": "OrganizationDirectory" },
-    { "binding": "PROVISION", "service": "login", "entrypoint": "OrganizationProvisioning" },
+    // props: login lets this binding act for KYC only (login DESIGN §4.40).
+    {
+      "binding": "PROVISION",
+      "service": "login",
+      "entrypoint": "OrganizationProvisioning",
+      "props": { "service": "kyc" },
+    },
     // SA: the customer's API keys for KYC (login service accounts, KYC's resource only), made and
     // rotated from the console's developer area (CCR-16, login #115).
     {
