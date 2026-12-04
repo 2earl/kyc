@@ -524,7 +524,10 @@ export class DomUi implements Ui, HandoffUi {
         const go = this.button(t.accept, 'action', () => {
           if (!box.checked) {
             msg.textContent = t.needConsent;
-            box.focus();
+            // On a phone the button stays in reach at the foot of the screen; the box it needs
+            // may be out of sight, so it comes to the middle, not under the button.
+            box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+            box.focus({ preventScroll: true });
             return;
           }
           resolve(true);
@@ -595,7 +598,7 @@ export class DomUi implements Ui, HandoffUi {
           ),
           h(
             'div',
-            { class: 'actions' },
+            { class: 'actions reach' },
             go,
             this.button(t.decline, 'link', () => {
               resolve(false);
@@ -1012,6 +1015,8 @@ export class DomUi implements Ui, HandoffUi {
             ),
           );
         }
+        // Nothing to send until a document has been chosen and checked (theme: file picker).
+        go.hidden = !ready;
         nodes.push(
           file,
           pickLabel,

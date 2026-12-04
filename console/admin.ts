@@ -113,20 +113,8 @@ interface Member extends PersonView {
 }
 const MEMBER_ROLES = ['owner', 'admin', 'reviewer', 'developer', 'auditor'];
 
-export const ADMIN_ROLES = ['platform_admin', 'finance', 'compliance', 'support'];
-const has = (me: Me, ...roles: string[]) => me.staff_roles.some((r) => roles.includes(r));
-
-/** Tabs a staff member may open; the API checks the same roles again on every call. */
-export function adminTabs(me: Me): string[] {
-  const tabs: string[] = [];
-  if (has(me, 'platform_admin', 'support', 'finance', 'compliance')) tabs.push('tenants');
-  if (has(me, 'platform_admin', 'finance')) tabs.push('plans');
-  if (has(me, 'platform_admin', 'compliance', 'support')) tabs.push('capture');
-  if (has(me, 'platform_admin')) tabs.push('staff', 'settings', 'config');
-  // Legal texts (CCR-26): compliance reads and checks them; a platform admin publishes.
-  if (has(me, 'platform_admin', 'compliance')) tabs.push('texts', 'launch', 'audit');
-  return tabs;
-}
+export { ADMIN_ROLES, adminTabs } from './access';
+import { adminTabs, has } from './access';
 
 const text = (name: string, value = '', extra: Record<string, string> = {}) =>
   h('input', { type: 'text', name, value, autocomplete: 'off', ...extra });

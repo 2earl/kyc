@@ -103,6 +103,10 @@ main {
   outline: 2px solid var(--focus);
   outline-offset: 2px;
 }
+/* A class that sets display must not bring back what the page hid. */
+[hidden] {
+  display: none !important;
+}
 .visually-hidden {
   position: absolute;
   width: 1px;
@@ -694,6 +698,24 @@ input[type='file']:focus-visible + .drop {
   /* The lede names the company on a phone; the header keeps the brand and the language. */
   .tenant {
     display: none;
+  }
+}
+/* The one next step stays in reach on a phone: the long welcome screen keeps its button at the
+   foot of the screen, side by side with "Not now", instead of a screen and a half further down. */
+@media (max-width: 39.99rem) {
+  .actions.reach {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    flex-direction: row-reverse;
+    align-items: center;
+    margin-inline: -1rem;
+    padding: 0.75rem 1rem calc(0.75rem + env(safe-area-inset-bottom));
+    background: var(--bg);
+    border-top: 1px solid var(--rule);
+  }
+  .actions.reach > .action {
+    flex: 1;
   }
 }
 @media (min-width: 40rem) {

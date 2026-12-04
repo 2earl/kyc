@@ -456,12 +456,6 @@ fieldset.group > legend {
   border-right: 1px solid var(--border);
   overflow-y: auto;
 }
-body:has(> .draft-strip) .app {
-  min-height: calc(100dvh - var(--band) - 3.75rem);
-}
-body:has(> .draft-strip) .sidebar {
-  height: calc(100dvh - var(--band) - 3.75rem);
-}
 .nav-backdrop {
   display: none;
 }
@@ -735,8 +729,9 @@ body:has(> .draft-strip) .sidebar {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  min-height: 48px;
-  padding: 10px 16px;
+  /* One height whether or not the head holds a button, so cards side by side line up. */
+  min-height: 56px;
+  padding: 6px 16px;
   border-bottom: 1px solid var(--border);
 }
 .card-head h2 {
@@ -817,6 +812,33 @@ body:has(> .draft-strip) .sidebar {
 .kpi-hint {
   font-size: 12px;
   color: var(--text-3);
+}
+/* A tile that leads to its list, and a status edge when the number is a status. */
+a.kpi-link {
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 0.15s;
+}
+a.kpi-link:hover {
+  border-color: var(--field);
+}
+a.kpi-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.kpi-good,
+.kpi-wait,
+.kpi-alert {
+  border-left-width: 4px;
+}
+.kpi-good {
+  border-left-color: var(--good);
+}
+.kpi-wait {
+  border-left-color: var(--wait);
+}
+.kpi-alert {
+  border-left-color: var(--alert);
 }
 .grid-cards {
   display: grid;
@@ -2400,6 +2422,19 @@ ul.people-list li + li {
   line-height: 1.45;
   text-align: center;
 }
+.main > .draft-strip {
+  text-align: start;
+  padding-inline: 32px;
+}
+@media (max-width: 40rem) {
+  .draft-strip,
+  .main > .draft-strip {
+    padding: 0.45rem 16px;
+    font-size: 0.8125rem;
+    line-height: 1.4;
+    text-align: start;
+  }
+}
 @media (prefers-color-scheme: dark) {
   .draft-strip {
     background: #3a2a05;
@@ -2566,5 +2601,27 @@ progress.initiation-meter::-moz-progress-bar {
 @media (max-width: 640px) {
   .audit-filters {
     grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* ── Phone fixes (2026-12-04) ────────────────────────────────────────────────────────────── */
+/* A card's head wraps instead of pushing its buttons off the screen; a long status chip
+   breaks into lines instead of widening the page. */
+.card-head {
+  flex-wrap: wrap;
+}
+.card-head > :first-child {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.card-actions {
+  flex-wrap: wrap;
+}
+@media (max-width: 640px) {
+  .badge {
+    height: auto;
+    min-height: 22px;
+    max-width: 100%;
+    white-space: normal;
   }
 }

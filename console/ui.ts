@@ -6,6 +6,7 @@
 import { seal } from '../src/brand';
 import { Ellipsis, type IconNode, Search, X, createElement } from 'lucide';
 import { h } from './dom';
+import type { T } from './i18n';
 
 type Child = Node | string | null | undefined | false;
 
@@ -143,10 +144,23 @@ export function dataTable(columns: Column[], rows: Child[][], empty: HTMLElement
 export const twoLine = (main: string, sub: string) =>
   h('div', { class: 'two-line' }, h('span', {}, main), h('span', { class: 'mono sub' }, sub));
 
-export function kpi(label: string, value: string, node: IconNode, hint?: string): HTMLElement {
+/**
+ * A number that decides what to do (theme: dashboard layout 4). `href` makes the tile lead to its
+ * list; `tone` gives it a status edge, and only when the number is a status (zero stays muted).
+ */
+export function kpi(
+  label: string,
+  value: string,
+  node: IconNode,
+  hint?: string,
+  opts: { href?: string; tone?: 'good' | 'wait' | 'alert' } = {},
+): HTMLElement {
+  const cls = ['kpi', opts.tone ? `kpi-${opts.tone}` : '', opts.href ? 'kpi-link' : '']
+    .filter(Boolean)
+    .join(' ');
   return h(
-    'div',
-    { class: 'kpi' },
+    opts.href ? 'a' : 'div',
+    { class: cls, ...(opts.href ? { href: opts.href } : {}) },
     h('div', { class: 'kpi-head' }, h('span', {}, label), icon(node)),
     h('strong', {}, value),
     hint ? h('span', { class: 'kpi-hint' }, hint) : null,
@@ -605,4 +619,28 @@ export function personPicker(
     }
   });
   return { el, value: () => chosen };
+}
+
+/** The three steps of joining (invitation and sign-up), shared by the shell and the onboarding pages. */
+export function onboardingSteps(t: T, active: 1 | 2 | 3): HTMLElement {
+  const steps: [1 | 2 | 3, string][] = [
+    [1, t('o_step_account')],
+    [2, t('o_step_org')],
+    [3, t('o_step_ready')],
+  ];
+  return h(
+    'ol',
+    { class: 'onboard-steps', 'aria-label': 'Steps' },
+    ...steps.map(([n, label]) =>
+      h(
+        'li',
+        {
+          class: `onboard-step${n < active ? ' done' : n === active ? ' active' : ''}`,
+          ...(n === active ? { 'aria-current': 'step' } : {}),
+        },
+        h('span', { class: 'step-num' }, n < active ? '✓' : String(n)),
+        h('span', { class: 'step-label' }, label),
+      ),
+    ),
+  );
 }

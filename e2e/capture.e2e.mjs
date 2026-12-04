@@ -238,6 +238,13 @@ async function run({ name, viewport, locale, sessionLocale, scheme, autoCard = f
 
   // Consent: the button explains instead of doing nothing.
   const accept = page.locator('button.btn.action');
+  // On a phone the one next step is in reach without scrolling (sticky at the foot).
+  if (viewport.width < 640) {
+    const box = await accept.boundingBox();
+    if (!box || box.y + box.height > viewport.height)
+      problems.push(`${name}: the consent button is below the fold`);
+    await page.screenshot({ path: `e2e/.shots/capture-${name}-1b-welcome-fold.png` });
+  }
   await accept.click();
   if (!(await page.locator('.field-msg').isVisible())) problems.push(`${name}: no consent hint`);
   await page.locator('#consent').check();
@@ -462,7 +469,7 @@ async function resumeRun() {
   await page.goto(`${BASE}/s/${LINK}`);
   await page.locator('#consent').check();
   await page.locator('button.btn.action').click();
-  await page.waitForSelector('.stage.face, .callout', { timeout: 30000 });
+  await page.waitForSelector('.stage.face, .callout, .illus', { timeout: 30000 });
   step(`${name}: consent given, address bar ${new URL(page.url()).pathname}`);
   await page.reload();
   await page.waitForSelector('.stage.face, .callout, .illus.big', { timeout: 30000 });
