@@ -576,3 +576,26 @@ organizations in login (2earl/login#139, login DESIGN §4.40).
   answers the owner's sign-in repair with `not_customer` (`removed: true`) and KYC stays off, but
   the console still shows that organization as `turning_on`. A state such as `kyc_removed` needs a
   contract change (CONTRACTS, console states); proposed, not applied.
+
+## UI/UX and performance pass (2026-12-04)
+
+Reviewed every surface (landing, /docs, capture app, console: dashboard, admin, back office,
+sign-up) on a phone and a desktop, light and dark, against the 2earl theme. Changed:
+
+- Console is split per area (`import()` in `console/main.ts`): the shared bundle went from 101 KB to
+  62 KB gzip; a customer never downloads admin or back-office code, staff never the dashboard.
+  `ADMIN_ROLES`/`adminTabs` moved to `console/access.ts`, `onboardingSteps` to `console/ui.ts`
+  (both re-exported where they were).
+- Draft notice heads the main column in the shell, so the rail keeps the full height (it left a
+  gap under the rail and hid its foot behind a guessed strip height).
+- Overview: "Open reviews" leads to the review list and takes the `wait` edge when not zero;
+  shares are written per language (`%67` / `67%`); card heads keep one height.
+- Sessions list shows the workflow's name (id on hover) instead of the raw id.
+- Capture: on a phone the consent screen keeps "I agree, start" at the foot of the screen (e2e
+  checks it is above the fold); the document step hides "Send" until a checked PDF exists.
+- Phone overflow fixed: /docs tables and facts stack, the landing's levels table stacks (status
+  was cut off), card heads and long chips wrap (Admin → Go-live readiness).
+- Home picker: the heading says what to do; the areas the person can open come first.
+
+Not changed (needs a contract change): plan descriptions are stored as one TR+EN string, so the
+sign-up plan cards show both languages. Proposed: `description_en` (or `{tr,en}`) on plans.

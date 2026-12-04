@@ -120,6 +120,9 @@ interface Overview {
 }
 
 /** A horizontal breakdown: one bar per key, length by share of the total. */
+/** The page's language, for numbers written differently in Turkish and English. */
+const pageLang = (): 'tr' | 'en' => (document.documentElement.lang === 'en' ? 'en' : 'tr');
+
 function breakdown(t: T, rec: Record<string, number>, prefix: string): HTMLElement {
   const rows = Object.entries(rec).sort((a, b) => b[1] - a[1]);
   const total = rows.reduce((s, [, n]) => s + n, 0);
@@ -140,7 +143,7 @@ function breakdown(t: T, rec: Record<string, number>, prefix: string): HTMLEleme
           'span',
           { class: 'bar-value num' },
           `${n}`,
-          h('span', { class: 'muted' }, ` · %${share}`),
+          h('span', { class: 'muted' }, ` · ${percent(share / 100, pageLang())}`),
         ),
       );
     }),
@@ -230,13 +233,18 @@ async function overview(ctx: DashCtx, base: string): Promise<Node[]> {
       'div',
       { class: 'kpis' },
       kpi(t('d_started'), String(o.started), ScanFace, t('d_30d')),
-      kpi(t('d_approvalRate'), percent(o.approval_rate), CircleCheck),
+      kpi(t('d_approvalRate'), percent(o.approval_rate, pageLang()), CircleCheck),
       kpi(
         t('d_median'),
         dur.length === 0 ? '–' : dur.map((d) => `${String(d.n)} ${t(`u_${d.unit}`)}`).join(' '),
         Clock,
       ),
-      kpi(t('d_openReviews'), String(o.open_reviews), ClipboardCheck),
+      kpi(t('d_openReviews'), String(o.open_reviews), ClipboardCheck, undefined, {
+        ...(dashTabs(ctx.me.tenants.find((x) => x.id === tenant)?.role ?? '').includes('reviews')
+          ? { href: `#/${tenant}/reviews` }
+          : {}),
+        ...(o.open_reviews > 0 ? { tone: 'wait' as const } : {}),
+      }),
     ),
     h(
       'div',
@@ -244,7 +252,7 @@ async function overview(ctx: DashCtx, base: string): Promise<Node[]> {
       card(
         t('d_byState'),
         [breakdown(t, o.by_state, 'st_')],
-        [linkButton(t('d_sessions'), `#/${tenant}/sessions`, { kind: 'ghost' })],
+        [linkButton(t('d_all_sessions'), `#/${tenant}/sessions`, { kind: 'ghost' })],
       ),
       card(t('d_byDecision'), [breakdown(t, o.by_decision, 'dec_')]),
       // Why people stop (CCR-21): what to fix first, e.g. a funnel step or the lighting advice.
@@ -410,6 +418,19 @@ async function sessionsTab(ctx: DashCtx, base: string): Promise<Node[]> {
   const { t } = ctx;
   const body = h('tbody');
   const more = button(t('d_more'), { kind: 'secondary' });
+  // Workflows by the name the customer gave them; the id only when the name is not readable
+  // (a reviewer may not list workflows).
+  const canList = dashTabs(ctx.me.tenants.find((x) => x.id === ctx.route[0])?.role ?? '').includes(
+    'workflows',
+  );
+  const flowNames = new Map(
+    (canList
+      ? await ctx.api
+          .get<{ data: { id: string; name: string }[] }>(`${base}/workflows`)
+          .catch(() => ({ data: [] as { id: string; name: string }[] }))
+      : { data: [] as { id: string; name: string }[] }
+    ).data.map((w) => [w.id, w.name]),
+  );
   const load = async (cursor: string | null) => {
     const r = await ctx.api.get<{ data: SessionItem[]; next_cursor: string | null }>(
       `${base}/sessions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`,
@@ -430,7 +451,13 @@ async function sessionsTab(ctx: DashCtx, base: string): Promise<Node[]> {
               ? h('span', { class: 'muted' }, '–')
               : badge(t(`dec_${s.decision}`), stateTone(s.decision), false),
           ),
-          h('td', {}, h('span', { class: 'mono muted' }, s.workflow_id)),
+          h(
+            'td',
+            {},
+            flowNames.has(s.workflow_id)
+              ? h('span', { title: s.workflow_id }, flowNames.get(s.workflow_id) ?? '')
+              : h('span', { class: 'mono muted' }, s.workflow_id),
+          ),
           h('td', {}, h('span', { class: 'mono' }, date(s.created_at))),
         ),
       );
@@ -1241,7 +1268,7 @@ async function planTab(ctx: DashCtx, base: string): Promise<Node[]> {
           'strong',
           { class: 'num' },
           `${p.sessions_started} / ${p.included_sessions}`,
-          h('span', { class: 'muted' }, ` · %${share}`),
+          h('span', { class: 'muted' }, ` · ${percent(share / 100, pageLang())}`),
         ),
       ),
       h('span', { class: 'bar-track tall' }, fill),

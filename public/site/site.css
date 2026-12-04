@@ -1138,3 +1138,68 @@ details p {
     border-bottom-color: #6b4d10;
   }
 }
+
+/* ── Tables on a phone (2026-12-04) ─────────────────────────────────────────
+   Nothing hides off the right edge: the levels table and the API reference's key/value tables
+   become one block per row, the label above its text. */
+.docs-body th,
+.docs-body td {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 40rem) {
+  .table-box {
+    overflow-x: visible;
+  }
+  .table-box table {
+    min-width: 0;
+  }
+  .table-box thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .table-box tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.4rem 0.75rem;
+    padding: 0.9rem 1.1rem;
+    border-bottom: 1px solid var(--rule);
+  }
+  .table-box tbody tr:last-child {
+    border-bottom: 0;
+  }
+  .table-box th,
+  .table-box td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+  .table-box td:nth-child(2) {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+  .docs-body table,
+  .docs-body tbody,
+  .docs-body tr,
+  .docs-body th,
+  .docs-body td {
+    display: block;
+  }
+  .docs-body th {
+    padding-bottom: 0.2rem;
+    border-bottom: 0;
+  }
+  .docs-body td {
+    padding-top: 0;
+  }
+  .docs-facts {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.15rem;
+  }
+  .docs-facts dd {
+    margin-bottom: 0.6rem;
+  }
+}

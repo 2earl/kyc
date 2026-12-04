@@ -2,7 +2,8 @@ import { type Api, ApiProblem } from './api';
 import { h } from './dom';
 import type { T } from './i18n';
 import { minorToText } from './logic';
-import { button, field } from './ui';
+import { button, field, onboardingSteps } from './ui';
+export { onboardingSteps } from './ui';
 
 /**
  * Becoming a customer (CCR-13): `/join/<link>` from an invitation, `/signup` by oneself. Both
@@ -116,28 +117,6 @@ export interface OnboardUser {
 }
 
 /** 3-step onboarding progress bar: 1. 2earl account -> 2. Organization & plan -> 3. Ready. */
-export function onboardingSteps(t: T, active: 1 | 2 | 3): HTMLElement {
-  const steps: [1 | 2 | 3, string][] = [
-    [1, t('o_step_account')],
-    [2, t('o_step_org')],
-    [3, t('o_step_ready')],
-  ];
-  return h(
-    'ol',
-    { class: 'onboard-steps', 'aria-label': 'Steps' },
-    ...steps.map(([n, label]) =>
-      h(
-        'li',
-        {
-          class: `onboard-step${n < active ? ' done' : n === active ? ' active' : ''}`,
-          ...(n === active ? { 'aria-current': 'step' } : {}),
-        },
-        h('span', { class: 'step-num' }, n < active ? '✓' : String(n)),
-        h('span', { class: 'step-label' }, label),
-      ),
-    ),
-  );
-}
 
 function signedInBar(
   t: T,
@@ -175,7 +154,6 @@ export async function renderSignup(
     name: 'company_name',
     autocomplete: 'organization',
     maxlength: '120',
-    placeholder: t('o_company_hint'),
   });
   const nameField = field(t('o_company'), name, t('o_company_hint'));
   nameField.hidden = org !== null;

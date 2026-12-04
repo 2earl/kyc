@@ -300,8 +300,12 @@ export function webhookBody(url: string, events: string[], purpose?: EndpointPur
 }
 
 /** "73 %" or "–". */
-export const percent = (r: number | null): string =>
-  r === null ? '–' : `${String(Math.round(r * 100))} %`;
+/** A share as Turkish writes it (%67) or English (67%); "–" when there is nothing to divide. */
+export const percent = (r: number | null, lang: 'tr' | 'en' = 'tr'): string => {
+  if (r === null) return '–';
+  const n = String(Math.round(r * 100));
+  return lang === 'tr' ? `%${n}` : `${n}%`;
+};
 /** A duration in seconds as "4 min", "2 h 5 min" or "–", with unit keys for i18n. */
 export function duration(s: number | null): { n: number; unit: 's' | 'm' | 'h' }[] {
   if (s === null) return [];

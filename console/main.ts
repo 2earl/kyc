@@ -23,15 +23,14 @@ import {
   Webhook,
   Workflow,
 } from 'lucide';
-import { ADMIN_ROLES, adminTabs, renderAdmin } from './admin';
+import { ADMIN_ROLES, adminTabs } from './access';
 import { Api, ApiProblem, type Me } from './api';
-import { type Ctx, renderQuality, renderQueue, renderSample, renderTask } from './backoffice';
-import { type DashCtx, renderDashboard } from './dashboard';
+import type { Ctx } from './backoffice';
+import type { DashCtx } from './dashboard';
 import { h } from './dom';
 import { type Lang, pickLang, strings } from './i18n';
 import { dashTabs } from './logic';
-import { onboardingSteps, renderJoin, renderSignup } from './onboarding';
-import { icon, initialsOf, mark } from './ui';
+import { icon, initialsOf, mark, onboardingSteps } from './ui';
 
 /** One app, three areas: the customer dashboard, staff administration and the back office. */
 type Area = 'home' | 'dashboard' | 'admin' | 'backoffice' | 'join' | 'signup';
@@ -113,10 +112,13 @@ if (!appEl) throw new Error('no root');
 const app: HTMLElement = appEl;
 const stageMeta = document.querySelector('meta[name="service-stage"]')?.getAttribute('content');
 const isDraftStage = stageMeta === 'live' ? false : stageMeta === 'draft' ? true : DRAFT;
-if (isDraftStage) {
-  // Outside #app, so no view replaces it (src/stage.ts).
-  appEl.before(h('p', { class: 'draft-strip', role: 'note' }, t('draft_service')));
-}
+// The draft notice (src/stage.ts). It never lives inside a view, so no view replaces it: in the
+// shell it heads the main column (the rail keeps the full height, nothing is hidden under it);
+// on the one-card pages it heads the page.
+const draftStrip = isDraftStage
+  ? h('p', { class: 'draft-strip', role: 'note' }, t('draft_service'))
+  : null;
+if (draftStrip) appEl.before(draftStrip);
 document.title =
   AREA === 'home'
     ? '2earl KYC'
@@ -363,6 +365,7 @@ function shell(m: Me): void {
     if (sidebar.classList.contains('open') && !toggle.contains(e.target as Node))
       setMenuOpen(false);
   });
+  if (draftStrip) main.prepend(draftStrip);
   app.className = 'app';
   app.replaceChildren(
     h('a', { class: 'skip', href: '#content' }, t('s_skip')),
@@ -379,7 +382,10 @@ async function route(): Promise<void> {
   drawNav(me);
   content.replaceChildren(h('div', { class: 'loading', 'aria-busy': 'true' }, t('s_loading')));
   try {
+    // Each area's screens are their own chunk: a customer never downloads the admin or the back
+    // office, and staff never download the customer dashboard (and its QR library).
     if (AREA === 'admin') {
+      const { renderAdmin } = await import('./admin');
       await renderAdmin({
         api,
         me,
@@ -390,8 +396,10 @@ async function route(): Promise<void> {
     } else if (AREA === 'dashboard') {
       dash ??= { api, me, t, root: content, route: [], go };
       dash.route = hashParts();
+      const { renderDashboard } = await import('./dashboard');
       await renderDashboard(dash);
     } else {
+      const { renderQuality, renderQueue, renderSample, renderTask } = await import('./backoffice');
       const ctx: Ctx = { api, me, t, root: content, go };
       const m = /^#\/task\/([A-Za-z0-9_-]{1,64})$/.exec(location.hash);
       const sample = /^#\/sample\/([A-Za-z0-9_-]{1,64})$/.exec(location.hash);
@@ -435,6 +443,7 @@ const signInHref = (area: 'staff' | 'tenant', next: string) =>
   `/console/login?area=${area}&next=${encodeURIComponent(next)}`;
 
 function gateFrame(wide: boolean, ...body: (Node | null)[]): void {
+  if (draftStrip && draftStrip.parentElement !== document.body) app.before(draftStrip);
   app.className = 'gate-page';
   app.replaceChildren(
     h(
@@ -485,9 +494,16 @@ function home(): void {
     h(
       'div',
       { class: 'area-list' },
-      card('dashboard', 'h_console'),
-      card('admin', 'h_admin'),
-      card('backoffice', 'h_backoffice'),
+      // The areas this person can open first: the usual next step is at the top.
+      ...(
+        [
+          ['dashboard', 'h_console'],
+          ['admin', 'h_admin'],
+          ['backoffice', 'h_backoffice'],
+        ] as [Place, string][]
+      )
+        .sort(([a], [b]) => Number(mine.includes(b)) - Number(mine.includes(a)))
+        .map(([area, about]) => card(area, about)),
     ),
   );
 }
@@ -530,6 +546,7 @@ async function onboard(): Promise<void> {
   const page = h('div', { class: 'onboard' }, h('div', { class: 'loading' }, t('s_loading')));
   gateFrame(true, page);
   try {
+    const { renderJoin, renderSignup } = await import('./onboarding');
     if (AREA === 'join') {
       const token = location.pathname.slice('/join/'.length);
       await renderJoin(page, api, t, token, signOutButton, me, switchAccount);

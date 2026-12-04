@@ -87,7 +87,8 @@ describe('customer dashboard (WP-55)', () => {
     expect(levelsUpTo('AL1')).toEqual(['AL1']);
     expect(levelsUpTo('AL3')).toEqual(['AL1', 'AL2', 'AL3']);
     expect(percent(null)).toBe('–');
-    expect(percent(2 / 3)).toBe('67 %');
+    expect(percent(2 / 3)).toBe('%67');
+    expect(percent(2 / 3, 'en')).toBe('67%');
     expect(duration(null)).toEqual([]);
     expect(duration(42)).toEqual([{ n: 42, unit: 's' }]);
     expect(duration(240)).toEqual([{ n: 4, unit: 'm' }]);
