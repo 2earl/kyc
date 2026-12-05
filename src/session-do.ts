@@ -440,7 +440,9 @@ export class SessionDO extends DurableObject<Env> {
     )
       .bind(gate, d.tenantId, d.sessionId)
       .run();
-    await emitEvent(this.env, d.tenantId, d.sessionId, 'session.review_required', now);
+    await emitEvent(this.env, d.tenantId, d.sessionId, 'session.review_required', now, (p) => {
+      this.ctx.waitUntil(p);
+    });
     return { ok: true };
   }
 
@@ -463,7 +465,9 @@ export class SessionDO extends DurableObject<Env> {
   private async expire(d: Doc, now: number): Promise<void> {
     if (!isActive(d.state)) return;
     await this.move(d, 'expired', now);
-    await emitEvent(this.env, d.tenantId, d.sessionId, 'session.expired', now);
+    await emitEvent(this.env, d.tenantId, d.sessionId, 'session.expired', now, (p) => {
+      this.ctx.waitUntil(p);
+    });
   }
 
   /** The cron sweep's way to expire a session whose alarm did not run. */

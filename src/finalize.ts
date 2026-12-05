@@ -4,13 +4,13 @@ import { appendAudit, safeCode, safeId } from './audit';
 import { signAttestation } from './attestation';
 import type { AssuranceLevel, ExtractedIdentity, ReasonCode } from './contracts';
 import { Keyring } from './crypto';
-import { decide, withInformational } from './domain/decision';
+import { approvalBlockers, decide, withInformational } from './domain/decision';
 import type { Layer } from './domain/layers';
 import type { CheckDraft } from './domain/document';
 import { newId } from './domain/ids';
 import { type CheckRow } from './resource';
 import { sessionStub } from './session-do';
-import { emitEvent } from './webhooks';
+import { type WaitUntil, emitEvent } from './webhooks';
 import { dueAt } from './documents';
 
 /** Days evidence is kept per workflow choice; standard and short are the operator's (CCR-26). */
@@ -73,6 +73,37 @@ export async function draftsOf(
 }
 
 /**
+ * What a reviewer's approval could not get past for this session now (`approvalBlockers`), read
+ * from the stored checks and the workflow. Empty: an approval approves.
+ */
+export async function blockersFor(
+  db: D1Database,
+  tenantId: string,
+  sessionId: string,
+): Promise<string[]> {
+  const s = await db
+    .prepare(
+      `SELECT w.review_policy, w.required_level, w.documents, w.layer
+       FROM sessions s JOIN workflows w ON w.id = s.workflow_id WHERE s.tenant_id = ? AND s.id = ?`,
+    )
+    .bind(tenantId, sessionId)
+    .first<{
+      review_policy: 'always' | 'auto';
+      required_level: AssuranceLevel;
+      documents: string;
+      layer: Layer;
+    }>();
+  if (!s) return [];
+  return approvalBlockers({
+    checks: withInformational(await draftsOf(db, tenantId, sessionId)),
+    review_policy: s.review_policy,
+    required_level: s.required_level,
+    also_required: s.documents === '[]' ? [] : ['supplementary_documents'],
+    layer: s.layer,
+  });
+}
+
+/**
  * Decides a session that is in `processing`: runs the pure rule over the stored checks, stores
  * the outcome, signs an attestation for final decisions, and queues the webhook (DESIGN §5).
  */
@@ -82,7 +113,7 @@ export async function finalize(
   sessionId: string,
   actor: string,
   now: number,
-  opts: { reviewPolicy?: 'always' | 'auto' } = {},
+  opts: { reviewPolicy?: 'always' | 'auto'; waitUntil?: WaitUntil | undefined } = {},
 ) {
   const s = await env.DB.prepare(
     `SELECT s.subject_ref, s.mode, s.identity_sealed, w.review_policy, w.required_level, w.retention, w.review_mode, w.documents, w.layer
@@ -224,6 +255,7 @@ export async function finalize(
     sessionId,
     final ? 'session.completed' : 'session.review_required',
     now,
+    opts.waitUntil,
   );
   return result;
 }

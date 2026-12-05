@@ -598,3 +598,51 @@ describe('decision (WP-12 AC1, AC2)', () => {
     expect(Object.keys(REASON_CLASS).length).toBe(37);
   });
 });
+
+describe('approvalBlockers (CONTRACTS §36, 2026-12-05 live bug)', () => {
+  it('names what a reviewer cannot stand in for, and nothing when approval approves', async () => {
+    const { approvalBlockers } = await import('../src/domain/decision');
+    const ok = (kind: string, source = 'server') => ({
+      kind: kind as never,
+      status: 'pass' as const,
+      source: source as never,
+      score: null,
+      reasons: [],
+    });
+    const base = ['consent', 'liveness_protocol'].map((k) => ok(k));
+    const claims = [ok('liveness_presentation', 'client'), ok('face_match', 'client')];
+    const card = ['document_mrz', 'document_fields', 'identity_number', 'document_expiry', 'age'];
+    const input = {
+      review_policy: 'auto' as const,
+      required_level: 'AL1' as const,
+      layer: 2 as const,
+    };
+    // The live case: the card reader was off, so the server never read the card.
+    const unread = {
+      kind: 'document_mrz' as never,
+      status: 'inconclusive' as const,
+      source: 'server' as never,
+      score: null,
+      reasons: ['CARD_READER_UNAVAILABLE' as never],
+    };
+    expect(approvalBlockers({ ...input, checks: [...base, ...claims, unread] })).toEqual(card);
+    // Everything the server needs is there: a person's approval approves, whatever else is doubtful.
+    const read = card.map((k) => ok(k));
+    expect(approvalBlockers({ ...input, checks: [...base, ...claims, ...read] })).toEqual([]);
+    // Documents the workflow asks for, and a level the checks did not reach.
+    expect(
+      approvalBlockers({
+        ...input,
+        also_required: ['supplementary_documents'],
+        checks: [...base, ...claims, ...read],
+      }),
+    ).toEqual(['supplementary_documents']);
+    expect(
+      approvalBlockers({
+        ...input,
+        required_level: 'AL2',
+        checks: [...base, ...claims, ...read],
+      }),
+    ).toEqual(['assurance_level']);
+  });
+});

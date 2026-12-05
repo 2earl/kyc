@@ -6,8 +6,8 @@ import type { ReasonCode } from '../contracts';
 import { Keyring } from '../crypto';
 import { newId } from '../domain/ids';
 import { REASON_CLASS } from '../domain/reasons';
-import { finalize, putCheck } from '../finalize';
-import { ApiError, type AppEnv, isObject, problem, readJson } from '../http';
+import { blockersFor, finalize, putCheck } from '../finalize';
+import { ApiError, type AppEnv, isObject, problem, readJson, later } from '../http';
 import { loadSession, toResource } from '../resource';
 import { sessionStub } from '../session-do';
 import { readEvidence } from './data';
@@ -56,10 +56,14 @@ review.get('/:id', async (c) => {
   if (!loaded) return problem(c, 404, 'not_found');
   if (loaded.row.state !== 'review') return problem(c, 409, 'not_in_review');
   const raw = await c.env.DB.prepare(
-    'SELECT identity_sealed, expect_sealed FROM sessions WHERE tenant_id = ? AND id = ?',
+    'SELECT identity_sealed, expect_sealed, review_gate FROM sessions WHERE tenant_id = ? AND id = ?',
   )
     .bind(tenantId, id)
-    .first<{ identity_sealed: string | null; expect_sealed: string | null }>();
+    .first<{
+      identity_sealed: string | null;
+      expect_sealed: string | null;
+      review_gate: number | null;
+    }>();
   const ring = Keyring.parse(c.env.MASTER_KEY);
   const unseal = async (v: string | null | undefined, purpose: string) =>
     v ? (JSON.parse(await ring.unseal(tenantId, purpose, v)) as unknown) : null;
@@ -86,6 +90,9 @@ review.get('/:id', async (c) => {
     expected: await unseal(raw?.expect_sealed, 'expect'),
     evidence: ev.results,
     reviews: prior.results,
+    // What an approval could not get past (empty: approving approves). A gate between layers
+    // only lets the person go on, so nothing blocks it.
+    approval_blocked_by: raw?.review_gate ? [] : await blockersFor(c.env.DB, tenantId, id),
   });
 });
 
@@ -140,6 +147,14 @@ review.post('/:id/decision', async (c) => {
     .bind(tenantId, id)
     .first<{ four_eyes: number; review_gate: number | null }>();
 
+  // An approval the rules cannot turn into "approved" (a check only the server can pass is
+  // missing) is refused before anything is recorded: before 2026-12-05 it was stored, answered
+  // "decided", left the session in review with no event, and blocked the reviewer from deciding
+  // again.
+  if (outcome === 'approved' && wf?.review_gate !== 1 && wf?.review_gate !== 2) {
+    const blocked = await blockersFor(c.env.DB, tenantId, id);
+    if (blocked.length > 0) return problem(c, 409, 'approval_blocked', blocked.join(','));
+  }
   const now = systemClock.now();
   const already = await c.env.DB.prepare(
     'SELECT 1 AS ok FROM reviews WHERE tenant_id = ? AND session_id = ? AND reviewer_id = ?',
@@ -221,7 +236,9 @@ review.post('/:id/decision', async (c) => {
     },
     now,
   );
-  const result = await finalize(c.env, tenantId, id, `user:${userId}`, now);
+  const result = await finalize(c.env, tenantId, id, `user:${userId}`, now, {
+    waitUntil: later(c),
+  });
   const after = await loadSession(c.env.DB, tenantId, id);
   return c.json({
     status: 'decided',

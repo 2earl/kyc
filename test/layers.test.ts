@@ -408,6 +408,13 @@ describe('callbacks (layers 1–2) and webhooks (layer 3)', () => {
       }),
     );
     expect(Date.parse(rotated.previous_secret_until)).toBeGreaterThan(Date.now() + 23 * 3600e3);
+    // The first try left with the event, before the rotation; a later try is signed by both.
+    await env.DB.prepare(
+      "UPDATE webhook_deliveries SET status = 'pending', next_attempt_at = 0 WHERE id = ?",
+    )
+      .bind(run.rows[0]!.id)
+      .run();
+    hooks.length = 0;
     expect(await deliver(env, run.rows[0]!.id)).toBe('done');
     const sent = hooks[0]!;
     expect(sent.header.match(/v1=/g)).toHaveLength(2);

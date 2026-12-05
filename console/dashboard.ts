@@ -83,7 +83,11 @@ const LABELS: Record<string, string> = {
   document_number: 'f_document_number',
 };
 const date = (iso: string | null) => (iso === null ? '–' : iso.slice(0, 16).replace('T', ' '));
-const fail = (t: T, e: unknown) => `${t('failed')}: ${e instanceof ApiProblem ? e.code : 'error'}`;
+const fail = (t: T, e: unknown) => {
+  const code = e instanceof ApiProblem ? e.code : 'error';
+  const words = t(`pe_${code}`);
+  return words === `pe_${code}` ? `${t('failed')}: ${code}` : words;
+};
 const stateTone = (s: string) =>
   s === 'approved' || s === 'completed'
     ? 'success'
@@ -509,6 +513,8 @@ interface ReviewDetail {
   identity: Record<string, unknown> | null;
   expected: Record<string, unknown> | null;
   evidence: { id: string; kind: string }[];
+  /** Checks only the server can pass that are missing: an approval cannot approve (empty: it can). */
+  approval_blocked_by?: string[];
 }
 async function reviewsTab(ctx: DashCtx, base: string, id: string | undefined): Promise<Node[]> {
   const { t, api } = ctx;
@@ -568,6 +574,7 @@ async function reviewsTab(ctx: DashCtx, base: string, id: string | undefined): P
           ]),
         );
   let outcome = '';
+  const blocked = d.approval_blocked_by ?? [];
   const reason = h(
     'select',
     { name: 'reason' },
@@ -661,15 +668,40 @@ async function reviewsTab(ctx: DashCtx, base: string, id: string | undefined): P
                 });
               },
             },
+            ...(blocked.length > 0
+              ? [
+                  h(
+                    'div',
+                    { class: 'alert warning', role: 'note' },
+                    h('strong', {}, t('d_cannot_approve')),
+                    h('p', {}, t('d_cannot_approve_why')),
+                    h(
+                      'ul',
+                      {},
+                      ...blocked.map((k) =>
+                        h(
+                          'li',
+                          {},
+                          k === 'assurance_level' ? t('d_level_unmet') : checkLabel(t, k),
+                        ),
+                      ),
+                    ),
+                  ),
+                ]
+              : []),
             choiceCards(
               'outcome',
               [
-                {
-                  value: 'approved',
-                  label: t('outcome_approved'),
-                  hint: t('q_hint_approved'),
-                  tone: 'success',
-                },
+                ...(blocked.length > 0
+                  ? []
+                  : [
+                      {
+                        value: 'approved',
+                        label: t('outcome_approved'),
+                        hint: t('q_hint_approved'),
+                        tone: 'success' as const,
+                      },
+                    ]),
                 {
                   value: 'declined',
                   label: t('outcome_declined'),

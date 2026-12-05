@@ -494,6 +494,12 @@ const tr = {
   d_expected: 'Beklenen',
   d_retry: 'Tekrar istet',
   d_note: 'Not (isteğe bağlı)',
+  d_cannot_approve: 'Bu oturum onaylanamaz',
+  d_cannot_approve_why:
+    'Aşağıdaki denetimleri yalnız sistem geçirebilir; bir kişinin onayı yerlerini tutmaz. Reddedin ya da kişiden yeniden denemesini isteyin.',
+  d_level_unmet: 'İş akışının istediği güvence düzeyi',
+  pe_approval_blocked:
+    'Bu oturum onaylanamaz: sistemin geçirmesi gereken bir denetim eksik. Reddedin ya da yeniden deneme isteyin.',
   d_awaitingSecond: 'Kaydedildi. İkinci inceleyen bekleniyor.',
   d_name: 'Ad',
   d_level: 'Güvence düzeyi',
@@ -1986,6 +1992,12 @@ const en: Record<Key, string> = {
   d_expected: 'Expected',
   d_retry: 'Ask to retry',
   d_note: 'Note (optional)',
+  d_cannot_approve: 'This session cannot be approved',
+  d_cannot_approve_why:
+    'Only the system can pass the checks below; a person’s approval does not stand in for them. Decline, or ask the person to try again.',
+  d_level_unmet: 'The assurance level the workflow asks for',
+  pe_approval_blocked:
+    'This session cannot be approved: a check only the system can pass is missing. Decline or ask for another try.',
   d_awaitingSecond: 'Saved. Waiting for a second reviewer.',
   d_name: 'Name',
   d_level: 'Assurance level',

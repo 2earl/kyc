@@ -599,3 +599,14 @@ sign-up) on a phone and a desktop, light and dark, against the 2earl theme. Chan
 
 Not changed (needs a contract change): plan descriptions are stored as one TR+EN string, so the
 sign-up plan cards show both languages. Proposed: `description_en` (or `{tr,en}`) on plans.
+
+## Webhook fix (2026-12-05, CONTRACTS §36)
+
+Live report: a reviewer's approval in the customer's queue sent no webhook, and events came late,
+two at once. Causes: (1) approving a session whose card the server never read
+(`CARD_READER_UNAVAILABLE`) was stored, answered "decided", left it in review with no event and
+blocked the reviewer (`already_reviewed`); (2) delivery waited for the queue, and the two
+deliveries that exist were sent together, as the five-minute sweep does. Now an approval that
+cannot approve is refused (`409 approval_blocked`, the console says why and offers decline or
+retry), the first try leaves with the event (`waitUntil`) under a lease, the queue and sweep only
+retry. Migration 0021 unsticks the one live session it affected.

@@ -1,6 +1,7 @@
 import { newId } from './domain/ids';
 import { systemClock, systemRandom } from './adapters/system';
 import type { WebhookEvent } from './contracts';
+import { deliverNow } from './queue';
 
 export type WebhookType = WebhookEvent['type'];
 
@@ -8,9 +9,14 @@ export interface DeliveryMessage {
   delivery_id: string;
 }
 
+/** Keeps a promise running after the response (a request's or a Durable Object's `waitUntil`). */
+export type WaitUntil = (p: Promise<unknown>) => void;
+
 /**
  * Records one delivery per subscribed, active endpoint and queues it. The body is built at send
  * time from the session as it is then, so a late retry never ships stale data (CONTRACTS §7).
+ * With `waitUntil` the first try leaves at once, after the response; the queue and the
+ * five-minute sweep only retry. Without it (the sweep itself) the queue sends.
  */
 export async function emitEvent(
   env: Env,
@@ -18,6 +24,7 @@ export async function emitEvent(
   sessionId: string,
   type: WebhookType,
   now: number,
+  waitUntil?: WaitUntil,
 ): Promise<number> {
   const endpoints = await env.DB.prepare(
     "SELECT id, events, purpose FROM webhook_endpoints WHERE tenant_id = ? AND status = 'active'",
@@ -49,8 +56,14 @@ export async function emitEvent(
       ).bind(r.delivery_id, tenantId, r.endpoint_id, sessionId, type, now),
     ),
   );
+  const ids = rows.map((r) => r.delivery_id);
+  if (waitUntil) waitUntil(deliverNow(env, ids));
   await env.WEBHOOKS.sendBatch(
-    rows.map((r) => ({ body: { delivery_id: r.delivery_id } satisfies DeliveryMessage })),
+    ids.map((delivery_id) => ({
+      body: { delivery_id } satisfies DeliveryMessage,
+      // The first try is already on its way: the queue comes back only if it did not land.
+      ...(waitUntil ? { delaySeconds: 60 } : {}),
+    })),
   );
   return rows.length;
 }

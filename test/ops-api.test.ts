@@ -178,7 +178,13 @@ describe('webhooks (WP-14)', () => {
     expect(seen!.body).not.toContain('YILMAZ');
     expect(ev.data.session.url).toBeUndefined();
 
+    // Not due yet: nothing is sent before the backoff (CONTRACTS §36: one sender, when due).
     spy.mockImplementation(() => Promise.resolve(new Response(null, { status: 200 })));
+    expect(await deliver(env, d!.id)).toBe('retry');
+    expect(spy).toHaveBeenCalledTimes(1);
+    await env.DB.prepare('UPDATE webhook_deliveries SET next_attempt_at = 0 WHERE id = ?')
+      .bind(d!.id)
+      .run();
     expect(await deliver(env, d!.id)).toBe('done');
     const row = await env.DB.prepare(
       'SELECT status, attempt, response_code FROM webhook_deliveries WHERE id = ?',
@@ -191,12 +197,43 @@ describe('webhooks (WP-14)', () => {
 
     // eight failures end it
     await env.DB.prepare(
-      "UPDATE webhook_deliveries SET status = 'pending', attempt = 7 WHERE id = ?",
+      "UPDATE webhook_deliveries SET status = 'pending', attempt = 7, next_attempt_at = 0 WHERE id = ?",
     )
       .bind(d!.id)
       .run();
     spy.mockImplementation(() => Promise.resolve(new Response(null, { status: 503 })));
     expect(await deliver(env, d!.id)).toBe('failed');
+  });
+
+  it('sends one delivery once when the request, the queue and the sweep reach it together (CONTRACTS §36)', async () => {
+    const t = await seedTenant();
+    await api('/v1/webhook-endpoints', bearer(t.client), 'POST', {
+      url: 'https://hooks.example.com/b',
+      events: ['session.completed'],
+    });
+    const s = await seedSession(t, 'approved', false);
+    const { emitEvent } = await import('../src/webhooks');
+    let sent = 0;
+    const spy = vi.spyOn(globalThis, 'fetch').mockImplementation(() => {
+      sent++;
+      return Promise.resolve(new Response(null, { status: 200 }));
+    });
+    const later: Promise<unknown>[] = [];
+    expect(
+      await emitEvent(env, t.tenant, s.id, 'session.completed', now(), (p) => later.push(p)),
+    ).toBe(1);
+    const d = await env.DB.prepare('SELECT id FROM webhook_deliveries WHERE session_id = ?')
+      .bind(s.id)
+      .first<{ id: string }>();
+    // The first try left with the event; the queue and the sweep arriving too send nothing more.
+    await Promise.all([...later, deliver(env, d!.id), deliver(env, d!.id)]);
+    expect(sent).toBe(1);
+    expect(
+      await env.DB.prepare('SELECT status, attempt FROM webhook_deliveries WHERE id = ?')
+        .bind(d!.id)
+        .first(),
+    ).toMatchObject({ status: 'delivered', attempt: 1 });
+    spy.mockRestore();
   });
 });
 
