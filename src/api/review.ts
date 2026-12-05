@@ -8,6 +8,7 @@ import { newId } from '../domain/ids';
 import { REASON_CLASS } from '../domain/reasons';
 import { blockersFor, finalize, putCheck } from '../finalize';
 import { emitEvent } from '../webhooks';
+import { reviewEvent } from '../ops';
 import { ApiError, type AppEnv, isObject, problem, readJson, later } from '../http';
 import { loadSession, toResource } from '../resource';
 import { sessionStub } from '../session-do';
@@ -191,6 +192,13 @@ review.post('/:id/decision', async (c) => {
     target: safeId(id),
     detail: { outcome: safeCode(outcome === 'retry' ? 'review' : outcome) },
   });
+  reviewEvent(
+    tenantId,
+    id,
+    'tenant',
+    outcome === 'approved' && (wf?.review_gate === 1 || wf?.review_gate === 2) ? 'gate' : outcome,
+    now - loaded.row.created_at,
+  );
   await c.env.DB.prepare(
     'INSERT INTO usage_events (id, tenant_id, session_id, mode, kind, at) VALUES (?, ?, ?, ?, ?, ?)',
   )

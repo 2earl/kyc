@@ -15,6 +15,7 @@ import {
   Rocket,
   ScanFace,
   ScrollText,
+  HeartPulse,
   Settings,
   SlidersHorizontal,
   Activity,
@@ -92,6 +93,7 @@ const SECTION_ICON: Record<string, IconNode> = {
   plan: Receipt,
   launch: Rocket,
   audit: ScrollText,
+  health: HeartPulse,
 };
 
 // The person's choice of language wins over the browser's; storage may be unavailable.

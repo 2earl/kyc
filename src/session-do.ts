@@ -15,6 +15,7 @@ import type { Policy } from './domain/policy';
 import { canTransition, isActive, isFinal } from './domain/session';
 import { evaluateTrace } from './domain/trace';
 import { emitEvent } from './webhooks';
+import { stepEvent } from './ops';
 
 interface Issued {
   id: string;
@@ -115,6 +116,7 @@ export class SessionDO extends DurableObject<Env> {
 
   private async move(doc: Doc, to: SessionState, now: number, mirror = true): Promise<boolean> {
     if (!canTransition(doc.state, to)) return false;
+    stepEvent(doc.tenantId, doc.sessionId, doc.state, to);
     doc.state = to;
     this.write(doc);
     if (!isActive(to)) await this.ctx.storage.deleteAlarm();

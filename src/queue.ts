@@ -4,6 +4,7 @@ import { loadSession, toResource } from './resource';
 import type { WebhookEvent } from './contracts';
 import type { DeliveryMessage } from './webhooks';
 import { iso } from './adapters/system';
+import { deliveryEvent } from './ops';
 
 const MAX_ATTEMPTS = 8;
 const TIMEOUT_MS = 10_000;
@@ -134,6 +135,7 @@ export async function deliver(env: Env, deliveryId: string): Promise<'done' | 'r
     }
   }
   if (code !== null && code >= 200 && code < 300) {
+    deliveryEvent(d.tenant_id, d.id, d.type, 'done', attempt, code);
     await env.DB.prepare(
       "UPDATE webhook_deliveries SET status = 'delivered', attempt = ?, response_code = ?, next_attempt_at = NULL WHERE id = ?",
     )
@@ -142,6 +144,7 @@ export async function deliver(env: Env, deliveryId: string): Promise<'done' | 'r
     return 'done';
   }
   if (attempt >= MAX_ATTEMPTS || d.ep_status !== 'active') {
+    deliveryEvent(d.tenant_id, d.id, d.type, 'failed', attempt, code);
     await env.DB.prepare(
       "UPDATE webhook_deliveries SET status = 'failed', attempt = ?, response_code = ?, next_attempt_at = NULL WHERE id = ?",
     )
@@ -149,6 +152,7 @@ export async function deliver(env: Env, deliveryId: string): Promise<'done' | 'r
       .run();
     return 'failed';
   }
+  deliveryEvent(d.tenant_id, d.id, d.type, 'retry', attempt, code);
   await env.DB.prepare(
     "UPDATE webhook_deliveries SET status = 'pending', attempt = ?, response_code = ?, next_attempt_at = ? WHERE id = ?",
   )

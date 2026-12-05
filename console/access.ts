@@ -16,5 +16,7 @@ export function adminTabs(me: Me): string[] {
   if (has(me, 'platform_admin')) tabs.push('staff', 'settings', 'config');
   // Legal texts (CCR-26): compliance reads and checks them; a platform admin publishes.
   if (has(me, 'platform_admin', 'compliance')) tabs.push('texts', 'launch', 'audit');
+  // The service's own health (WP-28): whoever keeps it running or answers customers.
+  if (has(me, 'platform_admin', 'support', 'compliance')) tabs.push('health');
   return tabs;
 }
