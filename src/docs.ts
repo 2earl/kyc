@@ -53,18 +53,18 @@ const T = {
       'Bir oturum, bir kişinin bir kez doğrulanmasıdır. Dönen <code>url</code>’yi kişiye gönderin; telefonun tarayıcısında açılır, uygulama gerekmez. Bilgisayarda açılırsa telefonla taranacak bir QR kod gösterir.',
     webhooks: 'Webhook’lar, test ve yeniden deneme',
     webhooks_p:
-      'Sonuçlar imzalı <code>POST</code> JSON olarak gelir. Gövdeyi ayrıştırmadan önce ham gövde üzerinde <code>X-2earl-Signature</code> (<code>t=&lt;unix&gt;,v1=&lt;hmac&gt;</code>) doğrulayın ve aynı <code>id</code>’yi iki kez işlemeyin. Gizli anahtar değişiminde başlıkta bir süre iki <code>v1</code> değeri bulunur; herhangi biri tutarsa kabul edin. <code>POST /v1/webhook-endpoints/{id}/test</code> ile anında imzalı test olayı (<code>webhook.test</code>) gönderebilirsiniz.',
+      'Sonuçlar imzalı <code>POST</code> JSON olarak gelir. Gövdeyi ayrıştırmadan önce ham gövde üzerinde <code>X-2earl-Signature</code> (<code>t=&lt;unix&gt;,v1=&lt;hmac&gt;</code>) doğrulayın ve aynı <code>id</code>’yi iki kez işlemeyin. Gizli anahtar değişiminde başlıkta bir süre iki <code>v1</code> değeri bulunur; herhangi biri tutarsa kabul edin. <code>POST /v1/webhook-endpoints/{id}/test</code> ile anında imzalı test olayı (<code>webhook.test</code>) gönderebilirsiniz. Sisteminiz bir süre olay alamadıysa <code>POST /v1/webhook-endpoints/{id}/replay</code> (<code>{ "since": "…" }</code>) son 30 günün olaylarını yeniden gönderir; uç noktanın zaten aldıkları atlanır. Yeniden gönderimlerde <code>event_id</code> aynıdır: tekrarları onunla ayıklayın.',
     attestation: 'Tutanağı doğrulamak',
     attestation_p:
       'Onaylanan ya da reddedilen her oturumla bir tutanak (JWS, ES256, <code>typ: kyc-attestation+jwt</code>) gelir. Onu kendi sunucunuzda, 2earl’a sormadan doğrulayabilirsiniz: genel anahtarlar <code>/.well-known/jwks.json</code> adresindedir.',
     more: 'Olay akışı, sorgular ve inceleme',
     more_p:
-      'Webhook alamayan ya da bir kesintiden sonra yetişmek isteyen sistemler için <code>GET /v1/events</code> kuruluşun tüm olaylarını eskiden yeniye verir (30 gün); son yanıttaki <code>next_cursor</code> ile sorun, <code>has_more</code> yanlış olana dek. Her webhook gövdesindeki <code>event_id</code> aynı olayı gösterir. <code>GET /v1/subjects/{ref}/verification</code> bir kişinin daha önce doğrulanıp doğrulanmadığını söyler (en düşük seviye, en eski tarih, iş akışı seçilebilir); talep üzerine silinen kişi doğrulanmış sayılmaz. Bağlantı yalnız oluşturulurken bir kez döner: kaybolursa ya da sızarsa, kimse açmadan önce <code>POST /v1/sessions/{id}/link</code> yenisini verir ve eskisini kapatır.',
+      'Webhook alamayan ya da bir kesintiden sonra yetişmek isteyen sistemler için <code>GET /v1/events</code> kuruluşun tüm olaylarını eskiden yeniye verir (30 gün); son yanıttaki <code>next_cursor</code> ile sorun, <code>has_more</code> yanlış olana dek. Her webhook gövdesindeki <code>event_id</code> aynı olayı gösterir. <code>GET /v1/subjects/{ref}/verification</code> bir kişinin daha önce doğrulanıp doğrulanmadığını söyler (en düşük seviye, en eski tarih, iş akışı seçilebilir); talep üzerine silinen kişi doğrulanmış sayılmaz; <code>POST /v1/subjects/verification</code> aynı soruyu tek çağrıda 100 kişiye kadar sorar. <code>GET /v1/sessions/{id}</code> bir <code>ETag</code> döner: sorgularken <code>If-None-Match</code> gönderin, değişiklik yoksa <code>304</code> gelir. Bağlantı yalnız oluşturulurken bir kez döner: kaybolursa ya da sızarsa, kimse açmadan önce <code>POST /v1/sessions/{id}/link</code> yenisini verir ve eskisini kapatır.',
     reviews_p:
       'İncelemeyi kendi arka ofisinizden yapabilirsiniz: <code>kyc:reviews.decide</code> izniyle <code>/v1/reviews</code>. Karar bir kişininse, belirteci o kişi adına alın (RFC 8693, <code>act</code> zinciri): karar onun adına kaydedilir, dört göz iki ayrı kişi ister. Bir hizmet hesabı da karar verebilir; bunun için login’de inceleyici izni verilmiş olmalı ve her kararda kendi inceleyicinizi ya da kuralınızı <code>reviewer_ref</code> ile adlandırmalıdır. Hizmet hesabı dört göz isteyen bir iş akışında onay veremez.',
     sandbox: 'Test (sandbox)',
     sandbox_p:
-      'Test anahtarıyla açılan oturumlar ücretsizdir, kamera istemez, kanıt ya da kimlik saklamaz. Sonucu <code>subject_ref</code> seçer:',
+      'Test anahtarıyla açılan oturumlar ücretsizdir, kamera istemez, kanıt ya da kimlik saklamaz. Sonucu <code>subject_ref</code> seçer. Tarayıcı olmadan, örneğin CI’da, <code>POST /v1/sessions/{id}/sandbox/complete</code> oturumu sunucudan bitirir (açılış ve rıza olayları dahil):',
     errors: 'Hatalar ve sorun giderme',
     errors_p: 'Tüm hatalar RFC 9457 <code>application/problem+json</code> döner:',
     deletion: 'KVKK veri silme',
@@ -107,18 +107,18 @@ const T = {
       'A session represents one verification of one person. Send the returned <code>url</code> to the person; it opens in their mobile browser with no app install. Opened on desktop, it renders a QR code for phone hand-off.',
     webhooks: 'Webhooks, testing & retries',
     webhooks_p:
-      'Deliveries arrive as signed <code>POST</code> JSON requests. Verify <code>X-2earl-Signature</code> (<code>t=&lt;unix&gt;,v1=&lt;hmac&gt;</code>) against the raw body before parsing, and deduplicate on <code>id</code>. During secret rotation the header includes two <code>v1</code> signatures; accept if either matches. Use <code>POST /v1/webhook-endpoints/{id}/test</code> to send an immediate signed <code>webhook.test</code> ping.',
+      'Deliveries arrive as signed <code>POST</code> JSON requests. Verify <code>X-2earl-Signature</code> (<code>t=&lt;unix&gt;,v1=&lt;hmac&gt;</code>) against the raw body before parsing, and deduplicate on <code>id</code>. During secret rotation the header includes two <code>v1</code> signatures; accept if either matches. Use <code>POST /v1/webhook-endpoints/{id}/test</code> to send an immediate signed <code>webhook.test</code> ping. If your system missed events, <code>POST /v1/webhook-endpoints/{id}/replay</code> (<code>{ "since": "…" }</code>) sends the last 30 days again; events the endpoint already received are skipped. A replay keeps the <code>event_id</code>: de-duplicate on it.',
     attestation: 'Verifying attestations',
     attestation_p:
       'Every approved or declined session includes a signed JWS (ES256, <code>typ: kyc-attestation+jwt</code>). Verify it offline on your own server using the public keys at <code>/.well-known/jwks.json</code>.',
     more: 'Event feed, lookups and reviews',
     more_p:
-      'For systems that cannot take webhooks, or to catch up after an outage, <code>GET /v1/events</code> lists every event of the organization oldest first (30 days); ask with the last <code>next_cursor</code> until <code>has_more</code> is false. The <code>event_id</code> in each webhook body names the same event. <code>GET /v1/subjects/{ref}/verification</code> says whether a person is already verified (minimum level, maximum age and workflow are optional); a person erased on request is not verified. The link is returned once, at creation: if it is lost or leaked, <code>POST /v1/sessions/{id}/link</code> replaces it before anyone opened it and closes the old one.',
+      'For systems that cannot take webhooks, or to catch up after an outage, <code>GET /v1/events</code> lists every event of the organization oldest first (30 days); ask with the last <code>next_cursor</code> until <code>has_more</code> is false. The <code>event_id</code> in each webhook body names the same event. <code>GET /v1/subjects/{ref}/verification</code> says whether a person is already verified (minimum level, maximum age and workflow are optional); a person erased on request is not verified; <code>POST /v1/subjects/verification</code> asks the same for up to 100 people in one call. <code>GET /v1/sessions/{id}</code> returns an <code>ETag</code>: poll with <code>If-None-Match</code> and get <code>304</code> while nothing changed. The link is returned once, at creation: if it is lost or leaked, <code>POST /v1/sessions/{id}/link</code> replaces it before anyone opened it and closes the old one.',
     reviews_p:
       'You can review from your own back office: <code>/v1/reviews</code> with the <code>kyc:reviews.decide</code> scope. When a person decides, get the token on their behalf (RFC 8693, <code>act</code> chain): the decision is recorded as theirs, and four eyes need two different people. A service account may decide too: it must be given the reviewer permission on login and name your own reviewer or rule in <code>reviewer_ref</code> on every decision. A service account cannot approve in a four-eyes workflow.',
     sandbox: 'Sandbox testing',
     sandbox_p:
-      'Sessions created with a sandbox key are free, require no camera, and store no evidence or identity data. <code>subject_ref</code> selects the simulated outcome:',
+      'Sessions created with a sandbox key are free, require no camera, and store no evidence or identity data. <code>subject_ref</code> selects the simulated outcome. Without a browser, for example in CI, <code>POST /v1/sessions/{id}/sandbox/complete</code> finishes the session from the server (opening and consent events included):',
     errors: 'Errors & troubleshooting',
     errors_p: 'All errors return RFC 9457 <code>application/problem+json</code>:',
     deletion: 'KVKK data erasure',
@@ -635,8 +635,8 @@ payload = jwt.decode(
         [
           'sandbox_decline_<REASON>',
           tr
-            ? 'belirtilen kesin red koduyla reddedildi (ör. sandbox_decline_UNDERAGE)'
-            : 'declined with the specified hard reason code (e.g. sandbox_decline_UNDERAGE)',
+            ? 'belirtilen kesin red koduyla reddedildi (ör. sandbox_decline_AGE_BELOW_MINIMUM)'
+            : 'declined with the specified hard reason code (e.g. sandbox_decline_AGE_BELOW_MINIMUM)',
         ],
       ]
         .map(
@@ -1060,8 +1060,12 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
         get: {
           tags: ['Sessions'],
           summary: 'Get a verification and its result',
+          description: 'Returns an ETag; with If-None-Match and nothing changed: 304.',
           security: [{ login: ['kyc:sessions.read'] }],
-          parameters: [idParam],
+          parameters: [
+            idParam,
+            { name: 'If-None-Match', in: 'header', schema: { type: 'string' } },
+          ],
           responses: {
             '200': {
               description: 'The session',
@@ -1143,6 +1147,54 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
           security: [{ login: ['kyc:identity.read'] }],
           parameters: [idParam],
           responses: { '200': { description: 'Documents' }, default: problem },
+        },
+      },
+      '/sessions/{id}/sandbox/complete': {
+        post: {
+          tags: ['Sessions'],
+          summary: 'Finish a sandbox session from the server (no browser)',
+          description:
+            'Sandbox sessions with a magic subject_ref only (403 not_sandbox, 422 sandbox_subject_not_magic). Opening and consent are taken as a person would, with their events.',
+          security: [{ login: ['kyc:sessions.write'] }],
+          parameters: [idParam],
+          responses: { '200': { description: 'The finished session' }, default: problem },
+        },
+      },
+      '/subjects/verification': {
+        post: {
+          tags: ['Sessions'],
+          summary: 'Are these people already verified? (up to 100)',
+          security: [{ login: ['kyc:sessions.read'] }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['subject_refs'],
+                  properties: {
+                    subject_refs: {
+                      type: 'array',
+                      minItems: 1,
+                      maxItems: 100,
+                      items: { type: 'string', maxLength: 128 },
+                    },
+                    min_level: { enum: ['AL1', 'AL2', 'AL3', 'AL4'] },
+                    max_age_days: { type: 'integer', minimum: 1 },
+                    workflow_id: { type: 'string' },
+                    mode: { enum: ['live', 'sandbox'] },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': {
+              description:
+                '{ mode, data: [{ subject_ref, verified, session }] } in the order asked',
+            },
+            default: problem,
+          },
         },
       },
       '/subjects/{subject_ref}/verification': {
@@ -1484,6 +1536,38 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
           security: [{ login: ['kyc:config.write'] }],
           parameters: [idParam],
           responses: { '200': { description: 'New secret (shown once)' }, default: problem },
+        },
+      },
+      '/webhook-endpoints/{id}/replay': {
+        post: {
+          tags: ['Webhooks'],
+          summary: 'Send past events to this endpoint again (30 days)',
+          description:
+            'Up to 500 events a call, oldest first; truncated: true means more remain: send again with after: last_event_id. Events the endpoint already received are skipped unless include_delivered.',
+          security: [{ login: ['kyc:config.write'] }],
+          parameters: [idParam],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['since'],
+                  properties: {
+                    since: { type: 'string', format: 'date-time' },
+                    until: { type: 'string', format: 'date-time' },
+                    types: { type: 'array', items: { type: 'string' } },
+                    include_delivered: { type: 'boolean' },
+                    after: { type: 'string', description: 'last_event_id of the previous replay' },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '202': { description: '{ queued, truncated, last_event_id }' },
+            default: problem,
+          },
         },
       },
       '/webhook-endpoints/{id}/test': {

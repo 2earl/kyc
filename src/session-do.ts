@@ -401,6 +401,22 @@ export class SessionDO extends DurableObject<Env> {
   }
 
   /** A hard failure ends the walk: move on to `processing` through the allowed states. */
+  /**
+   * Sandbox from the server (CONTRACTS §50): nobody opens the link, so the steps a person would
+   * take are taken here. Only the route that checked `mode = 'sandbox'` calls this. Returns which
+   * steps were taken, so their events can be sent.
+   */
+  async sandboxWalk(
+    now: number,
+  ): Promise<{ ok: true; opened: boolean; consented: boolean } | Fail> {
+    const d = this.load();
+    if (!d) return fail(404, 'not_found');
+    const opened = d.state === 'created' && (await this.move(d, 'opened', now));
+    const consented = d.state === 'opened' && (await this.move(d, 'consented', now));
+    if (!isActive(d.state)) return fail(409, 'invalid_state');
+    return { ok: true, opened, consented };
+  }
+
   async finishEarly(now: number): Promise<{ ok: true; state: SessionState } | Fail> {
     const d = this.load();
     if (!d) return fail(404, 'not_found');

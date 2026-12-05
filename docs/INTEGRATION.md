@@ -63,9 +63,12 @@ Idempotency-Key: <8-128 printable characters, unique per attempt>
 
 `return_url` must be https and on an origin registered for your tenant.
 
-The response carries `url`. Send the person there. For automated tests, skip the camera:
-open the link, give consent, then `POST /c/v1/sandbox/complete` (signed like every capture
-call, see CONTRACTS §7.2). Live sessions answer 403 to this call.
+The response carries `url`. Send the person there. For automated tests, skip the browser
+entirely: `POST /v1/sessions/{id}/sandbox/complete` (scope `kyc:sessions.write`) finishes a
+sandbox session from your server, with the `session.opened`, `session.consented` and
+`session.completed` events a person would cause. (Inside a browser test, the capture call
+`POST /c/v1/sandbox/complete` still works after opening and consent.) Live sessions answer 403.
+Example of a hard reason: `sandbox_decline_AGE_BELOW_MINIMUM`.
 
 ## 4. Receive the callback and the webhook
 
@@ -118,6 +121,13 @@ A new link replaces the old one. The link is shown once; KYC keeps only its hash
 30 days. Store `next_cursor` and ask again until `has_more` is false. Each webhook body carries
 the same `event_id`, so the feed and webhooks can be mixed.
 
+### Missed webhooks?
+
+`POST /v1/webhook-endpoints/{id}/replay { "since": "2026-12-01T00:00:00Z" }` sends the
+endpoint the events of that period again (30 days, up to 500 a call; `truncated: true` → send
+again with `"after": "<last_event_id>"`). Events it already received are skipped unless
+`"include_delivered": true`. De-duplicate on `event_id`.
+
 ### Lost the link?
 
 The session link is returned once. Before anyone opened it, `POST /v1/sessions/{id}/link`
@@ -129,6 +139,10 @@ returns a new one and closes the old one. Once opened, start a new session.
 GET /v1/subjects/customer-1042/verification?min_level=AL2&max_age_days=365
 → 200 { "verified": true, "session": { "id": "ses_…", "assurance_level": "AL2", … } }
 ```
+
+`POST /v1/subjects/verification { "subject_refs": ["…", …] }` asks the same for up to 100
+people at once. Poll a session with `If-None-Match`: `GET /v1/sessions/{id}` answers `304`
+while nothing changed.
 
 ### Reviewing from your own back office
 

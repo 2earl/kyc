@@ -137,8 +137,8 @@ export function later(c: Ctx): ((p: Promise<unknown>) => void) | undefined {
 }
 
 /**
- * A count a page polls (WP-59): `ETag` from the body, `304` when the browser already has it,
- * never cached by anyone in between.
+ * Something a page or an integration polls (WP-59, CONTRACTS §53): `ETag` from the body, `304`
+ * when the caller already has it, never cached by anyone in between.
  */
 export async function pendingAnswer(c: Ctx, body: Record<string, unknown>): Promise<Response> {
   const json = JSON.stringify(body);
@@ -147,6 +147,8 @@ export async function pendingAnswer(c: Ctx, body: Record<string, unknown>): Prom
   );
   const tag = `"${[...digest.slice(0, 12)].map((b) => b.toString(16).padStart(2, '0')).join('')}"`;
   const headers = { etag: tag, 'cache-control': 'no-store', 'content-type': 'application/json' };
-  if (c.req.header('if-none-match') === tag) return new Response(null, { status: 304, headers });
+  const asked = c.req.header('if-none-match');
+  if (asked?.split(',').some((t) => t.trim().replace(/^W\//, '') === tag))
+    return new Response(null, { status: 304, headers });
   return new Response(json, { status: 200, headers });
 }

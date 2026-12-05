@@ -6,7 +6,7 @@ import { statementCsv, statementPdf } from '../domain/statement-doc';
 import { csvResponse, loadStatementDoc, pdfResponse } from '../statement-export';
 import { Keyring, decryptEvidence } from '../crypto';
 import type { AppEnv } from '../http';
-import { problem } from '../http';
+import { ApiError, isObject, problem, readJson } from '../http';
 import { periodOf } from '../domain/billing';
 import { activePlan, liveSessionsStarted, usageOf } from '../entitlements';
 import { purgeSession } from '../purge';
@@ -136,53 +136,83 @@ data.delete('/subjects/:ref', requireScope('kyc:data.delete'), async (c) => {
 
 const LEVELS = ['AL1', 'AL2', 'AL3', 'AL4'];
 
+interface Ask {
+  mode: 'live' | 'sandbox';
+  minLevel: string;
+  maxAgeDays: number | null;
+  workflowId: string | null;
+}
+
+/** Reads the lookup's options from a query or a JSON body; throws 422 on a bad one. */
+function readAsk(src: Record<string, unknown>, sandbox: boolean): Ask {
+  const mode = src.mode ?? (sandbox ? 'sandbox' : 'live');
+  if (mode !== 'live' && mode !== 'sandbox') throw new ApiError(422, 'invalid_field', 'mode');
+  const minLevel = src.min_level ?? 'AL1';
+  if (typeof minLevel !== 'string' || !LEVELS.includes(minLevel))
+    throw new ApiError(422, 'invalid_field', 'min_level');
+  let maxAgeDays: number | null = null;
+  if (src.max_age_days !== undefined) {
+    const n = Number(src.max_age_days);
+    if (!Number.isInteger(n) || n < 1 || n > 36500)
+      throw new ApiError(422, 'invalid_field', 'max_age_days');
+    maxAgeDays = n;
+  }
+  if (src.workflow_id !== undefined && typeof src.workflow_id !== 'string')
+    throw new ApiError(422, 'invalid_field', 'workflow_id');
+  return {
+    mode,
+    minLevel,
+    maxAgeDays,
+    workflowId: (src.workflow_id) ?? null,
+  };
+}
+
+interface Verified {
+  id: string;
+  workflow_id: string;
+  assurance_level: string;
+  reviewed: boolean;
+  verified_at: string;
+  attestation: string | null;
+  data_retained: boolean;
+}
+
 /**
- * "Is this person already verified?" (CONTRACTS §48). The newest approved, finished session of
- * the reference, in the caller's mode unless `mode` says otherwise, that meets the optional
- * level, age and workflow. Sessions whose person was erased on request do not count; sessions
- * whose data was deleted by retention do, with `data_retained: false`.
+ * "Is this person already verified?" for up to 100 references at once (CONTRACTS §48, §52): the
+ * newest approved, finished session of each reference in the asked mode that meets the level,
+ * age and workflow. Erased people do not count; sessions purged by retention do, with
+ * `data_retained: false`. One query, the references as one JSON parameter.
  */
-data.get('/subjects/:ref/verification', requireScope('kyc:sessions.read'), async (c) => {
-  const tenantId = c.get('tenantId');
-  const ref = c.req.param('ref');
-  const q = c.req.query();
-  const mode = q.mode ?? (c.get('sandbox') ? 'sandbox' : 'live');
-  if (mode !== 'live' && mode !== 'sandbox') return problem(c, 422, 'invalid_field', 'mode');
-  const minLevel = q.min_level ?? 'AL1';
-  if (!LEVELS.includes(minLevel)) return problem(c, 422, 'invalid_field', 'min_level');
-  let maxAge: number | null = null;
-  if (q.max_age_days !== undefined) {
-    if (!/^\d{1,5}$/.test(q.max_age_days) || Number(q.max_age_days) < 1)
-      return problem(c, 422, 'invalid_field', 'max_age_days');
-    maxAge = Number(q.max_age_days);
-  }
-  const now = systemClock.now();
-  const where = [
-    'tenant_id = ?1',
-    'subject_ref = ?2',
-    "state = 'approved'",
-    "decision = 'approved'",
-    'erased = 0',
-    'mode = ?3',
-    `assurance_level IN (${LEVELS.slice(LEVELS.indexOf(minLevel))
-      .map((l) => `'${l}'`)
-      .join(',')})`,
-  ];
-  const args: (string | number)[] = [tenantId, ref, mode];
-  if (maxAge !== null) {
-    args.push(now - maxAge * 86400);
-    where.push(`completed_at >= ?${args.length}`);
-  }
-  if (q.workflow_id !== undefined) {
-    args.push(q.workflow_id);
-    where.push(`workflow_id = ?${args.length}`);
-  }
-  const row = await c.env.DB.prepare(
-    `SELECT id, workflow_id, assurance_level, reviewed, attestation, completed_at, purged_at
-     FROM sessions WHERE ${where.join(' AND ')} ORDER BY completed_at DESC, id DESC LIMIT 1`,
-  )
-    .bind(...args)
-    .first<{
+async function verifiedMany(
+  db: D1Database,
+  tenantId: string,
+  refs: string[],
+  ask: Ask,
+  now: number,
+): Promise<Map<string, Verified>> {
+  const levels = LEVELS.slice(LEVELS.indexOf(ask.minLevel));
+  const rows = await db
+    .prepare(
+      `SELECT * FROM (
+         SELECT subject_ref, id, workflow_id, assurance_level, reviewed, attestation, completed_at, purged_at,
+                ROW_NUMBER() OVER (PARTITION BY subject_ref ORDER BY completed_at DESC, id DESC) AS n
+         FROM sessions
+         WHERE tenant_id = ?1 AND subject_ref IN (SELECT value FROM json_each(?2))
+           AND state = 'approved' AND decision = 'approved' AND erased = 0 AND mode = ?3
+           AND assurance_level IN (SELECT value FROM json_each(?4))
+           AND (?5 IS NULL OR completed_at >= ?5) AND (?6 IS NULL OR workflow_id = ?6)
+       ) WHERE n = 1`,
+    )
+    .bind(
+      tenantId,
+      JSON.stringify(refs),
+      ask.mode,
+      JSON.stringify(levels),
+      ask.maxAgeDays === null ? null : now - ask.maxAgeDays * 86400,
+      ask.workflowId,
+    )
+    .all<{
+      subject_ref: string;
       id: string;
       workflow_id: string;
       assurance_level: string;
@@ -191,22 +221,52 @@ data.get('/subjects/:ref/verification', requireScope('kyc:sessions.read'), async
       completed_at: number;
       purged_at: number | null;
     }>();
+  return new Map(
+    rows.results.map((r) => [
+      r.subject_ref,
+      {
+        id: r.id,
+        workflow_id: r.workflow_id,
+        assurance_level: r.assurance_level,
+        reviewed: r.reviewed === 1,
+        verified_at: new Date(r.completed_at * 1000).toISOString(),
+        attestation: r.attestation,
+        data_retained: r.purged_at === null,
+      },
+    ]),
+  );
+}
+
+/** "Is this person already verified?" (CONTRACTS §48). */
+data.get('/subjects/:ref/verification', requireScope('kyc:sessions.read'), async (c) => {
+  const ref = c.req.param('ref');
+  const ask = readAsk(c.req.query(), c.get('sandbox'));
+  const found = await verifiedMany(c.env.DB, c.get('tenantId'), [ref], ask, systemClock.now());
+  const session = found.get(ref) ?? null;
+  return c.json({ subject_ref: ref, mode: ask.mode, verified: session !== null, session });
+});
+
+/** The same for up to 100 references in one call (CONTRACTS §52), in the order asked. */
+data.post('/subjects/verification', requireScope('kyc:sessions.read'), async (c) => {
+  const b = await readJson(c);
+  if (!isObject(b)) throw new ApiError(422, 'invalid_body');
+  const refs = b.subject_refs;
+  if (
+    !Array.isArray(refs) ||
+    refs.length < 1 ||
+    refs.length > 100 ||
+    !refs.every((r) => typeof r === 'string' && r.length >= 1 && r.length <= 128)
+  )
+    throw new ApiError(422, 'invalid_field', 'subject_refs');
+  const ask = readAsk(b, c.get('sandbox'));
+  const unique = [...new Set(refs as string[])];
+  const found = await verifiedMany(c.env.DB, c.get('tenantId'), unique, ask, systemClock.now());
   return c.json({
-    subject_ref: ref,
-    mode,
-    verified: row !== null,
-    session:
-      row === null
-        ? null
-        : {
-            id: row.id,
-            workflow_id: row.workflow_id,
-            assurance_level: row.assurance_level,
-            reviewed: row.reviewed === 1,
-            verified_at: new Date(row.completed_at * 1000).toISOString(),
-            attestation: row.attestation,
-            data_retained: row.purged_at === null,
-          },
+    mode: ask.mode,
+    data: unique.map((ref) => {
+      const session = found.get(ref) ?? null;
+      return { subject_ref: ref, verified: session !== null, session };
+    }),
   });
 });
 

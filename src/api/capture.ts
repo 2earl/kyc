@@ -1223,26 +1223,29 @@ capture.post('/diagnostics', (c) => {
   return c.json({ ok: true });
 });
 
-/** Test and integration path: no camera. Only sessions made with a sandbox client, only magic subjects. */
-capture.post('/sandbox/complete', async (c) => {
-  const { tenantId, sessionId } = { tenantId: c.get('tenantId'), sessionId: c.get('sessionId') };
-  const row = await c.env.DB.prepare(
-    'SELECT mode, subject_ref FROM sessions WHERE tenant_id = ? AND id = ?',
-  )
-    .bind(tenantId, sessionId)
-    .first<{ mode: string; subject_ref: string }>();
-  if (row?.mode !== 'sandbox') return problem(c, 403, 'not_sandbox');
-  const outcome = parseSandboxSubject(row.subject_ref);
-  if (!outcome) return problem(c, 422, 'sandbox_subject_not_magic');
-  const now = systemClock.now();
-  const moved = await sessionStub(c.env, sessionId).finishEarly(now);
-  if (!moved.ok) return problem(c, moved.status, moved.code);
+/**
+ * Ends a sandbox session with the outcome its magic subject asks for. Shared by the browser path
+ * (after the person opened and consented) and the server path (CONTRACTS §50). The caller has
+ * checked that the session is a sandbox one.
+ */
+export async function completeSandbox(
+  env: Env,
+  tenantId: string,
+  sessionId: string,
+  subjectRef: string,
+  now: number,
+  waitUntil?: (p: Promise<unknown>) => void,
+): Promise<{ ok: true; decision: string } | { ok: false; status: 409 | 404 | 422; code: string }> {
+  const outcome = parseSandboxSubject(subjectRef);
+  if (!outcome) return { ok: false, status: 422, code: 'sandbox_subject_not_magic' };
+  const moved = await sessionStub(env, sessionId).finishEarly(now);
+  if (!moved.ok) return { ok: false, status: moved.status as 409 | 404, code: moved.code };
   for (const check of sandboxChecks(outcome)) {
-    await putCheck(c.env.DB, tenantId, sessionId, check, now);
+    await putCheck(env.DB, tenantId, sessionId, check, now);
   }
-  if ((await requiredDocuments(c.env.DB, tenantId, sessionId)).length > 0) {
+  if ((await requiredDocuments(env.DB, tenantId, sessionId)).length > 0) {
     await putCheck(
-      c.env.DB,
+      env.DB,
       tenantId,
       sessionId,
       {
@@ -1255,14 +1258,29 @@ capture.post('/sandbox/complete', async (c) => {
       now,
     );
   }
-  const to = await sessionStub(c.env, sessionId).summary();
-  if (to?.state !== 'processing') return problem(c, 409, 'invalid_state');
-  const result = await finalize(c.env, tenantId, sessionId, 'system', now, {
+  const to = await sessionStub(env, sessionId).summary();
+  if (to?.state !== 'processing') return { ok: false, status: 409, code: 'invalid_state' };
+  const result = await finalize(env, tenantId, sessionId, 'system', now, {
     reviewPolicy: outcome.kind === 'approve' ? 'auto' : 'always',
-    waitUntil: later(c),
+    waitUntil,
   });
+  return { ok: true, decision: result.decision };
+}
+
+/** Test and integration path: no camera. Only sessions made with a sandbox client, only magic subjects. */
+capture.post('/sandbox/complete', async (c) => {
+  const { tenantId, sessionId } = { tenantId: c.get('tenantId'), sessionId: c.get('sessionId') };
+  const row = await c.env.DB.prepare(
+    'SELECT mode, subject_ref FROM sessions WHERE tenant_id = ? AND id = ?',
+  )
+    .bind(tenantId, sessionId)
+    .first<{ mode: string; subject_ref: string }>();
+  if (row?.mode !== 'sandbox') return problem(c, 403, 'not_sandbox');
+  const now = systemClock.now();
+  const r = await completeSandbox(c.env, tenantId, sessionId, row.subject_ref, now, later(c));
+  if (!r.ok) return problem(c, r.status, r.code);
   const ctx = await context(c.env, tenantId, sessionId);
-  return c.json({ state: result.decision, return_url: ctx.return_url });
+  return c.json({ state: r.decision, return_url: ctx.return_url });
 });
 
 // ── Reading the card again from the stored photos (CONTRACTS §43) ───────────────────────────
