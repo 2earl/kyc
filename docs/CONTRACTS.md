@@ -1334,3 +1334,19 @@ asked. One query (references as one JSON parameter, so D1's 100-parameter ceilin
 matching `If-None-Match` (weak or strong, list allowed) it answers `304` with no body.
 The reference's sandbox example is `sandbox_decline_AGE_BELOW_MINIMUM` (`UNDERAGE` was never a
 reason code); a test keeps every example a real hard reason.
+
+## 54. One language and one sign-out screen for every 2earl app (owner, 2026-12-05)
+
+login keeps one language per 2earl account and has one sign-out screen for every app (login
+DESIGN §4.11, §4.31).
+
+- `GET /console/me` adds `locale: 'tr'|'en'|null`: the account's language from login
+  (`AUTH_SERVER.accountLocale`), `null` when none is saved or login can't be asked. The console
+  follows it: a language changed in another 2earl app is the console's on its next load.
+- `POST /console/locale` `{ "locale": "tr"|"en" }` (session, `x-csrf-token`): saves a language
+  chosen in the console on the account (`AUTH_SERVER.setAccountLocale`), for every 2earl app.
+  `{ ok: true, saved }`; `422 invalid_locale`, `403 csrf`, `401 missing_token`.
+- `POST /console/logout` answers `{ ok: true, end_session }`: login's `/oidc/logout` with the
+  console's `client_id` and `post_logout_redirect_uri` `https://kyc.2earl.com/`. The console
+  goes there; login asks whether to sign out of only KYC, every 2earl app in this browser, or
+  everywhere.

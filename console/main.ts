@@ -151,16 +151,28 @@ function areasOf(m: Me | null): Place[] {
   return out;
 }
 
-function switchLang(): void {
+/** Remembers a language here; false when storage is unavailable. */
+function keepLang(next: Lang): boolean {
   try {
-    localStorage.setItem('kyc.lang', lang === 'tr' ? 'en' : 'tr');
+    localStorage.setItem('kyc.lang', next);
+    return localStorage.getItem('kyc.lang') === next;
   } catch {
-    // Without storage the choice lasts until the next page load.
+    return false;
   }
+}
+// Signed in, the choice is the 2earl account's too: every 2earl app shows it (login §4.31).
+async function switchLang(): Promise<void> {
+  const next: Lang = lang === 'tr' ? 'en' : 'tr';
+  if (me) await api.post('/console/locale', { locale: next }).catch(() => null);
+  keepLang(next);
   location.reload();
 }
+// Then login's sign-out screen: only KYC, every 2earl app in this browser, or everywhere.
 const signOut = () => {
-  void api.post('/console/logout').finally(() => location.assign('/'));
+  void api
+    .post<{ end_session?: string }>('/console/logout')
+    .then((r) => location.assign(r.end_session ?? '/'))
+    .catch(() => location.assign('/'));
 };
 const langButton = () =>
   h(
@@ -168,7 +180,7 @@ const langButton = () =>
     {
       type: 'button',
       class: 'btn ghost sm',
-      onclick: switchLang,
+      onclick: () => void switchLang(),
       lang: lang === 'tr' ? 'en' : 'tr',
     },
     icon(Languages),
@@ -738,6 +750,12 @@ async function onboard(): Promise<void> {
 
 async function boot(): Promise<void> {
   me = await api.me().catch(() => null);
+  // The account's language was changed in another 2earl app: follow it (once; only when it can be
+  // remembered, so a browser without storage never reloads in a loop).
+  if (me?.locale && me.locale !== lang && keepLang(me.locale)) {
+    location.reload();
+    return;
+  }
   if (AREA === 'home') {
     home();
     return;

@@ -96,6 +96,7 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Contract change requests
 
+- CCR-29 (owner 2026-12-05, implemented): one language and one sign-out screen for every 2earl app: `/console/me` `locale`, `POST /console/locale`, `/console/logout` `end_session` (CONTRACTS §54).
 - CCR-1: `tenant_clients` table maps a login client to a tenant.
 - CCR-3: administration, plans, supplementary documents (ADMIN.md, CONTRACTS §12, migration 0005).
 - CCR-2: `tenant_members` table holds reviewer roles; reviewers authenticate with a login token plus membership.

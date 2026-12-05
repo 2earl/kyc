@@ -14,6 +14,8 @@ export interface Me {
   candidates?: { id: string; name: string }[];
   /** login.2earl.com: where people, roles and organizations are managed. */
   login_origin: string;
+  /** The 2earl account's language, shared by every 2earl app; null when none or login is down. */
+  locale?: 'tr' | 'en' | null;
   csrf: string;
 }
 
