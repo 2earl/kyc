@@ -110,6 +110,11 @@ interface Metrics {
 const nowS = () => Math.floor(Date.now() / 1000);
 const BASE = '/backoffice/v1';
 const code = (e: unknown) => (e instanceof ApiProblem ? e.code : 'error');
+/** A refusal in words where the strings have them (`pe_<code>`), else "failed: <code>". */
+const said = (t: (k: string) => string, e: unknown): string => {
+  const words = t(`pe_${code(e)}`);
+  return words === `pe_${code(e)}` ? `${t('failed')}: ${code(e)}` : words;
+};
 
 export interface Ctx {
   api: Api;
@@ -197,7 +202,7 @@ export async function renderQueue(x: Ctx): Promise<void> {
                       toast(t('q_released'));
                       x.go('#/');
                     })
-                    .catch((e: unknown) => toast(`${t('failed')}: ${code(e)}`, 'danger'));
+                    .catch((e: unknown) => toast(said(t, e), 'danger'));
                 },
               })
             : null,
@@ -289,7 +294,7 @@ async function claim(x: Ctx, q: QueueItem): Promise<void> {
     await x.api.post(`${BASE}/tasks/${encodeURIComponent(q.id)}/claim`);
     x.go(`#/task/${q.id}`);
   } catch (e) {
-    toast(`${x.t('failed')}: ${code(e)}`, 'danger');
+    toast(said(x.t, e), 'danger');
   }
 }
 
@@ -431,7 +436,7 @@ export async function renderSample(x: Ctx, id: string): Promise<() => void> {
   try {
     task = await api.get<DocTask>(`${BASE}/samples/${encodeURIComponent(id)}`);
   } catch (e) {
-    problem(x, `${t('failed')}: ${code(e)}`);
+    problem(x, said(t, e));
     return cleanup;
   }
   const out = outcomeLine();
@@ -449,7 +454,7 @@ export async function renderSample(x: Ctx, id: string): Promise<() => void> {
       form.replaceChildren(out);
       window.setTimeout(() => x.go('#/quality'), 2500);
     } catch (e) {
-      say(out, 'danger', `${t('failed')}: ${code(e)}`);
+      say(out, 'danger', said(t, e));
     }
   };
   const view = await documentView(x, task, urls, send, out, 'samples');
@@ -483,12 +488,7 @@ export async function renderTask(x: Ctx, id: string): Promise<() => void> {
   try {
     task = await api.get<DocTask | IdentityTask>(`${BASE}/tasks/${encodeURIComponent(id)}`);
   } catch (e) {
-    problem(
-      x,
-      e instanceof ApiProblem && e.code === 'task_not_held'
-        ? t('heldLost')
-        : `${t('failed')}: ${code(e)}`,
-    );
+    problem(x, e instanceof ApiProblem && e.code === 'task_not_held' ? t('heldLost') : said(t, e));
     return cleanup;
   }
 
@@ -523,7 +523,7 @@ export async function renderTask(x: Ctx, id: string): Promise<() => void> {
       say(out, 'success', t(`sent_${r.status}`));
       window.setTimeout(() => x.go('#/'), 1200);
     } catch (e) {
-      say(out, 'danger', `${t('failed')}: ${code(e)}`);
+      say(out, 'danger', said(t, e));
     }
   };
 
@@ -540,7 +540,7 @@ export async function renderTask(x: Ctx, id: string): Promise<() => void> {
           hold.classList.remove('low');
           toast(t('q_extended'));
         })
-        .catch((e: unknown) => toast(`${t('failed')}: ${code(e)}`, 'danger'))
+        .catch((e: unknown) => toast(said(t, e), 'danger'))
         .finally(() => {
           extendBtn.disabled = false;
         });

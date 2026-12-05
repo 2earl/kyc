@@ -7,6 +7,8 @@ import { iso } from './adapters/system';
 
 const MAX_ATTEMPTS = 8;
 const TIMEOUT_MS = 10_000;
+/** Longer than one try (the timeout and the bookkeeping around it). */
+const LEASE_S = 30;
 /** 30 s, 2 min, 8 min, 32 min, ~2 h, ~8.5 h, ~34 h: a tenant outage over a weekend still recovers. */
 export const backoff = (attempt: number) => Math.min(30 * 4 ** (attempt - 1), 86400);
 
@@ -80,6 +82,15 @@ export async function deliver(env: Env, deliveryId: string): Promise<'done' | 'r
     .first<Row>();
   if (!d || d.status === 'delivered' || d.status === 'failed') return 'done';
   const now = systemClock.now();
+  // One sender at a time. The first try leaves at once from the request that made the event, the
+  // queue and the five-minute sweep are the safety nets; whoever comes first takes a lease of
+  // longer than one try, so the others find nothing due and stand back.
+  const lease = await env.DB.prepare(
+    "UPDATE webhook_deliveries SET next_attempt_at = ? WHERE id = ? AND status = 'pending' AND (next_attempt_at IS NULL OR next_attempt_at <= ?)",
+  )
+    .bind(now + LEASE_S, d.id, now)
+    .run();
+  if (lease.meta.changes === 0) return 'retry';
   const attempt = d.attempt + 1;
   let code: number | null = null;
   if (d.ep_status === 'active' && endpointAllowed(d.url)) {
@@ -152,4 +163,9 @@ export async function queue(batch: MessageBatch<DeliveryMessage>, env: Env): Pro
     if (outcome === 'retry') m.retry({ delaySeconds: backoff(m.attempts) });
     else m.ack();
   }
+}
+
+/** Sends now what an event just recorded; anything not delivered stays for the queue and sweep. */
+export async function deliverNow(env: Env, ids: readonly string[]): Promise<void> {
+  await Promise.allSettled(ids.map((id) => deliver(env, id)));
 }

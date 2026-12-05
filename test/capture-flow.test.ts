@@ -30,6 +30,9 @@ beforeEach(() => {
       const ok = (init?.body as URLSearchParams).get('response') === 'good';
       return Promise.resolve(Response.json({ success: ok }));
     }
+    // A webhook's first try leaves with the event (CONTRACTS §36); no test reaches the internet.
+    if (url.startsWith('https://hooks.example.com/'))
+      return Promise.resolve(new Response(null, { status: 200 }));
     return real(input, init);
   });
 });
@@ -529,6 +532,12 @@ describe('sandbox mode (WP-25)', () => {
       };
       return Promise.resolve(new Response(null, { status: 200 }));
     });
+    // The first try already left with the event (CONTRACTS §36); send it again to look at it.
+    await env.DB.prepare(
+      "UPDATE webhook_deliveries SET status = 'pending', next_attempt_at = 0 WHERE id = ?",
+    )
+      .bind(row!.id)
+      .run();
     expect(await deliver(env, row!.id)).toBe('done');
     expect(
       await verifyWebhook({ secret: ep.secret, header: seen!.header, rawBody: seen!.body }),

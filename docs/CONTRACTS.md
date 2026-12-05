@@ -1079,3 +1079,28 @@ and companies, even within the same company". A T.C. Kimlik No already approved 
 `duplicate_person` and the reason `DUPLICATE_PERSON` remain in the lists for older results.
 Layers 1–2 exceptions keep going to the customer's own review queue; only layer 3 goes to the
 back office (owner confirmed, unchanged).
+
+## 36. An approval that cannot approve, and sending webhooks at once (owner, 2026-12-05)
+
+Live bug: a reviewer approved a layer-2 session whose card had not been read by the server
+(`document_mrz` inconclusive, `CARD_READER_UNAVAILABLE`). §4 rule 4 kept it in `review`; the
+review was stored, the console said "decision saved", no event went out, and the same reviewer
+could no longer decide (`409 already_reviewed`).
+
+- **Refused before anything is stored.** `POST …/reviews/:id/decision { outcome: 'approved' }`
+  and the back office's `POST tasks/:id/decision` for an identity review answer
+  `409 approval_blocked` (`detail`: the missing kinds, comma-separated) when the rules would
+  keep the session in `review` even with a person's approval: a kind in the layer's server
+  list (`serverRequired`, plus `supplementary_documents` when the workflow has documents) not
+  passed by a non-client source, or `assurance_level` when the required level is not reached.
+  `approvalBlockers` in `domain/decision.ts` asks `decide` in advance. A between-layers gate
+  (`review_gate` 1 or 2) is not blocked. Declining and asking for another try stay open.
+- **`GET …/reviews/:id`** adds `approval_blocked_by: string[]` (empty: approving approves); the
+  console shows why and offers only decline and retry.
+- **Delivery.** An event's first try leaves at once, after the response (`waitUntil`); the queue
+  message is delayed 60 s and the five-minute sweep remains. Whoever sends takes a lease
+  (`next_attempt_at = now + 30`, only when `status = 'pending'` and it is due), so one
+  delivery is sent by one sender at a time. Statuses, body and headers are unchanged (§7).
+- Sessions left in `review` by such an approval were repaired by migration
+  `0021_unstick_blocked_approvals.sql`: the stored approval and its `human_review` check are
+  removed so a reviewer can decide again; the audit entry stays.

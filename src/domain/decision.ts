@@ -124,3 +124,29 @@ export function decide(input: DecisionInput): DecisionResult {
   }
   return { ...base, decision: 'approved', reviewed };
 }
+
+/**
+ * What stands between this session and approval when a person approves it now: the check kinds
+ * the server must have passed and has not (a reviewer cannot stand in for them), and
+ * `assurance_level` when the workflow asks for more than the checks reached. Empty when a
+ * reviewer's approval would approve. Pure; the same rule as `decide`, asked in advance, so a
+ * reviewer is told before an approval that would change nothing (2026-12-05 live bug).
+ */
+export function approvalBlockers(input: DecisionInput): string[] {
+  const checks = withoutSupersededClaims(input.checks).filter((c) => c.kind !== 'human_review');
+  const asApproved: CheckDraft = {
+    kind: 'human_review',
+    status: 'pass',
+    source: 'reviewer',
+    score: null,
+    reasons: [],
+  };
+  const r = decide({ ...input, checks: [...checks, asApproved] });
+  if (r.decision !== 'review') return [];
+  const layer = input.layer ?? 2;
+  const out: string[] = [...serverRequired(layer), ...(input.also_required ?? [])].filter(
+    (k) => !checks.some((c) => c.kind === k && c.status === 'pass' && c.source !== 'client'),
+  );
+  if (r.level_unmet) out.push('assurance_level');
+  return [...new Set(out)];
+}

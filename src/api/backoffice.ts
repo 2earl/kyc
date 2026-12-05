@@ -14,8 +14,8 @@ import {
 import { agree, sampled } from '../domain/quality';
 import { newId } from '../domain/ids';
 import { REASON_CLASS } from '../domain/reasons';
-import { finalize, putCheck } from '../finalize';
-import { ApiError, type AppEnv, isObject, problem, readJson } from '../http';
+import { blockersFor, finalize, putCheck } from '../finalize';
+import { ApiError, type AppEnv, isObject, problem, readJson, later } from '../http';
 import { readEvidence } from './data';
 
 /**
@@ -613,6 +613,12 @@ backoffice.post('/tasks/:id/decision', async (c) => {
         throw new ApiError(422, 'reason_required');
       reason = b.reason as ReasonCode;
     }
+    // Same guard as the customer's own review: an approval that cannot approve is refused, so
+    // the task is not closed over a session left waiting with nobody to decide it.
+    if (outcome === 'approved') {
+      const blocked = await blockersFor(c.env.DB, t.tenant_id, t.session_id);
+      if (blocked.length > 0) return problem(c, 409, 'approval_blocked', blocked.join(','));
+    }
     // Four eyes (WP-57): when the customer's workflow asks for it, a managed identity review needs
     // two staff who agree. The first answer is sealed and the second person decides blind.
     const fourEyes = await c.env.DB.prepare(
@@ -677,7 +683,9 @@ backoffice.post('/tasks/:id/decision', async (c) => {
       target: safeId(t.session_id),
       detail: { outcome: safeCode(outcome) },
     });
-    const result = await finalize(c.env, t.tenant_id, t.session_id, `staff:${userId}`, now);
+    const result = await finalize(c.env, t.tenant_id, t.session_id, `staff:${userId}`, now, {
+      waitUntil: later(c),
+    });
     return c.json({ status: 'decided', session_decision: result.decision });
   }
 
@@ -766,6 +774,8 @@ backoffice.post('/tasks/:id/decision', async (c) => {
         .run();
   }
   await syncDocumentsCheck(c.env, t.tenant_id, t.session_id, now);
-  const result = await finalize(c.env, t.tenant_id, t.session_id, `staff:${userId}`, now);
+  const result = await finalize(c.env, t.tenant_id, t.session_id, `staff:${userId}`, now, {
+    waitUntil: later(c),
+  });
   return c.json({ status: 'decided', document: d.outcome, session_decision: result.decision });
 });

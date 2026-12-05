@@ -190,12 +190,26 @@ describe('back office: document verification (ADMIN §6, §8)', () => {
     expect(await complete(b)).toBe('review');
     expect(await reasonsOf(id)).toMatchObject({ reasons: '["SUPP_DOC_PENDING"]' });
 
-    // The customer's own reviewer cannot approve around a pending document.
+    // The customer's own reviewer cannot approve around a pending document, and is told so
+    // instead of "decided" (CONTRACTS §36): nothing is stored, the session stays decidable.
     const own = await memberSession(t.tenant, 'reviewer');
-    const early = await j<{ decision: string }>(
-      await reviewCall(t.tenant, own, `/${id}/decision`, 'POST', { outcome: 'approved' }),
+    const early = await reviewCall(t.tenant, own, `/${id}/decision`, 'POST', {
+      outcome: 'approved',
+    });
+    expect(early.status).toBe(409);
+    expect(await j<{ code: string; detail: string }>(early)).toMatchObject({
+      code: 'approval_blocked',
+      detail: 'supplementary_documents',
+    });
+    const view = await j<{ approval_blocked_by: string[] }>(
+      await reviewCall(t.tenant, own, `/${id}`, 'GET'),
     );
-    expect(early.decision).toBe('review');
+    expect(view.approval_blocked_by).toEqual(['supplementary_documents']);
+    expect(
+      await env.DB.prepare('SELECT COUNT(*) AS n FROM reviews WHERE session_id = ?')
+        .bind(id)
+        .first<{ n: number }>(),
+    ).toMatchObject({ n: 0 });
 
     const rev = await seedStaff(`rev${rnd()}`, ['backoffice_reviewer']);
     const queue = await (await staff('/tasks', rev)).text();

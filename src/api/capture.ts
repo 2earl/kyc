@@ -28,7 +28,7 @@ import {
 import { validTckn } from '../domain/tckn';
 import { readEvidence } from './data';
 import { finalize, putCheck } from '../finalize';
-import { ApiError, type AppEnv, isObject, problem } from '../http';
+import { ApiError, type AppEnv, isObject, problem, later } from '../http';
 import { sessionStub } from '../session-do';
 import { emitEvent } from '../webhooks';
 import {
@@ -332,7 +332,7 @@ capture.post('/consent', async (c) => {
     action: 'session.abandoned',
     target: safeId(sessionId),
   });
-  await emitEvent(c.env, tenantId, sessionId, 'session.completed', now);
+  await emitEvent(c.env, tenantId, sessionId, 'session.completed', now, later(c));
   return c.json({ state: r.state });
 });
 
@@ -548,7 +548,9 @@ capture.post('/challenges/:id', async (c) => {
     );
     const fin = await stub.finishEarly(now);
     if (!fin.ok) return problem(c, fin.status, fin.code);
-    const result = await finalize(c.env, tenantId, sessionId, 'system', now);
+    const result = await finalize(c.env, tenantId, sessionId, 'system', now, {
+      waitUntil: later(c),
+    });
     return c.json({ outcome: r.outcome, state: result.decision, return_url: ctx.return_url });
   }
   if (
@@ -658,7 +660,7 @@ async function endDocument(
   await putCheck(c.env.DB, tenantId, sessionId, check, now);
   const fin = await sessionStub(c.env, sessionId).finishEarly(now);
   if (!fin.ok) return problem(c, fin.status, fin.code);
-  const result = await finalize(c.env, tenantId, sessionId, 'system', now);
+  const result = await finalize(c.env, tenantId, sessionId, 'system', now, { waitUntil: later(c) });
   const ctx = await context(c.env, tenantId, sessionId);
   return c.json({
     status: 'failed',
@@ -1087,7 +1089,7 @@ capture.post('/complete', async (c) => {
   await serverFaceChecks(c.env, tenantId, sessionId, ctx.policy.face, now);
   // CCR-25: images that were not captured live (sent before, or a frame repeated).
   await replayChecks(c.env, tenantId, sessionId, now);
-  const result = await finalize(c.env, tenantId, sessionId, 'system', now);
+  const result = await finalize(c.env, tenantId, sessionId, 'system', now, { waitUntil: later(c) });
   return c.json({
     state: result.decision,
     return_url: ctx.return_url,
@@ -1179,7 +1181,9 @@ capture.post('/cannot', async (c) => {
   if (r.state === 'processing') {
     const docs = await syncDocumentsCheck(c.env, tenantId, sessionId, now);
     await openDocumentTasks(c.env, tenantId, sessionId, now);
-    const result = await finalize(c.env, tenantId, sessionId, 'system', now);
+    const result = await finalize(c.env, tenantId, sessionId, 'system', now, {
+      waitUntil: later(c),
+    });
     const ctx = await context(c.env, tenantId, sessionId);
     return c.json({
       state: result.decision,
@@ -1252,6 +1256,7 @@ capture.post('/sandbox/complete', async (c) => {
   if (to?.state !== 'processing') return problem(c, 409, 'invalid_state');
   const result = await finalize(c.env, tenantId, sessionId, 'system', now, {
     reviewPolicy: outcome.kind === 'approve' ? 'auto' : 'always',
+    waitUntil: later(c),
   });
   const ctx = await context(c.env, tenantId, sessionId);
   return c.json({ state: result.decision, return_url: ctx.return_url });

@@ -118,3 +118,18 @@ export async function readText(c: Ctx, max: number): Promise<string> {
 
 export const isObject = (v: unknown): v is Record<string, unknown> =>
   typeof v === 'object' && v !== null && !Array.isArray(v);
+
+/**
+ * The request's `waitUntil`, for work that may finish after the response (a webhook's first try).
+ * Undefined where there is none (a test calling the app directly): the queue then sends.
+ */
+export function later(c: Ctx): ((p: Promise<unknown>) => void) | undefined {
+  try {
+    const ec = c.executionCtx;
+    return (p) => {
+      ec.waitUntil(p);
+    };
+  } catch {
+    return undefined;
+  }
+}
