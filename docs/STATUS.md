@@ -625,3 +625,9 @@ four earlier events. The dashboard's event list says what each event means.
   document number, link, capture or console token.
 - Alerts are computed by the cron and emailed (no Cloudflare notification policy in `infra/`:
   Workers alerts there cannot see D1 counts). CONTRACTS §39, runbook `docs/OPERATIONS.md`.
+
+## WP-59–61 planned (2026-12-05)
+
+Owner asked for on-page notifications when new reviews or back-office tasks arrive. Planned in
+ROADMAP "Phase 3c": WP-59 in-page (poll, badge, title, opt-in desktop notification), WP-60 opt-in
+email when work waits, WP-61 push with the browser closed (decide later). Status: todo.
