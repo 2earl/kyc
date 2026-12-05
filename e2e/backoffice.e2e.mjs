@@ -114,6 +114,14 @@ await ctx.route('**/backoffice/v1/**', (route) => {
         ],
       },
     });
+  // CONTRACTS §41: what happened to the task's session, by kind of actor.
+  if (/^\/tasks\/[^/]+\/timeline$/.test(path))
+    return json(route, {
+      events: [
+        { at: new Date().toISOString(), action: 'session.created', by: 'api' },
+        { at: new Date().toISOString(), action: 'session.consented', by: 'person' },
+      ],
+    });
   // WP-59: the page's own timer asks how much work waits.
   if (path === '/tasks/pending')
     return json(route, { open: 2, unclaimed: 2, mine: 0, overdue: null, latest_at: null });

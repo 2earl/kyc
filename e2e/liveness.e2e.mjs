@@ -46,16 +46,19 @@ const maxStep = (t) =>
       0,
     ),
   );
-// The order of challenges is random: a run that drew only what a drawn face cannot do (blink,
-// smile) tested no head movement, so it is tried again, up to three times. So is a run whose only
-// failures were LIVENESS_DISCONTINUOUS: on CI the tracker's pitch on a drawn mesh jumps more than
-// 25° between readings now and then (gaps stay under 300 ms), which the rule rightly refuses.
+// The order of challenges is random: a run whose first challenge is one a drawn face cannot do
+// (blink, smile; about one run in three) skips the face check and tests no head movement, so it
+// is tried again. So is a run whose only failures were LIVENESS_DISCONTINUOUS: on CI the
+// tracker's pitch on a drawn mesh jumps more than 25° between readings now and then, which the
+// rule rightly refuses. Three runs failed together on CI about once in ten pushes (2026-12-05);
+// six make that about one in a thousand, and a passing run still stops at the first.
 // Real phones are measured in Admin → Capture quality (CCR-21), not here.
-for (let run = 1; run <= 3; run++) {
+const RUNS = 6;
+for (let run = 1; run <= RUNS; run++) {
   const before = traces.length;
   const kept = problems.length;
   const slow = await attempt();
-  if (slow && problems.length - kept === slow && run < 3) {
+  if (slow && problems.length - kept === slow && run < RUNS) {
     problems.length = kept;
     step(`run ${run}: only discontinuous traces on the drawn face; again`);
     continue;

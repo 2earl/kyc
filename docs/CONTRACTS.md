@@ -1183,3 +1183,22 @@ string.
   (exact match, the existing list parameters); each session has a page with its facts, checks,
   timeline and webhook deliveries (retry where the person may manage webhooks). Identity and
   evidence stay on the review page.
+
+## 42. Email when work waits (WP-60, 2026-12-05)
+
+- Table `notification_prefs (user_id, scope, threshold_s, aal2_at, last_poll_at, last_sent_at,
+  created_at)`, key `(user_id, scope)`; `scope` is `tenant:<org id>` or `backoffice`
+  (migration 0026). No row: no email (the default).
+- `GET|PUT /console/v1/t/:tenant/reviews/notifications` (reviewers) and
+  `GET|PUT /backoffice/v1/notifications` (staff) → `{ email_after_s }`, one of `900`, `3600`,
+  `14400` or `null` (off); anything else `422 invalid_field`. The save keeps the sign-in's
+  second-factor time (`aal2_at`) for the permission check at send time.
+- The §40 count routes set `last_poll_at` for a person who has a row (at most once a minute).
+- The five-minute cron (`mailWaitingWork`, `src/notify-mail.ts`) emails a person when, in their
+  queue, items have waited longer than their choice (customer: sessions in review they have not
+  reviewed; back office: unclaimed tasks `eligible()` lets them take), their page has not asked
+  since then, and no email went in the last hour. The person must still hold
+  `kyc:reviews.decide` (customer) or a back-office role. The address comes from login (`PEOPLE`)
+  and is not stored. Counts only. Log `waiting_work_mailed { scope, count }`.
+- `GET /backoffice/v1/tasks/:id/timeline` (the person holding the task) → `{ events }` as §41,
+  without deliveries; the task page shows it.

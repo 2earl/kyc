@@ -2777,3 +2777,8 @@ tr.row-link:hover td {
     margin-inline-start: auto;
   }
 }
+.bell-mail {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+}

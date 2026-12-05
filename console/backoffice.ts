@@ -43,6 +43,8 @@ import {
   kpi,
   linkButton,
   pageHeader,
+  type TimelineEvent,
+  timelineList,
   toast,
   twoLine,
 } from './ui';
@@ -492,6 +494,7 @@ export async function renderTask(x: Ctx, id: string): Promise<() => void> {
     return cleanup;
   }
 
+  const history = h('div', {});
   const left = h('strong', {}, countdown(task.claimed_until, nowS()));
   const hold = h(
     'span',
@@ -595,10 +598,15 @@ export async function renderTask(x: Ctx, id: string): Promise<() => void> {
     h(
       'div',
       { class: 'case' },
-      h('div', { class: 'case-main' }, ...view.main),
+      h('div', { class: 'case-main' }, ...view.main, history),
       h('aside', { class: 'case-side' }, ...view.side),
     ),
   );
+  // What happened to the session so far, by kind of actor (CONTRACTS §41); filled when it comes.
+  void api
+    .get<{ events: TimelineEvent[] }>(`${BASE}/tasks/${encodeURIComponent(id)}/timeline`)
+    .then((r) => history.replaceWith(card(t('d_timeline'), [timelineList(t, r.events)])))
+    .catch(() => history.remove());
   return fullCleanup;
 }
 

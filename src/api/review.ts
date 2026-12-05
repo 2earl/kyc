@@ -11,6 +11,7 @@ import { emitEvent } from '../webhooks';
 import { reviewEvent } from '../ops';
 import { ApiError, type AppEnv, isObject, later, pendingAnswer, problem, readJson } from '../http';
 import { LIMITS, hit } from '../limits';
+import { WAIT_CHOICES, readPref, sawPage, writePref } from '../notify-mail';
 import { loadSession, toResource } from '../resource';
 import { sessionStub } from '../session-do';
 import { readEvidence } from './data';
@@ -91,12 +92,38 @@ review.get('/pending', async (c) => {
       oldest: number | null;
       latest: number | null;
     }>();
+  await sawPage(c.env.DB, userId, `tenant:${tenantId}`, now);
   return pendingAnswer(c, {
     waiting: r?.waiting ?? 0,
     for_me: r?.for_me ?? 0,
     oldest_since: r?.oldest ? new Date(r.oldest * 1000).toISOString() : null,
     latest_at: r?.latest ? new Date(r.latest * 1000).toISOString() : null,
   });
+});
+
+/**
+ * Email when work waits (WP-60, CONTRACTS §42): this person's choice for this organization's
+ * queue. `email_after_s` is one of 900, 3600, 14400, or null for off (the default).
+ */
+review.get('/notifications', async (c) =>
+  c.json({
+    email_after_s: await readPref(c.env.DB, c.get('userId'), `tenant:${c.get('tenantId')}`),
+  }),
+);
+review.put('/notifications', async (c) => {
+  const b = await readJson(c);
+  const v = isObject(b) ? b.email_after_s : undefined;
+  if (v !== null && !(WAIT_CHOICES as readonly unknown[]).includes(v))
+    throw new ApiError(422, 'invalid_field', 'email_after_s');
+  await writePref(
+    c.env.DB,
+    c.get('userId'),
+    `tenant:${c.get('tenantId')}`,
+    v as number | null,
+    c.get('aal2At') ?? null,
+    systemClock.now(),
+  );
+  return c.json({ email_after_s: v });
 });
 
 review.get('/:id', async (c) => {

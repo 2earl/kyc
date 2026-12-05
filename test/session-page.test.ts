@@ -116,4 +116,33 @@ describe("a session's own page (CONTRACTS §41)", () => {
       gate: null,
     });
   });
+
+  it('the back office sees the timeline of a task it holds, and only then', async () => {
+    const { t, s } = await setUp();
+    const n = Math.random().toString(36).slice(2, 8);
+    const { seedStaff } = await import('./helpers');
+    const holder = await seedStaff(`tlh${n}`, ['backoffice_reviewer']);
+    const other = await seedStaff(`tlo${n}`, ['backoffice_reviewer']);
+    const task = `tsk_${'0'.repeat(20)}${n.padStart(6, '0')}`;
+    await env.DB.prepare(
+      `INSERT INTO backoffice_tasks (id, tenant_id, session_id, kind, sensitive, due_at, created_at, claimed_by, claimed_until)
+       VALUES (?, ?, ?, 'identity_review', 0, ?, ?, ?, ?)`,
+    )
+      .bind(task, t.tenant, s.id, now() + 3600, now(), `user_tlh${n}`, now() + 900)
+      .run();
+    const r = await exports.default.fetch(`${HOST}/backoffice/v1/tasks/${task}/timeline`, {
+      headers: holder,
+    });
+    expect(r.status).toBe(200);
+    const body = (await r.json()) as { events: { action: string }[]; deliveries?: unknown };
+    expect(body.events.map((e) => e.action)).toContain('session.completed');
+    expect(body.deliveries).toBeUndefined(); // the customer's webhooks are not the reviewer's work
+    expect(
+      (
+        await exports.default.fetch(`${HOST}/backoffice/v1/tasks/${task}/timeline`, {
+          headers: other,
+        })
+      ).status,
+    ).toBe(403);
+  });
 });

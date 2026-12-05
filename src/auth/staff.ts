@@ -73,6 +73,7 @@ export function requireStaff(...anyOf: Permission[]): MiddlewareHandler<AppEnv> 
     c.set('userId', userId);
     c.set('permissions', held);
     c.set('staffRoles', staffLabels(held));
+    c.set('aal2At', aal2At);
     await next();
   };
 }

@@ -5,6 +5,7 @@ import { purgeSession } from './purge';
 import { sessionStub } from './session-do';
 import { deliver } from './queue';
 import { checkHealth } from './health';
+import { mailWaitingWork } from './notify-mail';
 
 /** Every five minutes: expire what ran out, purge what is due, resend what is stuck. */
 export async function scheduled(
@@ -39,6 +40,8 @@ export async function scheduled(
   await env.DB.prepare('DELETE FROM document_links WHERE expires_at <= ?').bind(now).run();
   // The service's own health (WP-28); a failure here never breaks the sweep.
   const health = await checkHealth(env, now).catch(() => ({ raised: 0, cleared: 0 }));
+  // Email when work waits (WP-60), for those who asked; never breaks the sweep either.
+  await mailWaitingWork(env, now).catch(() => 0);
   return {
     expired: stale.results.length,
     purged,

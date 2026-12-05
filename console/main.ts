@@ -275,6 +275,7 @@ function watchFor(m: Me): Watch | null {
       key: 'kyc-pending:backoffice',
       pick: (b) => (typeof b.unclaimed === 'number' ? b.unclaimed : 0),
       href: '#/',
+      prefs: '/backoffice/v1/notifications',
       says: says('n_tasks_one', 'n_tasks_many'),
       openLabel: t('n_open'),
       open: () => {
@@ -291,6 +292,7 @@ function watchFor(m: Me): Watch | null {
     key: `kyc-pending:${tenant.id}`,
     pick: (b) => (typeof b.for_me === 'number' ? b.for_me : 0),
     href,
+    prefs: `/console/v1/t/${encodeURIComponent(tenant.id)}/reviews/notifications`,
     says: says('n_reviews_one', 'n_reviews_many'),
     openLabel: t('n_open'),
     open: () => {
@@ -346,6 +348,29 @@ function bell(): HTMLElement {
     });
     return h('label', { class: 'check' }, input, h('span', {}, label));
   };
+  // Email when work waits (WP-60): saved on the server, per person and queue, off by default.
+  const mail = h('select', { name: 'email_after_s', 'aria-label': t('n_email') });
+  for (const [v, k] of [
+    ['', 'n_email_off'],
+    ['900', 'n_email_15'],
+    ['3600', 'n_email_60'],
+    ['14400', 'n_email_240'],
+  ] as const)
+    mail.append(h('option', { value: v }, t(k)));
+  const mailRow = h('label', { class: 'bell-mail' }, h('span', {}, t('n_email')), mail);
+  mailRow.hidden = true;
+  mail.addEventListener('change', () => {
+    const url = watching?.prefs;
+    if (!url) return;
+    void api
+      .put(url, { email_after_s: mail.value === '' ? null : Number(mail.value) })
+      .then(() => {
+        note.textContent = t('n_email_saved');
+      })
+      .catch(() => {
+        note.textContent = t('failed');
+      });
+  });
   const panel = h(
     'details',
     { class: 'bell' },
@@ -360,9 +385,23 @@ function bell(): HTMLElement {
       h('strong', {}, t('n_bell')),
       box('desktop', t('n_desktop')),
       box('sound', t('n_sound')),
+      mailRow,
       note,
     ),
   );
+  panel.addEventListener('toggle', () => {
+    const url = watching?.prefs;
+    if (!panel.open || !url) return;
+    void api
+      .get<{ email_after_s: number | null }>(url)
+      .then((r) => {
+        mail.value = r.email_after_s === null ? '' : String(r.email_after_s);
+        mailRow.hidden = false;
+      })
+      .catch(() => {
+        mailRow.hidden = true;
+      });
+  });
   // Closes like a menu: a click elsewhere or Escape.
   document.addEventListener('click', (e) => {
     if (panel.open && !panel.contains(e.target as Node)) panel.open = false;

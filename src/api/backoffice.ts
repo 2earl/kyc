@@ -18,6 +18,8 @@ import { blockersFor, finalize, putCheck } from '../finalize';
 import { reviewEvent } from '../ops';
 import { ApiError, type AppEnv, isObject, later, pendingAnswer, problem, readJson } from '../http';
 import { LIMITS, hit } from '../limits';
+import { sessionTimeline } from '../timeline';
+import { WAIT_CHOICES, readPref, sawPage, writePref } from '../notify-mail';
 import { readEvidence } from './data';
 
 /**
@@ -30,7 +32,7 @@ backoffice.use('*', requireStaff('kyc:tasks.review', 'kyc:tasks.sensitive', 'kyc
 const REJECT_REASONS = ['not_found_at_source', 'content_differs', 'other_person'] as const;
 const UNUSABLE_REASONS = ['too_old', 'unreadable', 'wrong_document', 'expired_at_source'] as const;
 
-interface Task {
+export interface Task {
   id: string;
   tenant_id: string;
   session_id: string;
@@ -48,7 +50,7 @@ interface Task {
 const has = (roles: readonly string[], r: StaffRole) => roles.includes(r);
 
 /** May this person work on this task at all? Sensitive work has its own role and a second pair of eyes. */
-function eligible(t: Task, roles: readonly string[], userId: string): boolean {
+export function eligible(t: Task, roles: readonly string[], userId: string): boolean {
   // A second look at a managed identity review is never by the person who made the first.
   if (t.kind === 'identity_review' && t.proposal !== null && t.proposed_by === userId) return false;
   if (t.sensitive === 1) {
@@ -79,6 +81,7 @@ backoffice.get('/tasks/pending', async (c) => {
   const mine = rows.results.filter((t) => eligible(t, roles, userId));
   const held = (t: Task) => t.claimed_by !== null && (t.claimed_until ?? 0) > now;
   const latest = mine.reduce((m, t) => Math.max(m, t.created_at), 0);
+  await sawPage(c.env.DB, userId, 'backoffice', now);
   return pendingAnswer(c, {
     open: mine.length,
     unclaimed: mine.filter((t) => !held(t)).length,
@@ -86,6 +89,26 @@ backoffice.get('/tasks/pending', async (c) => {
     overdue: has(roles, 'backoffice_lead') ? mine.filter((t) => t.due_at < now).length : null,
     latest_at: latest > 0 ? new Date(latest * 1000).toISOString() : null,
   });
+});
+
+/** Email when work waits (WP-60, CONTRACTS §42): this person's choice for the back office. */
+backoffice.get('/notifications', async (c) =>
+  c.json({ email_after_s: await readPref(c.env.DB, c.get('userId'), 'backoffice') }),
+);
+backoffice.put('/notifications', async (c) => {
+  const b = await readJson(c);
+  const v = isObject(b) ? b.email_after_s : undefined;
+  if (v !== null && !(WAIT_CHOICES as readonly unknown[]).includes(v))
+    throw new ApiError(422, 'invalid_field', 'email_after_s');
+  await writePref(
+    c.env.DB,
+    c.get('userId'),
+    'backoffice',
+    v as number | null,
+    c.get('aal2At') ?? null,
+    systemClock.now(),
+  );
+  return c.json({ email_after_s: v });
 });
 
 backoffice.get('/tasks', async (c) => {
@@ -434,6 +457,17 @@ async function held(c: { env: Env; get(k: 'userId'): string }, id: string): Prom
     ? t
     : null;
 }
+
+/**
+ * What happened to this task's session (CONTRACTS §41), for the person holding the task: actions
+ * by kind of actor, never who. Deliveries to the customer are left out: not the reviewer's work.
+ */
+backoffice.get('/tasks/:id/timeline', async (c) => {
+  const t = await held(c, c.req.param('id'));
+  if (!t) return problem(c, 403, 'task_not_held');
+  const tl = await sessionTimeline(c.env.DB, t.tenant_id, t.session_id);
+  return c.json({ events: tl?.events ?? [] });
+});
 
 /** What the reviewer needs for this one task, and nothing else. */
 backoffice.get('/tasks/:id', async (c) => {

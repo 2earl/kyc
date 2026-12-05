@@ -44,6 +44,7 @@ import {
   button,
   card,
   chips,
+  timelineList,
   choiceCards,
   dataTable,
   drawer,
@@ -591,14 +592,6 @@ async function sessionsTab(ctx: DashCtx, base: string, id?: string): Promise<Nod
   ];
 }
 
-/** Who did something on the timeline, in words. */
-const byLabel = (t: T, by: string) => (t(`by_${by}`) === `by_${by}` ? by : t(`by_${by}`));
-/** An audit action in words; an action newer than this build as it is. */
-const actionLabel = (t: T, a: string) => {
-  const key = `ta_${a.replace(/\./g, '_')}`;
-  return t(key) === key ? a : t(key);
-};
-
 /**
  * One session (2026-12-05): its state and facts, the checks with their reasons, what happened
  * and by whom (kinds, not people), and the webhooks it caused, with a retry where allowed.
@@ -666,34 +659,7 @@ async function sessionPage(ctx: DashCtx, base: string, id: string): Promise<Node
     ),
   ]);
 
-  const timeline = card(t('d_timeline'), [
-    tl.events.length === 0
-      ? h('p', { class: 'muted pad' }, t('d_timeline_empty'))
-      : h(
-          'ol',
-          { class: 'timeline' },
-          ...tl.events.map((e) =>
-            h(
-              'li',
-              {},
-              h('span', { class: 'mono muted tl-time' }, date(e.at)),
-              h(
-                'span',
-                { class: 'tl-what' },
-                actionLabel(t, e.action),
-                e.decision || e.outcome
-                  ? h(
-                      'span',
-                      { class: 'muted' },
-                      ` · ${t(`dec_${e.decision ?? e.outcome ?? ''}`) === `dec_${e.decision ?? e.outcome ?? ''}` ? (e.decision ?? e.outcome ?? '') : t(`dec_${e.decision ?? e.outcome ?? ''}`)}`,
-                    )
-                  : '',
-              ),
-              h('span', { class: 'tag' }, byLabel(t, e.by)),
-            ),
-          ),
-        ),
-  ]);
+  const timeline = card(t('d_timeline'), [timelineList(t, tl.events)]);
 
   const canRetry = tabs.includes('developers');
   const hooks = card(t('d_webhooks_session'), [
