@@ -24,6 +24,8 @@ export interface Watch {
   openLabel: string;
   /** Opens the queue; reloads it when already there. */
   open: () => void;
+  /** The person's email choice for this queue (WP-60). */
+  prefs: string;
 }
 
 const VISIBLE_MS = 30_000;

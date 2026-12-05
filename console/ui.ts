@@ -644,3 +644,36 @@ export function onboardingSteps(t: T, active: 1 | 2 | 3): HTMLElement {
     ),
   );
 }
+
+// ── What happened to a session (CONTRACTS §41): actions by kind of actor, never who ──────────
+export interface TimelineEvent {
+  at: string;
+  action: string;
+  by: string;
+  decision?: string;
+  outcome?: string;
+}
+/** A key's words, or the raw value when this build has none. */
+const say = (t: (k: string) => string, key: string, raw: string) => (t(key) === key ? raw : t(key));
+export function timelineList(t: (k: string) => string, events: TimelineEvent[]): HTMLElement {
+  if (events.length === 0) return h('p', { class: 'muted pad' }, t('d_timeline_empty'));
+  return h(
+    'ol',
+    { class: 'timeline' },
+    ...events.map((e) => {
+      const result = e.decision ?? e.outcome;
+      return h(
+        'li',
+        {},
+        h('span', { class: 'mono muted tl-time' }, e.at.slice(0, 16).replace('T', ' ')),
+        h(
+          'span',
+          { class: 'tl-what' },
+          say(t, `ta_${e.action.replace(/\./g, '_')}`, e.action),
+          result ? h('span', { class: 'muted' }, ` · ${say(t, `dec_${result}`, result)}`) : '',
+        ),
+        h('span', { class: 'tag' }, say(t, `by_${e.by}`, e.by)),
+      );
+    }),
+  );
+}

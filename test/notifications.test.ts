@@ -151,3 +151,132 @@ describe('review notifications (WP-59)', () => {
     expect(await lastSeen(s.cookie)).toBe(before);
   });
 });
+
+describe('email when work waits (WP-60)', () => {
+  const mailer = () => {
+    const sent: { to: string; subject: string; text: string }[] = [];
+    return {
+      sent,
+      env: {
+        ...env,
+        MAILER: {
+          send: (m: { to: string; subject: string; text: string }) => {
+            sent.push(m);
+            return Promise.resolve({});
+          },
+        },
+      } as unknown as Env,
+    };
+  };
+  const ago = (s: number) => now() - s;
+
+  it('the choice is off by default, one of three waits, and null turns it off', async () => {
+    const t = await seedTenant();
+    const rev = await memberSession(t.tenant, 'reviewer');
+    const path = `/console/v1/t/${t.tenant}/reviews/notifications`;
+    expect(await (await get(path, { cookie: rev.cookie })).json()).toEqual({ email_after_s: null });
+    const put = (v: unknown) =>
+      exports.default.fetch(`${HOST}${path}`, {
+        method: 'PUT',
+        headers: rev.write,
+        body: JSON.stringify({ email_after_s: v }),
+      });
+    expect((await put(60)).status).toBe(422);
+    expect((await put(3600)).status).toBe(200);
+    expect(await (await get(path, { cookie: rev.cookie })).json()).toEqual({ email_after_s: 3600 });
+    expect((await put(null)).status).toBe(200);
+    expect(await (await get(path, { cookie: rev.cookie })).json()).toEqual({ email_after_s: null });
+  });
+
+  it('WP-60 AC1–AC3: mails a count once an hour, never while the page is open, stops when off', async () => {
+    const { mailWaitingWork, writePref } = await import('../src/notify-mail');
+    await env.DB.exec('DELETE FROM notification_prefs');
+    const t = await seedTenant();
+    const s = await seedReviewSession(t);
+    await env.DB.prepare('UPDATE sessions SET created_at = ? WHERE id = ?')
+      .bind(ago(3600), s.id)
+      .run();
+    const rev = await memberSession(t.tenant, 'reviewer');
+    const scope = `tenant:${t.tenant}` as const;
+    await writePref(env.DB, rev.user, scope, 900, now(), ago(1800));
+    await env.DB.prepare('UPDATE notification_prefs SET last_poll_at = ? WHERE user_id = ?')
+      .bind(ago(1800), rev.user)
+      .run();
+    const m = mailer();
+    expect(await mailWaitingWork(m.env, now())).toBe(1);
+    expect(m.sent[0]?.to).toBe(`${rev.user.slice(5)}@example.test`);
+    expect(m.sent[0]?.subject).toContain('1 oturum');
+    // Counts only: no session id, no name or number of the person.
+    expect(JSON.stringify(m.sent)).not.toContain(s.id);
+    expect(JSON.stringify(m.sent)).not.toContain('YILMAZ');
+    expect(JSON.stringify(m.sent)).not.toContain('10000000146');
+    // AC2: not again within the hour.
+    expect(await mailWaitingWork(m.env, now() + 600)).toBe(0);
+    // AC1: the page was open within the wait: no email.
+    await env.DB.prepare(
+      'UPDATE notification_prefs SET last_sent_at = NULL, last_poll_at = ? WHERE user_id = ?',
+    )
+      .bind(ago(60), rev.user)
+      .run();
+    expect(await mailWaitingWork(m.env, now())).toBe(0);
+    // AC3: turned off, nothing.
+    await env.DB.prepare('UPDATE notification_prefs SET last_poll_at = ? WHERE user_id = ?')
+      .bind(ago(7200), rev.user)
+      .run();
+    await writePref(env.DB, rev.user, scope, null, null, now());
+    expect(await mailWaitingWork(m.env, now())).toBe(0);
+    expect(m.sent.length).toBe(1);
+  });
+
+  it('a poll marks the person as looking; nobody without the review right gets mail', async () => {
+    const { mailWaitingWork, writePref } = await import('../src/notify-mail');
+    await env.DB.exec('DELETE FROM notification_prefs');
+    const t = await seedTenant();
+    const s = await seedReviewSession(t);
+    await env.DB.prepare('UPDATE sessions SET created_at = ? WHERE id = ?')
+      .bind(ago(3600), s.id)
+      .run();
+    const rev = await memberSession(t.tenant, 'reviewer');
+    await writePref(env.DB, rev.user, `tenant:${t.tenant}`, 900, now(), ago(7200));
+    await env.DB.prepare('UPDATE notification_prefs SET last_poll_at = ? WHERE user_id = ?')
+      .bind(ago(7200), rev.user)
+      .run();
+    await get(`/console/v1/t/${t.tenant}/reviews/pending`, { cookie: rev.cookie });
+    const m = mailer();
+    expect(await mailWaitingWork(m.env, now())).toBe(0); // the page just asked
+    // A developer who somehow has a row (role changed since) gets nothing.
+    await env.DB.exec('DELETE FROM notification_prefs');
+    const dev = await memberSession(t.tenant, 'developer');
+    await writePref(env.DB, dev.user, `tenant:${t.tenant}`, 900, now(), ago(7200));
+    await env.DB.prepare('UPDATE notification_prefs SET last_poll_at = NULL').run();
+    expect(await mailWaitingWork(m.env, now())).toBe(0);
+    expect(m.sent.length).toBe(0);
+  });
+
+  it('the back office: unclaimed tasks this person may take, past the wait', async () => {
+    const { mailWaitingWork, writePref } = await import('../src/notify-mail');
+    await env.DB.exec('DELETE FROM notification_prefs');
+    await env.DB.exec("DELETE FROM backoffice_tasks WHERE status = 'open'");
+    const t = await seedTenant();
+    const a = await seedReviewSession(t);
+    const b = await seedReviewSession(t);
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO backoffice_tasks (id, tenant_id, session_id, kind, sensitive, due_at, created_at)
+         VALUES ('tsk_00000000000000000000000011', ?, ?, 'identity_review', 0, ?, ?)`,
+      ).bind(t.tenant, a.id, now(), ago(7200)),
+      // sensitive: not for a plain reviewer
+      env.DB.prepare(
+        `INSERT INTO backoffice_tasks (id, tenant_id, session_id, kind, sensitive, due_at, created_at)
+         VALUES ('tsk_00000000000000000000000012', ?, ?, 'identity_review', 1, ?, ?)`,
+      ).bind(t.tenant, b.id, now(), ago(7200)),
+    ]);
+    const name = `bom${Math.random().toString(36).slice(2, 8)}`;
+    await seedStaff(name, ['backoffice_reviewer']);
+    await writePref(env.DB, `user_${name}`, 'backoffice', 3600, now(), ago(7200));
+    await env.DB.prepare('UPDATE notification_prefs SET last_poll_at = NULL').run();
+    const m = mailer();
+    expect(await mailWaitingWork(m.env, now())).toBe(1);
+    expect(m.sent[0]?.subject).toContain('1 görev');
+  });
+});
