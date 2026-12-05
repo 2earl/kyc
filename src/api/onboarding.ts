@@ -28,7 +28,7 @@ import { enrolAsOwner } from '../enrolment';
 export const onboarding = new Hono<AppEnv>();
 
 const PLAN_COLS =
-  'id, code, version, name, description, currency, monthly_fee_minor, included_sessions, features, public';
+  'id, code, version, name, description, description_en, currency, monthly_fee_minor, included_sessions, features, public';
 
 /** Plans anyone may choose, the operator's support contact, and how payment works now. */
 onboarding.get('/plans', async (c) => {
@@ -101,7 +101,7 @@ onboarding.get('/join/:token', async (c) => {
   const matches = await p.hasAddress(s.userId, inv.email);
   const offered = inv.plan_id
     ? await c.env.DB.prepare(
-        `SELECT id, name, description, currency, monthly_fee_minor, included_sessions FROM plans
+        `SELECT id, name, description, description_en, currency, monthly_fee_minor, included_sessions FROM plans
          WHERE id = ? AND status = 'active'`,
       )
         .bind(inv.plan_id)

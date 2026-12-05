@@ -1121,3 +1121,12 @@ adds them to endpoints that subscribed to all four earlier events; an endpoint t
 keeps its choice. A first approval waiting for a second reviewer (four eyes) changes nothing
 and sends nothing; a customer closing their account cancels its sessions without events (its
 endpoints are closed with it).
+
+## 38. A plan's description in each language (owner, 2026-12-05)
+
+`plans.description_en TEXT` (migration 0023); `description` is the Turkish text, as before.
+`POST /admin/v1/plans` takes `description_en` (≤ 300 characters, `422 invalid_field`
+otherwise); `GET /admin/v1/plans`, `GET /console/v1/plans` and the invitation's offered plan
+carry both. Screens show the page's language and fall back to the other when one is empty.
+Migration 0023 splits the catalogue's five descriptions, which held both languages in one
+string.

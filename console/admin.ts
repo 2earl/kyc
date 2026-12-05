@@ -89,6 +89,7 @@ interface Plan {
   included_sessions: number;
   status: string;
   description?: string | null;
+  description_en?: string | null;
   features?: {
     layers?: number[];
     documents?: string[];
@@ -730,6 +731,8 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
     const name = text('name', from?.name ?? '');
     const description = area('description');
     if (from?.description) description.value = from.description;
+    const descriptionEn = area('description_en');
+    if (from?.description_en) descriptionEn.value = from.description_en;
     const currency = select('currency', [
       ['TRY', 'TRY ₺'],
       ['EUR', 'EUR €'],
@@ -799,6 +802,7 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
           field(t('a_name'), name),
           field(t('a_code'), code, t('a_code_hint')),
           field(t('a_plan_description'), description, t('a_optional')),
+          field(t('a_plan_description_en'), descriptionEn, t('a_optional')),
           offered.el,
           h('p', { class: 'field-hint' }, t('a_plan_public_hint')),
         ),
@@ -865,6 +869,7 @@ async function plansTab(ctx: AdminCtx): Promise<Node[]> {
             currency: currency.value,
             offered: offered.box.checked,
             description: description.value,
+            descriptionEn: descriptionEn.value,
           }),
           (b) => api.post('/admin/v1/plans', b),
           t('a_created'),
