@@ -477,3 +477,77 @@ tests. A session that builds a screen adds no new rules.
 | WP-58 | Statement export                 | WP-50        | CSV and PDF of a final statement with the operator's legal entity as it was at finalisation                                              | Totals equal the stored statement to the kuruş                                                                       |
 
 WP-22, WP-23 and WP-24 are replaced by WP-54, WP-55 and WP-53.
+
+---
+
+## Phase 3c: telling reviewers that work arrived (owner request, 2026-12-05)
+
+A customer's reviewers and the operator's back office only see new work when they reload their
+queue. They want to be told on the page. Three work packages, in order; each one stands alone.
+
+### Decisions (taken 2026-12-05)
+
+- **Counts, never people.** A notification says how many items wait and since when, nothing
+  else: no name, no ID number, no session id. Desktop notifications can show on a locked screen.
+- **Who.** Dashboard: members whose role has the review tab (`reviewer`, `admin`, `owner`), per
+  organization they belong to; with four eyes, only sessions they have not reviewed yet. Back
+  office: the tasks `eligible()` already lets the person see (sensitive tasks only for
+  `sensitive_reviewer`), unclaimed or claimed by them; leads also get the overdue count.
+- **Polling, not a socket, in v1.** Review work is measured in minutes and hours (back-office due
+  times are hours), so 30 seconds of delay costs nothing, and a count query on an existing index
+  costs almost nothing. A per-tenant Durable Object with hibernating WebSockets can replace the
+  poll later behind the same response shape (WP-61 decides by measured volume).
+- **A poll never keeps a sign-in alive.** The console idles out after 30 minutes
+  (`SESSION_IDLE_S`). The count route reads the session without moving `last_seen_at`; when the
+  session has expired it answers `401` and the page stops polling and says so. Without this, an
+  open tab would keep an unattended reviewer signed in for ever.
+- **No audit row per poll.** A count is not personal data (opening the queue still writes
+  `review.queue_viewed`).
+- **Opt-in for anything outside the page.** Badge, tab title and an in-page notice are always
+  on; desktop notifications and sound are per browser, off until the person turns them on.
+
+### WP-59 In-page notifications (dashboard and back office)
+
+- **Depends on:** WP-55, WP-54.
+- **Produce:**
+  - `GET /console/v1/t/:tenant/reviews/pending` → `{ waiting, for_me, oldest_since, latest_at }`
+    (roles with the review tab; `for_me` excludes sessions the person already reviewed).
+  - `GET /backoffice/v1/tasks/pending` → `{ open, unclaimed, mine, overdue, latest_at }`
+    (`overdue` for leads; the rest over the tasks `eligible()` shows the person).
+  - Both: `ETag` from `latest_at` and the counts, `304` when unchanged; `cache-control:
+no-store`; the passive session read above; a per-session rate limit (one call per 10 s).
+  - `console/notify.ts`: polls every 30 s while the page is visible and 60 s while hidden, stops
+    on `401`; one poller per browser shared by tabs (`BroadcastChannel`, the newest tab leads);
+    the count beside "İnceleme" in the rail (and beside the queue in the back office); the tab
+    title `(3) İnceleme · 2earl KYC`; an in-page notice "2 yeni oturum incelemenizi bekliyor ·
+    Aç" when the count rises, never when it falls.
+  - A bell in the top bar: desktop notifications on/off (asks the browser's permission only
+    when the person turns it on), sound on/off; stored per browser. A desktop notification
+    shows only when the tab is hidden; clicking it focuses the tab and opens the queue.
+  - Strings in both languages; CONTRACTS entry for the two routes.
+- **AC1** The count rises in a second tab within one poll after a session enters review
+  (e2e: two contexts). **AC2** A tab left open for 31 minutes is signed out: polling never moves
+  `last_seen_at` (test with a clock). **AC3** No personal value in either response or in a
+  notification's text (schema test; fixtures' names and numbers absent). **AC4** A reviewer of
+  tenant A never counts tenant B; a back-office reviewer without `sensitive_reviewer` never
+  counts sensitive tasks. **AC5** Five open tabs make one request per interval.
+
+### WP-60 Email when work waits (opt-in)
+
+- **Depends on:** WP-59.
+- **Produce:** per person and organization: "Email me when a session waits longer than
+  [15 / 60 / 240] minutes" (dashboard) and "… when a back-office task is unclaimed for …"
+  (back office), off by default; table `notification_prefs (user_id, scope, channel, threshold_s,
+last_sent_at)`; the five-minute cron sends at most one email per person per scope per hour,
+  counts only, with a link to the queue; addresses come from login (`PEOPLE`), never stored here.
+- **AC1** No email while the person had the page open in the threshold window (last poll).
+  **AC2** At most one email per hour per person and scope. **AC3** Turning it off stops the
+  next one.
+
+### WP-61 Notifications with the browser closed (decide after WP-59 is used)
+
+- **Decision needed:** whether reviewers want alerts on a phone or with every tab closed, and
+  measured volume from WP-59's logs.
+- **Sketch:** Web Push (service worker under `/console/sw.js`, VAPID keys as Worker secrets,
+  subscriptions per person and browser, payload a count only), and/or a per-tenant Durable
+  Object that pushes counts over a hibernating WebSocket instead of the poll.
