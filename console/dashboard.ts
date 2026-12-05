@@ -2043,9 +2043,121 @@ export async function renderDashboard(ctx: DashCtx): Promise<void> {
                 ? await teamTab(ctx, base)
                 : tab === 'plan'
                   ? await planTab(ctx, base)
-                  : await overview(ctx, base);
+                  : tab === 'audit'
+                    ? await auditTab(ctx, base)
+                    : await overview(ctx, base);
   } catch (e) {
     body = [h('div', { class: 'alert danger', role: 'alert' }, fail(t, e))];
   }
   ctx.root.replaceChildren(...body);
+}
+
+// ── The organization's audit log (CONTRACTS §44) ─────────────────────────────────────────────
+interface AuditItem {
+  seq: number;
+  at: string;
+  action: string;
+  target: string;
+  by: string;
+  who: string | null;
+  detail: Record<string, unknown>;
+}
+const AUDIT_FILTERS = ['all', 'access', 'decisions', 'settings'] as const;
+
+async function auditTab(ctx: DashCtx, base: string): Promise<Node[]> {
+  const { t, api } = ctx;
+  const tenant = ctx.route[0] ?? '';
+  let group = 'all';
+  const from = h('input', { type: 'date', name: 'from', 'aria-label': t('da_from') });
+  const to = h('input', { type: 'date', name: 'to', 'aria-label': t('da_to') });
+  const body = h('tbody');
+  const more = button(t('d_more'), { kind: 'secondary' });
+  const params = (before: number | null, csv = false) => {
+    const q = new URLSearchParams();
+    if (group !== 'all') q.set('group', group);
+    if (from.value) q.set('from', from.value);
+    if (to.value) q.set('to', to.value);
+    if (before !== null) q.set('before', String(before));
+    if (csv) q.set('format', 'csv');
+    return q.size ? `?${q.toString()}` : '';
+  };
+  const download = linkButton(t('da_csv'), `${base}/audit${params(null, true)}`, {
+    kind: 'secondary',
+    icon: Download,
+    download: true,
+  });
+  const say = (key: string, raw: string) => (t(key) === key ? raw : t(key));
+  const result = (d: Record<string, unknown>) => {
+    const v = d.decision ?? d.outcome;
+    return typeof v === 'string' ? say(`dec_${v}`, v) : '';
+  };
+  const load = async (before: number | null) => {
+    download.setAttribute('href', `${base}/audit${params(null, true)}`);
+    const r = await api.get<{ data: AuditItem[]; next_before: number | null }>(
+      `${base}/audit${params(before)}`,
+    );
+    if (before === null) body.replaceChildren();
+    for (const x of r.data)
+      body.append(
+        h(
+          'tr',
+          {},
+          h('td', {}, h('span', { class: 'mono' }, date(x.at))),
+          h(
+            'td',
+            {},
+            say(`ta_${x.action.replace(/\./g, '_')}`, x.action),
+            result(x.detail) ? h('span', { class: 'muted' }, ` · ${result(x.detail)}`) : '',
+          ),
+          h(
+            'td',
+            {},
+            x.target.startsWith('ses_')
+              ? h('a', { class: 'mono', href: `#/${tenant}/sessions/${x.target}` }, x.target)
+              : h('span', { class: 'mono muted' }, x.target),
+          ),
+          h('td', {}, x.who ?? h('span', { class: 'tag' }, say(`by_${x.by}`, x.by))),
+        ),
+      );
+    if (before === null && r.data.length === 0)
+      body.append(h('tr', {}, h('td', { colspan: '4', class: 'muted pad' }, t('da_empty'))));
+    more.hidden = r.next_before === null;
+    more.onclick = () => void load(r.next_before);
+  };
+  await load(null);
+  for (const input of [from, to]) input.addEventListener('change', () => void load(null));
+  return [
+    pageHeader({ title: t('d_audit'), subtitle: t('da_lead'), actions: [download] }),
+    h(
+      'div',
+      { class: 'toolbar' },
+      chips(
+        AUDIT_FILTERS.map((v) => ({ value: v, label: t(`da_${v}`) })),
+        (v) => {
+          group = v;
+          void load(null);
+        },
+      ),
+      h('div', { class: 'date-range' }, from, h('span', { class: 'muted' }, '–'), to),
+    ),
+    h(
+      'div',
+      { class: 'table-card stack' },
+      h(
+        'table',
+        { class: 'data' },
+        h(
+          'thead',
+          {},
+          h(
+            'tr',
+            {},
+            ...[t('da_when'), t('da_what'), t('da_on'), t('da_who')].map((x) => h('th', {}, x)),
+          ),
+        ),
+        body,
+      ),
+    ),
+    h('div', { class: 'more' }, more),
+  ];
 }

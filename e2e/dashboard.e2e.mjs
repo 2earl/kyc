@@ -101,6 +101,16 @@ step(
 await p.keyboard.press('Escape');
 await shot('d3-workflows');
 
+// The organization's audit log (CONTRACTS §44): the workflow just made is in it, by name.
+await p.goto(`${BASE}/console#/acme/audit`);
+await p.waitForSelector('tbody tr td');
+const auditText = await text('tbody');
+step(`audit: ${auditText.slice(0, 80)}`);
+if (!/İş akışı oluşturuldu/.test(auditText)) problems.push('audit log lacks the new workflow');
+await p.locator('.chips .chip', { hasText: 'Ayarlar' }).click();
+await p.waitForSelector('tbody tr td');
+await shot('d3b-audit');
+
 // New verification (CCR-20): two workflows now, so the layer is chosen; the link comes as a QR.
 await p.goto(`${BASE}/console#/acme/sessions`);
 await p.getByRole('button', { name: 'Yeni doğrulama' }).first().click();

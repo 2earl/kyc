@@ -1224,3 +1224,15 @@ reviewer from approving it. Live data had such a session (2026-11-29).
 - Console: the review page offers "Read the card again" for such a session; a session page whose
   session expired, was abandoned, cancelled or declined offers "New link, same reference" (the
   existing create route, prefilled).
+
+## 44. The organization's audit log (2026-12-05)
+
+`GET /console/v1/t/:tenant/audit` for members whose login role is `owner`, `admin` or `auditor`
+(`403 insufficient_role` otherwise) → `{ data: [{ seq, at, action, target, by, who, detail }],
+next_before }`, newest first, 100 a page (`before=<seq>`). Filters: `group` = `all` | `access`
+(identity, image and document views, erasure) | `decisions` | `settings`; `from`, `to`
+(`YYYY-MM-DD`, UTC days); `target` (an id). `by` is a kind (`team`, `api`, `operator`,
+`person`, `system`); `who` names only the organization's own people (login's address or name),
+never 2earl staff. `format=csv` returns the range (≤ 5000 rows; cells starting `= + - @` are
+quoted against spreadsheet formulas) and writes `audit.exported { rows }`. Console tab
+"Audit log" for the same roles.

@@ -561,8 +561,7 @@ Live data on 2026-12-05: 12 live sessions, all the owner's own tests on Chrome f
 CONTRACTS §43). Too few to calibrate anything; the order below is by value to a paying customer.
 
 1. **WP-33 Emanet integration** (planned): the first real customer; agent onboarding through KYC.
-2. **Customer audit log viewer**: DESIGN asked for it (WP-23); regulated buyers ask for "who saw
-   which identity" per session and per period, as CSV. The data is in `audit_log` already.
+2. ~~**Customer audit log viewer**~~: done 2026-12-05 (CONTRACTS §44).
 3. **Retake only the card**: a reviewer's "ask for another try" reopens the whole face check;
    when the face passed and only the card photos were bad, reopen only the card step.
 4. **Send the link by email or SMS from the dashboard**: customers without an integration copy
