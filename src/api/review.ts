@@ -31,10 +31,25 @@ review.use('*', requireReviewer);
 review.get('/queue', async (c) => {
   const tenantId = c.get('tenantId');
   const rows = await c.env.DB.prepare(
-    "SELECT id, created_at, mode FROM sessions WHERE tenant_id = ? AND state = 'review' AND purged_at IS NULL ORDER BY created_at LIMIT 100",
+    "SELECT id, created_at, mode, review_gate FROM sessions WHERE tenant_id = ? AND state = 'review' AND purged_at IS NULL ORDER BY created_at LIMIT 100",
   )
     .bind(tenantId)
-    .all<{ id: string; created_at: number; mode: string }>();
+    .all<{ id: string; created_at: number; mode: string; review_gate: number | null }>();
+  // Why each one waits, as reason codes (CONTRACTS §41): what the reviewer looks at first.
+  const why = new Map<string, Set<string>>();
+  if (rows.results.length > 0) {
+    const checks = await c.env.DB.prepare(
+      `SELECT session_id, reasons FROM checks WHERE tenant_id = ?1 AND status IN ('fail', 'inconclusive')
+       AND session_id IN (SELECT id FROM sessions WHERE tenant_id = ?1 AND state = 'review' AND purged_at IS NULL ORDER BY created_at LIMIT 100)`,
+    )
+      .bind(tenantId)
+      .all<{ session_id: string; reasons: string }>();
+    for (const ch of checks.results) {
+      const set = why.get(ch.session_id) ?? new Set<string>();
+      for (const r of JSON.parse(ch.reasons) as string[]) set.add(r);
+      why.set(ch.session_id, set);
+    }
+  }
   await appendAudit(c.env.DB, {
     tenant_id: tenantId,
     at: systemClock.now(),
@@ -48,16 +63,12 @@ review.get('/queue', async (c) => {
       session_id: r.id,
       mode: r.mode,
       waiting_since: new Date(r.created_at * 1000).toISOString(),
+      reasons: [...(why.get(r.id) ?? [])],
+      gate: r.review_gate,
     })),
   });
 });
 
-/**
- * How much waits in this organization's review queue (WP-59), for the page's own timer: counts
- * and times only, no audit row (a count is not personal data), and the session is read without
- * counting as activity (`isPassive` in auth/session.ts). `for_me` leaves out sessions this person
- * already reviewed (four eyes).
- */
 review.get('/pending', async (c) => {
   const tenantId = c.get('tenantId');
   const userId = c.get('userId');

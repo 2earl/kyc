@@ -286,6 +286,68 @@ sessions.get('/:id', requireScope('kyc:sessions.read'), async (c) => {
   return c.json(toResource(loaded.row, loaded.checks));
 });
 
+/** Who did something, as a kind; an id in an audit line is never shown as a person here. */
+const actorKind = (actor: string): string => {
+  const [kind, sub] = actor.split(':');
+  if (kind === 'client') return sub === 'console' ? 'team' : 'api';
+  if (kind === 'user') return 'team';
+  if (kind === 'staff') return 'operator';
+  if (kind === 'person') return 'person';
+  return 'system';
+};
+const DETAIL_KEYS = ['decision', 'outcome', 'level'] as const;
+
+/**
+ * What happened to one session, in order (CONTRACTS §41): the audit lines about it (action,
+ * time, a kind of actor, and only decision/outcome/level from the detail) and the webhook
+ * deliveries it caused. Nothing personal: the audit holds ids and codes only.
+ */
+sessions.get('/:id/timeline', requireScope('kyc:sessions.read'), async (c) => {
+  const tenantId = c.get('tenantId');
+  const id = c.req.param('id');
+  const s = await c.env.DB.prepare('SELECT 1 AS ok FROM sessions WHERE tenant_id = ? AND id = ?')
+    .bind(tenantId, id)
+    .first();
+  if (!s) return problem(c, 404, 'not_found');
+  const [audit, deliveries] = await c.env.DB.batch([
+    c.env.DB.prepare(
+      'SELECT at, actor, action, detail FROM audit_log WHERE tenant_id = ? AND target = ? ORDER BY seq LIMIT 200',
+    ).bind(tenantId, id),
+    c.env.DB.prepare(
+      `SELECT d.id, d.endpoint_id, d.type, d.status, d.attempt, d.response_code, d.created_at, e.purpose
+       FROM webhook_deliveries d LEFT JOIN webhook_endpoints e ON e.id = d.endpoint_id
+       WHERE d.tenant_id = ? AND d.session_id = ? ORDER BY d.created_at, d.id LIMIT 100`,
+    ).bind(tenantId, id),
+  ]);
+  return c.json({
+    events: (audit?.results ?? []).map((r) => {
+      const row = r as { at: number; actor: string; action: string; detail: string };
+      const d = JSON.parse(row.detail) as Record<string, unknown>;
+      return {
+        at: new Date(row.at * 1000).toISOString(),
+        action: row.action,
+        by: actorKind(row.actor),
+        ...Object.fromEntries(
+          DETAIL_KEYS.filter((k) => typeof d[k] === 'string').map((k) => [k, d[k]]),
+        ),
+      };
+    }),
+    deliveries: (deliveries?.results ?? []).map((r) => {
+      const row = r as {
+        id: string;
+        endpoint_id: string;
+        type: string;
+        status: string;
+        attempt: number;
+        response_code: number | null;
+        created_at: number;
+        purpose: string | null;
+      };
+      return { ...row, created_at: new Date(row.created_at * 1000).toISOString() };
+    }),
+  });
+});
+
 sessions.get('/', requireScope('kyc:sessions.read'), async (c) => {
   const q = c.req.query();
   const where = ['tenant_id = ?1'];
