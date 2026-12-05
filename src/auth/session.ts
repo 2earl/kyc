@@ -52,6 +52,17 @@ export async function createSession(
 }
 
 /** The live session behind the cookie, or null. Idle and absolute limits both apply. */
+/**
+ * Routes a page calls by itself on a timer (WP-59: how much work waits). They read the session
+ * without moving `last_seen_at`, so an open tab never keeps an unattended person signed in.
+ */
+const PASSIVE = [
+  /^\/console\/v1\/t\/[^/]+\/reviews\/pending$/,
+  /^\/backoffice\/v1\/tasks\/pending$/,
+];
+export const isPassive = (c: Context<AppEnv>): boolean =>
+  c.req.method === 'GET' && PASSIVE.some((r) => r.test(c.req.path));
+
 export async function readSession(c: Context<AppEnv>, now: number): Promise<ConsoleSession | null> {
   const token = getCookie(c, SESSION_COOKIE, 'host');
   if (!token || !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
@@ -74,8 +85,9 @@ export async function readSession(c: Context<AppEnv>, now: number): Promise<Cons
     await c.env.DB.prepare('DELETE FROM console_sessions WHERE id_hash = ?').bind(id).run();
     return null;
   }
-  // One write a minute at most; the idle limit is coarse on purpose.
-  if (now - row.last_seen_at >= 60)
+  // One write a minute at most; the idle limit is coarse on purpose. A timer's poll is not the
+  // person (WP-59 AC2).
+  if (now - row.last_seen_at >= 60 && !isPassive(c))
     await c.env.DB.prepare('UPDATE console_sessions SET last_seen_at = ? WHERE id_hash = ?')
       .bind(now, id)
       .run();

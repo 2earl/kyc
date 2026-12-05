@@ -1150,3 +1150,20 @@ string.
   and ages across all customers; no tenant, session or person is named. Admin → Health shows it
   (tab `health`: `platform_admin`, `support`, `compliance`).
 - Runbook: `docs/OPERATIONS.md`.
+
+## 40. How much work waits (WP-59, 2026-12-05)
+
+- `GET /console/v1/t/:tenant/reviews/pending` (console member with `kyc:reviews.decide`) →
+  `{ waiting, for_me, oldest_since, latest_at }`: sessions of this organization in `review`;
+  `for_me` leaves out those the person already reviewed; times ISO 8601 or `null`.
+- `GET /backoffice/v1/tasks/pending` (staff) → `{ open, unclaimed, mine, overdue, latest_at }`
+  over the open tasks `eligible()` lets the person see; `overdue` only for `backoffice_lead`,
+  otherwise `null`.
+- Both: `ETag` (first 12 bytes of the body's SHA-256, hex, quoted), `304` on a matching
+  `If-None-Match`, `cache-control: no-store`; `429 rate_limited` past 12 calls per person and
+  minute (`LIMITS.pendingPerUser`); no audit row. Read with the console cookie, they do not move
+  `console_sessions.last_seen_at` (`isPassive` in `src/auth/session.ts`), so polling never keeps
+  a sign-in alive; past the idle time they answer `401`.
+- The console polls every 30 s while visible and 60 s while hidden, one poller per browser and
+  queue (`console/notify.ts`); desktop notifications and sound are per browser and off by
+  default. A notification's text is a count only.

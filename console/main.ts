@@ -16,6 +16,7 @@ import {
   ScanFace,
   ScrollText,
   HeartPulse,
+  Bell,
   Settings,
   SlidersHorizontal,
   Activity,
@@ -32,6 +33,7 @@ import { h } from './dom';
 import { type Lang, pickLang, strings } from './i18n';
 import { dashTabs } from './logic';
 import { icon, initialsOf, mark, onboardingSteps } from './ui';
+import { type Watch, readPrefs, titled, watch, writePrefs } from './notify';
 
 /** One app, three areas: the customer dashboard, staff administration and the back office. */
 type Area = 'home' | 'dashboard' | 'admin' | 'backoffice' | 'join' | 'signup';
@@ -121,12 +123,13 @@ const draftStrip = isDraftStage
   ? h('p', { class: 'draft-strip', role: 'note' }, t('draft_service'))
   : null;
 if (draftStrip) appEl.before(draftStrip);
-document.title =
+const baseTitle =
   AREA === 'home'
     ? '2earl KYC'
     : AREA === 'join' || AREA === 'signup'
       ? `${t(AREA === 'join' ? 'o_join_title_plain' : 'o_signup_title')} · 2earl KYC`
       : `${t(AREA_LABEL[AREA])} · 2earl KYC`;
+document.title = baseTitle;
 
 const go = (hash: string) => {
   if (location.hash === hash) void route();
@@ -251,6 +254,128 @@ function tenantSwitch(m: Me): HTMLElement | null {
   return h('div', { class: 'side-block' }, h('span', { class: 'side-label' }, t('s_org')), s);
 }
 
+// ── Work arrived (WP-59): the count beside the queue, in the title, and a notice ─────────────
+let watching: Watch | null = null;
+let stopWatch: (() => void) | null = null;
+let waiting = 0;
+const countBadge = (n: number) =>
+  h(
+    'span',
+    { class: 'nav-count', 'aria-label': t('n_waiting').replace('{n}', String(n)) },
+    n > 99 ? '99+' : String(n),
+  );
+const says = (one: string, many: string) => (n: number) =>
+  (n === 1 ? t(one) : t(many)).replace('{n}', String(n));
+
+/** The queue this page should watch now, or null (admin, or a role without reviews). */
+function watchFor(m: Me): Watch | null {
+  if (AREA === 'backoffice')
+    return {
+      url: '/backoffice/v1/tasks/pending',
+      key: 'kyc-pending:backoffice',
+      pick: (b) => (typeof b.unclaimed === 'number' ? b.unclaimed : 0),
+      href: '#/',
+      says: says('n_tasks_one', 'n_tasks_many'),
+      openLabel: t('n_open'),
+      open: () => {
+        if (location.hash === '' || location.hash === '#/') void route();
+        else location.hash = '#/';
+      },
+    };
+  if (AREA !== 'dashboard') return null;
+  const tenant = m.tenants.find((x) => x.id === hashParts()[0] && x.status === 'active');
+  if (!tenant || !dashTabs(tenant.role).includes('reviews')) return null;
+  const href = `#/${tenant.id}/reviews`;
+  return {
+    url: `/console/v1/t/${encodeURIComponent(tenant.id)}/reviews/pending`,
+    key: `kyc-pending:${tenant.id}`,
+    pick: (b) => (typeof b.for_me === 'number' ? b.for_me : 0),
+    href,
+    says: says('n_reviews_one', 'n_reviews_many'),
+    openLabel: t('n_open'),
+    open: () => {
+      if (location.hash === href) void route();
+      else location.hash = href;
+    },
+  };
+}
+
+/** Starts, keeps or switches the watcher as the person moves between organizations. */
+function follow(m: Me): void {
+  const next = watchFor(m);
+  if (next?.key === watching?.key) return;
+  stopWatch?.();
+  stopWatch = null;
+  watching = next;
+  waiting = 0;
+  document.title = baseTitle;
+  if (!next) return;
+  stopWatch = watch(next, (n) => {
+    waiting = n;
+    document.title = titled(baseTitle, n);
+    const link = nav.querySelector<HTMLAnchorElement>(`a.nav-item[href="${next.href}"]`);
+    if (!link) return;
+    link.querySelector('.nav-count')?.remove();
+    if (n > 0) link.append(countBadge(n));
+  });
+}
+
+/** The bell: desktop notifications and sound, per browser, off until the person turns them on. */
+function bell(): HTMLElement {
+  const p = readPrefs();
+  const note = h('p', { class: 'muted bell-note' }, t('n_hint'));
+  const box = (name: 'desktop' | 'sound', label: string) => {
+    const input = h('input', { type: 'checkbox', name, checked: p[name] });
+    input.addEventListener('change', () => {
+      void (async () => {
+        const now = readPrefs();
+        if (name === 'desktop' && input.checked) {
+          const ok =
+            typeof Notification === 'function' &&
+            (Notification.permission === 'granted' ||
+              (await Notification.requestPermission()) === 'granted');
+          if (!ok) {
+            input.checked = false;
+            note.textContent = t('n_denied');
+            return;
+          }
+        }
+        writePrefs({ ...now, [name]: input.checked });
+        note.textContent = t('n_saved');
+      })();
+    });
+    return h('label', { class: 'check' }, input, h('span', {}, label));
+  };
+  const panel = h(
+    'details',
+    { class: 'bell' },
+    h(
+      'summary',
+      { class: 'btn ghost icon-only', 'aria-label': t('n_bell'), title: t('n_bell') },
+      icon(Bell, 18),
+    ),
+    h(
+      'div',
+      { class: 'bell-panel' },
+      h('strong', {}, t('n_bell')),
+      box('desktop', t('n_desktop')),
+      box('sound', t('n_sound')),
+      note,
+    ),
+  );
+  // Closes like a menu: a click elsewhere or Escape.
+  document.addEventListener('click', (e) => {
+    if (panel.open && !panel.contains(e.target as Node)) panel.open = false;
+  });
+  panel.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && panel.open) {
+      panel.open = false;
+      panel.querySelector('summary')?.focus();
+    }
+  });
+  return panel;
+}
+
 function drawNav(m: Me): void {
   const { items, active } = sections(m);
   const area = AREA as Place;
@@ -267,9 +392,11 @@ function drawNav(m: Me): void {
         },
         icon(SECTION_ICON[it.key] ?? LayoutDashboard),
         h('span', {}, it.label),
+        it.href === watching?.href && waiting > 0 ? countBadge(waiting) : '',
       ),
     ),
   );
+  follow(m);
   const here = items.find((it) => it.key === active);
   crumbs.replaceChildren(
     h('span', {}, t(AREA_LABEL[area])),
@@ -359,7 +486,13 @@ function shell(m: Me): void {
   const main = h(
     'div',
     { class: 'main' },
-    h('header', { class: 'topbar' }, toggle, crumbs),
+    h(
+      'header',
+      { class: 'topbar' },
+      toggle,
+      crumbs,
+      AREA === 'dashboard' || AREA === 'backoffice' ? bell() : '',
+    ),
     content,
   );
   // On a small screen the sidebar lies over the page; a tap on the page closes it.

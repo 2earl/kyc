@@ -133,3 +133,18 @@ export function later(c: Ctx): ((p: Promise<unknown>) => void) | undefined {
     return undefined;
   }
 }
+
+/**
+ * A count a page polls (WP-59): `ETag` from the body, `304` when the browser already has it,
+ * never cached by anyone in between.
+ */
+export async function pendingAnswer(c: Ctx, body: Record<string, unknown>): Promise<Response> {
+  const json = JSON.stringify(body);
+  const digest = new Uint8Array(
+    await crypto.subtle.digest('SHA-256', new TextEncoder().encode(json)),
+  );
+  const tag = `"${[...digest.slice(0, 12)].map((b) => b.toString(16).padStart(2, '0')).join('')}"`;
+  const headers = { etag: tag, 'cache-control': 'no-store', 'content-type': 'application/json' };
+  if (c.req.header('if-none-match') === tag) return new Response(null, { status: 304, headers });
+  return new Response(json, { status: 200, headers });
+}

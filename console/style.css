@@ -2630,3 +2630,77 @@ progress.initiation-meter::-moz-progress-bar {
   display: block;
   margin-top: 2px;
 }
+
+/* ── Work arrived (WP-59) ─────────────────────────────────────────────────────────────────── */
+.nav-count {
+  margin-inline-start: auto;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--wait);
+  color: var(--surface);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 20px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.bell {
+  position: relative;
+  margin-inline-start: auto;
+}
+.bell > summary {
+  list-style: none;
+  cursor: pointer;
+}
+.bell > summary::-webkit-details-marker {
+  display: none;
+}
+.bell-panel {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 6px);
+  z-index: 20;
+  display: grid;
+  gap: 10px;
+  width: min(320px, calc(100vw - 32px));
+  padding: 14px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg, 12px);
+  box-shadow: var(--shadow-card);
+}
+.bell-note {
+  margin: 0;
+  font-size: 13px;
+}
+.work-notice {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  z-index: 61;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: calc(100vw - 32px);
+  padding: 10px 10px 10px 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--wait);
+  border-radius: 12px;
+  box-shadow: var(--shadow-card);
+  font-size: 14px;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .work-notice {
+    animation: notice-in 0.2s ease-out;
+  }
+  @keyframes notice-in {
+    from {
+      opacity: 0;
+      transform: translate(-50%, 8px);
+    }
+  }
+}

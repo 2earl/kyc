@@ -503,6 +503,19 @@ const tr = {
   whe_session_gate_approved:
     'İnceleyen katmanlar arası incelemeyi onayladı; kişi sonraki adıma geçti.',
   whe_session_cancelled: 'Oturumu siz iptal ettiniz.',
+  n_waiting: '{n} iş sizi bekliyor',
+  n_reviews_one: '1 yeni oturum incelemenizi bekliyor',
+  n_reviews_many: '{n} yeni oturum incelemenizi bekliyor',
+  n_tasks_one: '1 yeni görev bekliyor',
+  n_tasks_many: '{n} yeni görev bekliyor',
+  n_open: 'Aç',
+  n_bell: 'Bildirimler',
+  n_desktop: 'Masaüstü bildirimi (sekme arkadayken)',
+  n_sound: 'Ses',
+  n_hint:
+    'Yeni iş geldiğinde sayı menüde ve sekme başlığında görünür. Bu seçimler yalnız bu tarayıcı için.',
+  n_denied: 'Tarayıcı bildirim izni vermedi; tarayıcının site ayarlarından açabilirsiniz.',
+  n_saved: 'Kaydedildi (bu tarayıcı için).',
   d_cannot_approve: 'Bu oturum onaylanamaz',
   d_cannot_approve_why:
     'Aşağıdaki denetimleri yalnız sistem geçirebilir; bir kişinin onayı yerlerini tutmaz. Reddedin ya da kişiden yeniden denemesini isteyin.',
@@ -2043,6 +2056,20 @@ const en: Record<Key, string> = {
   whe_session_retry_requested: 'A reviewer asked the person to try again; the session reopened.',
   whe_session_gate_approved: 'A reviewer passed the review between layers; the person goes on.',
   whe_session_cancelled: 'You cancelled the session.',
+  n_waiting: '{n} items wait for you',
+  n_reviews_one: '1 new session waits for your review',
+  n_reviews_many: '{n} new sessions wait for your review',
+  n_tasks_one: '1 new task waits',
+  n_tasks_many: '{n} new tasks wait',
+  n_open: 'Open',
+  n_bell: 'Notifications',
+  n_desktop: 'Desktop notification (while the tab is in the background)',
+  n_sound: 'Sound',
+  n_hint:
+    'When new work arrives, the count shows in the menu and the tab title. These choices are for this browser only.',
+  n_denied:
+    'The browser did not allow notifications; you can allow them in the browser’s site settings.',
+  n_saved: 'Saved (for this browser).',
   d_cannot_approve: 'This session cannot be approved',
   d_cannot_approve_why:
     'Only the system can pass the checks below; a person’s approval does not stand in for them. Decline, or ask the person to try again.',
