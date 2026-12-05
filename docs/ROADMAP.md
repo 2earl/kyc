@@ -551,3 +551,23 @@ last_sent_at)`; the five-minute cron sends at most one email per person per scop
 - **Sketch:** Web Push (service worker under `/console/sw.js`, VAPID keys as Worker secrets,
   subscriptions per person and browser, payload a count only), and/or a per-tenant Durable
   Object that pushes counts over a hibernating WebSocket instead of the poll.
+
+---
+
+## Ideas after the 2026-12-05 review (not yet work packages)
+
+Live data on 2026-12-05: 12 live sessions, all the owner's own tests on Chrome for iOS; 5 used
+"I can't do this" at the face step, 3 expired, 1 card read hit a reader outage (now healed by
+CONTRACTS §43). Too few to calibrate anything; the order below is by value to a paying customer.
+
+1. **WP-33 Emanet integration** (planned): the first real customer; agent onboarding through KYC.
+2. **Customer audit log viewer**: DESIGN asked for it (WP-23); regulated buyers ask for "who saw
+   which identity" per session and per period, as CSV. The data is in `audit_log` already.
+3. **Retake only the card**: a reviewer's "ask for another try" reopens the whole face check;
+   when the face passed and only the card photos were bad, reopen only the card step.
+4. **Send the link by email or SMS from the dashboard**: customers without an integration copy
+   the link by hand today; the address is used once and not stored.
+5. **Why people stop**: per-step drop-off on the customer's overview (from `session_step`
+   counts, CONTRACTS §39), so a customer sees whether their users fail at the face or the card.
+6. **Sessions export (CSV)**: ids, states, decisions, times; no personal data; for
+   reconciliation with the customer's own records and the monthly statement.

@@ -47,6 +47,7 @@ export type AuditAction =
   | 'evidence.viewed'
   | 'identity.viewed'
   | 'review.decided'
+  | 'card.reread'
   | 'review.queue_viewed'
   | 'data.erased'
   | 'data.purged'

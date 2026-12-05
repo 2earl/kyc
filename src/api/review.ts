@@ -15,6 +15,7 @@ import { WAIT_CHOICES, readPref, sawPage, writePref } from '../notify-mail';
 import { loadSession, toResource } from '../resource';
 import { sessionStub } from '../session-do';
 import { readEvidence } from './data';
+import { rereadCard } from './capture';
 
 /**
  * Reviewers are people, not API clients: the person must hold `kyc:reviews.decide` in the
@@ -124,6 +125,27 @@ review.put('/notifications', async (c) => {
     systemClock.now(),
   );
   return c.json({ email_after_s: v });
+});
+
+/**
+ * Read the card again from the photos the session already holds (CONTRACTS §43), when the card
+ * reader could not be reached at capture. The session is decided again by the usual rules.
+ */
+review.post('/:id/reread-card', async (c) => {
+  const tenantId = c.get('tenantId');
+  const id = c.req.param('id');
+  const outcome = await rereadCard(
+    c.env,
+    tenantId,
+    id,
+    `user:${c.get('userId')}`,
+    systemClock.now(),
+    later(c),
+  );
+  if (outcome === 'not_needed') return problem(c, 409, 'reread_not_needed');
+  if (outcome === 'unavailable') return problem(c, 503, 'card_reader_unavailable');
+  const after = await loadSession(c.env.DB, tenantId, id);
+  return c.json({ outcome, session: after ? toResource(after.row, after.checks) : null });
 });
 
 review.get('/:id', async (c) => {

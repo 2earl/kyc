@@ -1202,3 +1202,25 @@ string.
   and is not stored. Counts only. Log `waiting_work_mailed { scope, count }`.
 - `GET /backoffice/v1/tasks/:id/timeline` (the person holding the task) → `{ events }` as §41,
   without deliveries; the task page shows it.
+
+## 43. Reading the card again after a reader outage (2026-12-05)
+
+A layer-2/3 session whose card photos were taken while the card reader could not be reached
+ends in review with `document_mrz` inconclusive, `CARD_READER_UNAVAILABLE`, and §36 keeps a
+reviewer from approving it. Live data had such a session (2026-11-29).
+
+- `rereadCard` (`src/api/capture.ts`) reads the newest stored `doc_front` and `doc_back` of such
+  a session again with the configured reader, through the capture rules (MRZ check digits,
+  second MRZ read, front completed from the MRZ, misread ID numbers, nationality,
+  `judgeIdentity`, authenticity), stores the checks and decides again with `finalize`. A reading
+  the check digits do not confirm becomes `DOC_UNREADABLE` (inconclusive) for a person; a re-read
+  never declines on the reader's word alone. Audit `card.reread { outcome }`.
+- `POST …/reviews/:id/reread-card` (reviewers) → `{ outcome: approved|declined|review|unreadable,
+  session }`; `409 reread_not_needed` when the session is not stuck that way;
+  `503 card_reader_unavailable` when the reader is still down (nothing changes).
+- The five-minute cron (`rereadStuckCards`) reads up to five such live sessions again, each at
+  most once an hour (an attempt while still down is marked with `card.reread { outcome:
+  unavailable }` and stops the run).
+- Console: the review page offers "Read the card again" for such a session; a session page whose
+  session expired, was abandoned, cancelled or declined offers "New link, same reference" (the
+  existing create route, prefilled).

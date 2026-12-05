@@ -279,6 +279,7 @@ function startButton(
   ctx: DashCtx,
   base: string,
   kind: 'primary' | 'secondary',
+  again?: { subject_ref: string; workflow_id: string },
 ): HTMLElement | null {
   if (!mayStart(ctx)) return null;
   const { t, api } = ctx;
@@ -297,7 +298,10 @@ function startButton(
       ...flows.map((w) =>
         h(
           'option',
-          { value: w.id, ...(w.is_default ? { selected: '' } : {}) },
+          {
+            value: w.id,
+            ...((again ? w.id === again.workflow_id : w.is_default) ? { selected: '' } : {}),
+          },
           `${w.name} · ${t(`layer_${w.layer ?? 2}`)}`,
         ),
       ),
@@ -310,6 +314,7 @@ function startButton(
       spellcheck: 'false',
       placeholder: t('d_subject_ref_example'),
     });
+    if (again) ref.value = again.subject_ref;
     const locale = h(
       'select',
       { name: 'locale' },
@@ -349,7 +354,11 @@ function startButton(
       },
     });
   };
-  return button(t('d_new_session'), { kind, icon: Plus, onClick: () => void open() });
+  return button(again ? t('d_new_link_again') : t('d_new_session'), {
+    kind,
+    icon: again ? RotateCw : Plus,
+    onClick: () => void open(),
+  });
 }
 
 /** The link just made: copy it, open it, or send it; it is shown once here. */
@@ -621,6 +630,14 @@ async function sessionPage(ctx: DashCtx, base: string, id: string): Promise<Node
   const actions: Node[] = [];
   if (s.state === 'review' && tabs.includes('reviews'))
     actions.push(linkButton(t('d_go_review'), `#/${tenant}/reviews/${s.id}`, { kind: 'primary' }));
+  // A link that ran out or a person who stopped: a new one for the same reference, one click.
+  if (['expired', 'abandoned', 'cancelled', 'declined'].includes(s.state)) {
+    const again = startButton(ctx, base, 'primary', {
+      subject_ref: s.subject_ref,
+      workflow_id: s.workflow_id,
+    });
+    if (again) actions.push(again);
+  }
 
   const summary = card(t('d_summary'), [
     facts([
@@ -803,6 +820,8 @@ async function reviewsTab(ctx: DashCtx, base: string, id: string | undefined): P
         );
   let outcome = '';
   const blocked = d.approval_blocked_by ?? [];
+  // The card reader could not be reached at capture: the stored photos can be read again.
+  const unread = d.session.checks.some((c) => c.reasons.includes('CARD_READER_UNAVAILABLE'));
   const reason = h(
     'select',
     { name: 'reason' },
@@ -896,6 +915,33 @@ async function reviewsTab(ctx: DashCtx, base: string, id: string | undefined): P
                 });
               },
             },
+            ...(unread
+              ? [
+                  h(
+                    'div',
+                    { class: 'alert info', role: 'note' },
+                    h('strong', {}, t('d_reread_title')),
+                    h('p', {}, t('d_reread_hint')),
+                    button(t('d_reread'), {
+                      kind: 'secondary',
+                      icon: RotateCw,
+                      onClick: () => {
+                        void api
+                          .post<{ outcome: string }>(
+                            `${base}/reviews/${encodeURIComponent(id)}/reread-card`,
+                          )
+                          .then((r) => {
+                            toast(t(`d_reread_${r.outcome}`));
+                            if (r.outcome === 'approved' || r.outcome === 'declined')
+                              ctx.go(`#/${tenant}/reviews`);
+                            else void renderDashboard(ctx);
+                          })
+                          .catch((e: unknown) => toast(fail(t, e), 'danger'));
+                      },
+                    }),
+                  ),
+                ]
+              : []),
             ...(blocked.length > 0
               ? [
                   h(

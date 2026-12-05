@@ -93,7 +93,13 @@ async function attempt() {
     await fetch(`/console/v1/t/acme/workflows/${id}`, {
       method: 'PATCH',
       headers: csrf,
-      body: JSON.stringify({ policy: { liveness: { gesture_challenges: 0, head_challenges: 3 } } }),
+      // A CPU-only runner gives the face model a reading only every ~250–300 ms on a painted
+      // mesh (2026-12-05: 286–303 ms), right at the 300 ms default. The gap rule itself is
+      // tested on fixed traces (test/domain.test.ts); here the pipeline is, so this workflow
+      // allows 450 ms. Production workflows keep the default.
+      body: JSON.stringify({
+        policy: { liveness: { gesture_challenges: 0, head_challenges: 3, max_face_gap_ms: 450 } },
+      }),
     });
     const r = await fetch('/console/v1/t/acme/sessions', {
       method: 'POST',

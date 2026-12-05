@@ -1261,3 +1261,182 @@ capture.post('/sandbox/complete', async (c) => {
   const ctx = await context(c.env, tenantId, sessionId);
   return c.json({ state: result.decision, return_url: ctx.return_url });
 });
+
+// ── Reading the card again from the stored photos (CONTRACTS §43) ───────────────────────────
+
+export type RereadOutcome =
+  'approved' | 'declined' | 'review' | 'unreadable' | 'unavailable' | 'not_needed';
+
+/**
+ * A session left in review because the card reader could not be reached (`document_mrz`
+ * inconclusive with CARD_READER_UNAVAILABLE) is read again from the photos it already holds,
+ * through the same rules as at capture, and decided again (`finalize`). Nobody takes new photos.
+ * A reading the check digits do not confirm stays for a person (DOC_UNREADABLE): a re-read
+ * never declines on what the reader alone says. Called by a reviewer and by the cron.
+ */
+export async function rereadCard(
+  env: Env,
+  tenantId: string,
+  sessionId: string,
+  actor: string,
+  now: number,
+  waitUntil?: (p: Promise<unknown>) => void,
+): Promise<RereadOutcome> {
+  const stuck = await env.DB.prepare(
+    `SELECT 1 AS ok FROM sessions s JOIN checks c ON c.session_id = s.id AND c.tenant_id = s.tenant_id
+     WHERE s.tenant_id = ? AND s.id = ? AND s.state = 'review' AND s.purged_at IS NULL
+       AND c.kind = 'document_mrz' AND c.source = 'server' AND c.status = 'inconclusive'
+       AND c.reasons LIKE '%"CARD_READER_UNAVAILABLE"%'`,
+  )
+    .bind(tenantId, sessionId)
+    .first();
+  if (!stuck) return 'not_needed';
+  const latest = async (kind: 'doc_front' | 'doc_back') =>
+    (
+      await env.DB.prepare(
+        'SELECT id FROM evidence WHERE tenant_id = ? AND session_id = ? AND kind = ? AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1',
+      )
+        .bind(tenantId, sessionId, kind)
+        .first<{ id: string }>()
+    )?.id ?? null;
+  const [fid, bid] = await Promise.all([latest('doc_front'), latest('doc_back')]);
+  if (!fid || !bid) return 'unreadable';
+  const open = async (id: string) => {
+    const r = await readEvidence(env, tenantId, sessionId, id);
+    return r instanceof Uint8Array ? r : null;
+  };
+  const [front, back] = await Promise.all([open(fid), open(bid)]);
+  if (!front || !back) return 'unreadable';
+  const cfg = await config(env.DB, 'card_reader');
+  const reader = claudeCardReader(env, fetch, cfg);
+  if (!reader) return 'unavailable';
+  let read: CardRead;
+  try {
+    read = await reader.read(front, back);
+  } catch {
+    return 'unavailable';
+  }
+  const audit = (outcome: RereadOutcome) =>
+    appendAudit(env.DB, {
+      tenant_id: tenantId,
+      at: now,
+      actor,
+      action: 'card.reread',
+      target: safeId(sessionId),
+      detail: { outcome: safeKey(outcome) },
+    });
+  const forPerson = async () => {
+    await putCheck(
+      env.DB,
+      tenantId,
+      sessionId,
+      {
+        kind: 'document_mrz',
+        status: 'inconclusive',
+        source: 'server',
+        score: null,
+        reasons: ['DOC_UNREADABLE'],
+      },
+      now,
+    );
+    await audit('unreadable');
+    return 'unreadable' as const;
+  };
+  if (!read.is_id_card || !read.is_turkish_national_id) return forPerson();
+  let parsed = read.mrz ? parseTd1(read.mrz, todayUtc(now)) : null;
+  if (cfg.second_read && !parsed?.ok) {
+    const lines = await reader.readMrz(back).catch(() => null);
+    const again = lines ? parseTd1(lines, todayUtc(now)) : null;
+    if (lines && again?.ok) parsed = again;
+  }
+  const fields =
+    completeFront(read.front) ?? (parsed?.ok ? fillFront(read.front, parsed.value) : null);
+  if (!fields || !parsed?.ok) return forPerson();
+  const mrzTckn = parsed.value.tckn;
+  if (
+    mrzTckn !== null &&
+    mrzTckn !== fields.tckn &&
+    !(validTckn(mrzTckn) && validTckn(fields.tckn))
+  )
+    return forPerson();
+  const checks: CheckDraft[] =
+    parsed.value.nationality !== 'TUR'
+      ? [
+          {
+            kind: 'document_mrz',
+            status: 'fail',
+            source: 'server',
+            score: null,
+            reasons: ['DOC_NOT_NATIONAL'],
+          },
+        ]
+      : await judgeIdentity(
+          env,
+          await context(env, tenantId, sessionId),
+          Keyring.parse(env.MASTER_KEY),
+          parsed.value,
+          fields,
+          now,
+        );
+  checks.push(
+    read.screen_or_print || read.signs_of_editing
+      ? {
+          kind: 'document_authenticity',
+          status: 'inconclusive',
+          source: 'server',
+          score: null,
+          reasons: ['DOC_SUSPICIOUS'],
+        }
+      : {
+          kind: 'document_authenticity',
+          status: 'pass',
+          source: 'server',
+          score: null,
+          reasons: ['AUTHENTICITY_VISUAL_ONLY'],
+        },
+  );
+  for (const ch of checks) await putCheck(env.DB, tenantId, sessionId, ch, now);
+  const result = await finalize(env, tenantId, sessionId, actor, now, { waitUntil });
+  await audit(result.decision);
+  return result.decision;
+}
+
+/**
+ * Every five minutes, after a reader outage: up to five sessions stuck on CARD_READER_UNAVAILABLE
+ * are read again, each at most once an hour, so the outage heals without anyone pressing a button.
+ */
+export async function rereadStuckCards(env: Env, now: number): Promise<number> {
+  const cfg = await config(env.DB, 'card_reader');
+  if (!claudeCardReader(env, fetch, cfg)) return 0;
+  const rows = await env.DB.prepare(
+    `SELECT s.tenant_id, s.id FROM sessions s JOIN checks c ON c.session_id = s.id AND c.tenant_id = s.tenant_id
+     WHERE s.state = 'review' AND s.mode = 'live' AND s.purged_at IS NULL
+       AND c.kind = 'document_mrz' AND c.source = 'server' AND c.status = 'inconclusive'
+       AND c.reasons LIKE '%"CARD_READER_UNAVAILABLE"%' AND c.created_at <= ?1
+       AND NOT EXISTS (SELECT 1 FROM audit_log a WHERE a.tenant_id = s.tenant_id AND a.target = s.id
+                       AND a.action = 'card.reread' AND a.at > ?2)
+     LIMIT 5`,
+  )
+    .bind(now - 300, now - 3600)
+    .all<{ tenant_id: string; id: string }>();
+  let done = 0;
+  for (const r of rows.results) {
+    const outcome = await rereadCard(env, r.tenant_id, r.id, 'system', now).catch(
+      () => 'unavailable' as const,
+    );
+    if (outcome === 'unavailable') {
+      // Still down: mark the try so the next run waits an hour, and stop for now.
+      await appendAudit(env.DB, {
+        tenant_id: r.tenant_id,
+        at: now,
+        actor: 'system',
+        action: 'card.reread',
+        target: safeId(r.id),
+        detail: { outcome: safeKey('unavailable') },
+      });
+      break;
+    }
+    done++;
+  }
+  return done;
+}
