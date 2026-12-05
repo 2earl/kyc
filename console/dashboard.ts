@@ -1022,7 +1022,21 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
     const url = h('input', { type: 'url', name: 'url', placeholder: 'https://' });
     const boxes = WEBHOOK_EVENTS.map((ev) => {
       const box = h('input', { type: 'checkbox', name: ev, checked: true });
-      return { ev, box, el: h('label', { class: 'check' }, box, h('span', { class: 'mono' }, ev)) };
+      return {
+        ev,
+        box,
+        el: h(
+          'label',
+          { class: 'check' },
+          box,
+          h(
+            'span',
+            {},
+            h('span', { class: 'mono' }, ev),
+            h('small', { class: 'muted block' }, t(`whe_${ev.replace(/\./g, '_')}`)),
+          ),
+        ),
+      };
     });
     drawer({
       title: t(purpose === 'callback' ? 'd_new_callback' : 'd_new_webhook'),

@@ -13,6 +13,9 @@ const EVENTS = [
   'session.review_required',
   'session.expired',
   'session.data_deleted',
+  'session.retry_requested',
+  'session.gate_approved',
+  'session.cancelled',
 ];
 const MAX_ENDPOINTS = 10;
 /** CONTRACTS §26: a callback hears layers 1–2, a webhook layer 3, `any` both (older endpoints). */

@@ -494,6 +494,15 @@ const tr = {
   d_expected: 'Beklenen',
   d_retry: 'Tekrar istet',
   d_note: 'Not (isteğe bağlı)',
+  whe_session_completed: 'Oturum bitti: onaylandı ya da reddedildi.',
+  whe_session_review_required: 'Oturum bir kişinin incelemesini bekliyor.',
+  whe_session_expired: 'Kişi süre dolmadan bitirmedi.',
+  whe_session_data_deleted: 'Oturumun kişisel verileri silindi.',
+  whe_session_retry_requested:
+    'İnceleyen kişiden yeniden denemesini istedi; oturum yeniden açıldı.',
+  whe_session_gate_approved:
+    'İnceleyen katmanlar arası incelemeyi onayladı; kişi sonraki adıma geçti.',
+  whe_session_cancelled: 'Oturumu siz iptal ettiniz.',
   d_cannot_approve: 'Bu oturum onaylanamaz',
   d_cannot_approve_why:
     'Aşağıdaki denetimleri yalnız sistem geçirebilir; bir kişinin onayı yerlerini tutmaz. Reddedin ya da kişiden yeniden denemesini isteyin.',
@@ -1992,6 +2001,13 @@ const en: Record<Key, string> = {
   d_expected: 'Expected',
   d_retry: 'Ask to retry',
   d_note: 'Note (optional)',
+  whe_session_completed: 'The session ended: approved or declined.',
+  whe_session_review_required: 'The session waits for a person to review it.',
+  whe_session_expired: 'The person did not finish in time.',
+  whe_session_data_deleted: 'The session’s personal data was deleted.',
+  whe_session_retry_requested: 'A reviewer asked the person to try again; the session reopened.',
+  whe_session_gate_approved: 'A reviewer passed the review between layers; the person goes on.',
+  whe_session_cancelled: 'You cancelled the session.',
   d_cannot_approve: 'This session cannot be approved',
   d_cannot_approve_why:
     'Only the system can pass the checks below; a person’s approval does not stand in for them. Decline, or ask the person to try again.',

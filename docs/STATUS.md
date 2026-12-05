@@ -610,3 +610,10 @@ deliveries that exist were sent together, as the five-minute sweep does. Now an 
 cannot approve is refused (`409 approval_blocked`, the console says why and offers decline or
 retry), the first try leaves with the event (`waitUntil`) under a lease, the queue and sweep only
 retry. Migration 0021 unsticks the one live session it affected.
+
+## Webhook events for retry, gate and cancel (2026-12-05, CONTRACTS §37)
+
+"Tekrar istet" sent nothing: no event existed for it. Added `session.retry_requested`,
+`session.gate_approved`, `session.cancelled`; migration 0022 subscribes endpoints that had all
+four earlier events. The dashboard's event list says what each event means.
+`test/webhook-events.test.ts`.

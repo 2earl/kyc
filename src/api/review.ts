@@ -7,6 +7,7 @@ import { Keyring } from '../crypto';
 import { newId } from '../domain/ids';
 import { REASON_CLASS } from '../domain/reasons';
 import { blockersFor, finalize, putCheck } from '../finalize';
+import { emitEvent } from '../webhooks';
 import { ApiError, type AppEnv, isObject, problem, readJson, later } from '../http';
 import { loadSession, toResource } from '../resource';
 import { sessionStub } from '../session-do';
@@ -212,10 +213,14 @@ review.post('/:id/decision', async (c) => {
     if ((n?.n ?? 0) < 2) return c.json({ status: 'awaiting_second_reviewer' });
   }
 
-  if (outcome === 'retry') return c.json({ status: 'retry_requested' });
+  if (outcome === 'retry') {
+    await emitEvent(c.env, tenantId, id, 'session.retry_requested', now, later(c));
+    return c.json({ status: 'retry_requested' });
+  }
   if (outcome === 'approved' && (wf?.review_gate === 1 || wf?.review_gate === 2)) {
     const res = await sessionStub(c.env, id).resumeAfterGate(now);
     if (!res.ok) return problem(c, res.status, res.code);
+    await emitEvent(c.env, tenantId, id, 'session.gate_approved', now, later(c));
     const after = await loadSession(c.env.DB, tenantId, id);
     return c.json({
       status: 'advanced',
