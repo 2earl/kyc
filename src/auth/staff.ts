@@ -18,7 +18,7 @@ export const STAFF_ROLES = [
 export type StaffRole = (typeof STAFF_ROLES)[number];
 
 /**
- * A person's KYC permissions at platform scope (2earl staff), from login; null when they hold
+ * A person's KYC permissions at platform scope (KYC's team on login, login DESIGN §4.58), from login; null when they hold
  * none. Throws `AuthzUnavailable` when login cannot answer.
  */
 export async function staffPermissionsOf(
@@ -36,7 +36,7 @@ export async function staffPermissionsOf(
 
 /**
  * Staff are people who signed in through login and hold KYC's operator permissions there
- * (`/admin/team` on login). Two ways in: a bearer token (scripts, tests) or the console cookie
+ * (members of KYC's team on login, or the 2earl owner; a 2earl staff role alone gives none). Two ways in: a bearer token (scripts, tests) or the console cookie
  * (browsers). A cookie request that changes state must also pass the CSRF check; a staff cookie
  * is only issued after a second factor (console sign-in). With no argument any staff member
  * passes (`kyc:operator.read`); otherwise any one of the listed permissions.

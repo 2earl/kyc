@@ -303,7 +303,7 @@ const expected = [
   'version create: toast: Created',
   'subscription: toast: Saved.',
   'activate: toast: Activated',
-  'staff page: https://login.2earl.com/admin/team',
+  'staff page: https://login.2earl.com/account/orgs',
   'members link: https://login.2earl.com/orgs/org_emanetE2E0001',
   'invite: toast: Invitation sent.',
   'invite link: true',

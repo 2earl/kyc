@@ -858,7 +858,7 @@ const tr = {
   a_inv_accepted: 'Kabul edildi',
   a_inv_revoked: 'Geri çekildi',
   a_inv_expired: 'Süresi doldu',
-  a_lead_staff_login: 'Personel ve rolleri login.2earl.com’da yönetilir.',
+  a_lead_staff_login: 'KYC personeli, login.2earl.com’daki KYC ekibinde olan kişilerdir.',
   a_legacy_tenant: 'Bu müşteri login kurumu değil (eski kayıt); üyeleri yok.',
   a_members_login_hint:
     'Kurumun kişileri login’deki gibi. Kişi ekleme, çıkarma ve rol verme login.2earl.com’da yapılır.',
@@ -879,8 +879,8 @@ const tr = {
     'Müşterinin login’deki servis hesaplarından birini yalnız test oturumları açacak şekilde işaretler. Canlı servis hesapları için burada bir şey gerekmez.',
   a_service_account: 'Servis hesabı kimliği',
   a_staff_login_text:
-    '2earl personeli ve KYC rolleri login’in Personel sayfasında verilir ve geri alınır. Rolünüz değiştiğinde KYC bunu bir sonraki tıklamada uygular.',
-  a_staff_open_login: 'login’de Personel sayfasını aç',
+    'Bu arka ofisi yalnızca login’deki KYC ekibinde olanlar ve 2earl sahibi açabilir; tek başına 2earl personel rolü burada hiçbir şey vermez. Kişiler ekibe eklenir, ekipten çıkarılır ve KYC rollerini ekipte alır. Rolünüz değiştiğinde KYC bunu bir sonraki tıklamada uygular.',
+  a_staff_open_login: 'login’de kurumlarınızı açın',
   b_amount: 'Tutar',
   b_back_to_plan: 'Plana dön',
   b_billing_free: 'Ücretsiz',
@@ -2505,7 +2505,7 @@ const en: Record<Key, string> = {
   a_inv_accepted: 'Accepted',
   a_inv_revoked: 'Withdrawn',
   a_inv_expired: 'Expired',
-  a_lead_staff_login: 'Staff and their roles are managed on login.2earl.com.',
+  a_lead_staff_login: 'KYC’s staff are the people on its team on login.2earl.com.',
   a_legacy_tenant:
     'This customer is not a login organization (an older record); it has no members.',
   a_members_login_hint:
@@ -2527,8 +2527,8 @@ const en: Record<Key, string> = {
     'Marks one of the customer’s login service accounts as sandbox-only. Live service accounts need nothing here.',
   a_service_account: 'Service account ID',
   a_staff_login_text:
-    '2earl staff and their KYC roles are given and taken back on login’s Staff page. When your role changes, KYC applies it at your next click.',
-  a_staff_open_login: 'Open the Staff page on login',
+    'Only the people on KYC’s team on login, and the 2earl owner, can open this back office; a 2earl staff role alone gives nothing here. People are added, removed and given KYC roles in the team. When your role changes, KYC applies it at your next click.',
+  a_staff_open_login: 'Open your organizations on login',
   b_amount: 'Amount',
   b_back_to_plan: 'Back to the plan',
   b_billing_free: 'Free',

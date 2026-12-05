@@ -971,7 +971,7 @@ async function staffTab(ctx: AdminCtx): Promise<Node[]> {
           'a',
           {
             class: 'btn secondary',
-            href: `${me.login_origin}/admin/team`,
+            href: `${me.login_origin}/account/orgs`,
             target: '_blank',
             rel: 'noopener',
           },
