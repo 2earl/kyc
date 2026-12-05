@@ -34,6 +34,9 @@ import { CONFIG_DEFAULTS, CONFIG_KEYS, isConfigKey, parseConfig, storedConfig } 
 import { activePlan, usageOf } from '../entitlements';
 import { ApiError, type AppEnv, isObject, problem, readJson } from '../http';
 import { deliver } from '../queue';
+import { activeAlerts, funnel, healthSignals } from '../health';
+import { alertsOf } from '../domain/health';
+import { OPS_ALERTS } from '../domain/policy';
 
 /** The operator's administration API (docs/ADMIN.md). Staff only; no evidence or identity here. */
 export const admin = new Hono<AppEnv>();
@@ -1272,6 +1275,31 @@ admin.get('/audit', requireStaff('kyc:operator.read', 'kyc:operator.settings'), 
         entry_hash: r.entry_hash,
       };
     }),
+  });
+});
+
+/**
+ * The service's own health (WP-28, CONTRACTS §39): numbers across all customers, the alerts
+ * they raise now (with when each started), the thresholds, and the seven-day funnel. Counts and
+ * ages only; no customer, session or person is named.
+ */
+admin.get('/ops/health', requireStaff('kyc:operator.read', 'kyc:operator.settings'), async (c) => {
+  const now = systemClock.now();
+  const [signals, active, byState] = await Promise.all([
+    healthSignals(c.env.DB, now),
+    activeAlerts(c.env.DB),
+    funnel(c.env.DB, now),
+  ]);
+  const since = new Map(active.map((a) => [a.code, a.since]));
+  return c.json({
+    checked_at: new Date(now * 1000).toISOString(),
+    signals,
+    alerts: alertsOf(signals).map((a) => ({
+      ...a,
+      since: new Date((since.get(a.code) ?? now) * 1000).toISOString(),
+    })),
+    thresholds: OPS_ALERTS,
+    funnel_7d: byState,
   });
 });
 

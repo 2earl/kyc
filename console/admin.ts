@@ -18,6 +18,7 @@ import { configPage } from './admin-config';
 import { legalPage } from './admin-legal';
 import { initiationTab } from './admin-initiation';
 import { auditTab } from './admin-audit';
+import { healthTab } from './admin-health';
 import { h } from './dom';
 import { money as formatMoney } from './onboarding';
 import type { T } from './i18n';
@@ -1440,6 +1441,8 @@ export async function renderAdmin(ctx: AdminCtx): Promise<void> {
                           root: ctx.root,
                           canWrite: has(ctx.me, 'platform_admin'),
                         })
-                      : [];
+                      : tab === 'health'
+                        ? await healthTab({ api: ctx.api, t: ctx.t, root: ctx.root })
+                        : [];
   ctx.root.replaceChildren(...body);
 }

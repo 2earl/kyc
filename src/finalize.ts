@@ -12,6 +12,7 @@ import { type CheckRow } from './resource';
 import { sessionStub } from './session-do';
 import { type WaitUntil, emitEvent } from './webhooks';
 import { dueAt } from './documents';
+import { checkEvent } from './ops';
 
 /** Days evidence is kept per workflow choice; standard and short are the operator's (CCR-26). */
 async function retentionDays(db: D1Database, choice: 'standard' | 'short' | 'zero') {
@@ -28,6 +29,7 @@ export async function putCheck(
   c: CheckDraft,
   now: number,
 ): Promise<void> {
+  checkEvent(tenantId, sessionId, c);
   await db.batch([
     db
       .prepare(

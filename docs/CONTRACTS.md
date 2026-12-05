@@ -1130,3 +1130,23 @@ otherwise); `GET /admin/v1/plans`, `GET /console/v1/plans` and the invitation's 
 carry both. Screens show the page's language and fall back to the other when one is empty.
 Migration 0023 splits the catalogue's five descriptions, which held both languages in one
 string.
+
+## 39. Observability: funnel events, health and alerts (WP-28, 2026-12-05)
+
+- **Log events** (`src/ops.ts`, one JSON line each, `Safe` fields only; a value that is not an
+  id or code drops the line, never the work): `session_step { tenant, session, from, to }` on
+  every Durable Object transition; `check { tenant, session, kind, status, source, reasons }`
+  on every stored check (`reasons` joined by `+`, `-` when none); `review_decided { tenant,
+  session, by: tenant|backoffice, outcome: approved|declined|retry|gate, waited_s }`;
+  `webhook_delivery { tenant, delivery, type, outcome: done|retry|failed, attempt, code }`;
+  `alert_raised { alert, value, threshold }`, `alert_cleared { alert }`.
+- **Health** (`src/domain/health.ts`, pure; thresholds `OPS_ALERTS` in `src/domain/policy.ts`):
+  alert codes `webhook_failures`, `webhook_stuck`, `review_queue_old`, `backoffice_overdue`,
+  `device_signal_spike`, `funnel_drop`. The five-minute cron stores active alerts in
+  `ops_alerts (code PK, value, threshold, since, checked_at)` (migration 0024) and emails the
+  operator's support address once when an alert starts and once when it ends.
+- **`GET /admin/v1/ops/health`** (`kyc:operator.read` or `.settings`) → `{ checked_at, signals,
+  alerts: [{ code, value, threshold, since }], thresholds, funnel_7d: { <state>: n } }`. Counts
+  and ages across all customers; no tenant, session or person is named. Admin → Health shows it
+  (tab `health`: `platform_admin`, `support`, `compliance`).
+- Runbook: `docs/OPERATIONS.md`.

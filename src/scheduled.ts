@@ -4,11 +4,12 @@ import { systemClock } from './adapters/system';
 import { purgeSession } from './purge';
 import { sessionStub } from './session-do';
 import { deliver } from './queue';
+import { checkHealth } from './health';
 
 /** Every five minutes: expire what ran out, purge what is due, resend what is stuck. */
 export async function scheduled(
   env: Env,
-): Promise<{ expired: number; purged: number; resent: number }> {
+): Promise<{ expired: number; purged: number; resent: number; alerts: number }> {
   const now = systemClock.now();
   const stale = await env.DB.prepare(
     "SELECT id FROM sessions WHERE state IN ('created','opened','consented','liveness','document') AND expires_at < ? LIMIT 50",
@@ -36,5 +37,12 @@ export async function scheduled(
   await purgeCounters(env.DB, now);
   await purgeSessions(env.DB, now);
   await env.DB.prepare('DELETE FROM document_links WHERE expires_at <= ?').bind(now).run();
-  return { expired: stale.results.length, purged, resent: stuck.results.length };
+  // The service's own health (WP-28); a failure here never breaks the sweep.
+  const health = await checkHealth(env, now).catch(() => ({ raised: 0, cleared: 0 }));
+  return {
+    expired: stale.results.length,
+    purged,
+    resent: stuck.results.length,
+    alerts: health.raised,
+  };
 }

@@ -178,3 +178,22 @@ export function applyFloor(p: Policy, f: PolicyFloor | null): Policy {
 /** A workflow's minimum age under the operator's floor. */
 export const flooredAge = (minAge: number, f: PolicyFloor | null) =>
   atLeast(minAge, f?.min_age ?? null);
+
+/**
+ * When the service's own health raises an alert (WP-28, DESIGN §12). Operator thresholds, not a
+ * person's: they say when 2earl staff should look, never what happens to a session.
+ */
+export const OPS_ALERTS = {
+  /** Share of webhook deliveries that failed for good in the last 24 hours, once 5 ended. */
+  webhook_failure_rate: 0.2,
+  /** A delivery still pending this long after its event (seconds). */
+  webhook_stuck_s: 30 * 60,
+  /** The oldest session waiting in any customer's own review queue (seconds). */
+  review_age_s: 48 * 3600,
+  /** Back-office tasks past their due time. */
+  backoffice_overdue: 1,
+  /** Virtual camera or automated browser signals in the last hour. */
+  device_signals_1h: 10,
+  /** Share of live sessions started 2–26 hours ago that expired or were abandoned, once 10 started. */
+  drop_rate: 0.6,
+} as const;

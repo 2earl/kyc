@@ -15,6 +15,7 @@ import { agree, sampled } from '../domain/quality';
 import { newId } from '../domain/ids';
 import { REASON_CLASS } from '../domain/reasons';
 import { blockersFor, finalize, putCheck } from '../finalize';
+import { reviewEvent } from '../ops';
 import { ApiError, type AppEnv, isObject, problem, readJson, later } from '../http';
 import { readEvidence } from './data';
 
@@ -683,6 +684,7 @@ backoffice.post('/tasks/:id/decision', async (c) => {
       target: safeId(t.session_id),
       detail: { outcome: safeCode(outcome) },
     });
+    reviewEvent(t.tenant_id, t.session_id, 'backoffice', outcome, now - t.created_at);
     const result = await finalize(c.env, t.tenant_id, t.session_id, `staff:${userId}`, now, {
       waitUntil: later(c),
     });
