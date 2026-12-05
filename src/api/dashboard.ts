@@ -7,9 +7,10 @@ import { agreementKey } from '../tenants';
 import { personFields, profilesOf } from '../people';
 import { systemClock } from '../adapters/system';
 import { csrfOk, isUnsafe, readSession } from '../auth/session';
-import { AuthzUnavailable, browserScopes, orgPeople, permissionsOf } from '../authz';
+import { AuthzUnavailable, browserScopes, memberRole, orgPeople, permissionsOf } from '../authz';
 import { TENANT_ID } from './admin';
-import { type AppEnv, isObject, problem, readJson } from '../http';
+import { ApiError, type AppEnv, isObject, problem, readJson } from '../http';
+import { csvResponse } from '../statement-export';
 import { billing } from './billing';
 import { data } from './data';
 import { developers } from './developers';
@@ -193,6 +194,153 @@ dashboard.get('/members', async (c) => {
       ...personFields(people, m.userId),
     })),
   });
+});
+
+// ── The organization's audit log (2026-12-05, CONTRACTS §44) ────────────────────────────────
+/** Which actions each filter shows. */
+const AUDIT_GROUPS: Record<string, string[]> = {
+  access: [
+    'identity.viewed',
+    'evidence.viewed',
+    'backoffice.identity_viewed',
+    'backoffice.file_viewed',
+    'data.erased',
+    'data.purged',
+  ],
+  decisions: [
+    'session.completed',
+    'review.decided',
+    'card.reread',
+    'backoffice.review_decided',
+    'document.decided',
+  ],
+  settings: [
+    'workflow.created',
+    'workflow.updated',
+    'webhook.created',
+    'webhook.secret_rotated',
+    'webhook.deleted',
+    'developer.key_created',
+    'developer.key_changed',
+    'developer.key_deleted',
+    'agreement.accepted',
+    'audit.exported',
+  ],
+};
+const AUDIT_ROLES = ['owner', 'admin', 'auditor'];
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** Who acted, for the organization's own log: their team by name, everyone else by kind. */
+function auditActor(actor: string): { by: string; user: string | null } {
+  const [kind, sub, rest] = actor.split(':');
+  if (kind === 'user') return { by: 'team', user: sub ?? null };
+  if (kind === 'client' && sub === 'console') return { by: 'team', user: rest ?? null };
+  if (kind === 'client') return { by: 'api', user: null };
+  if (kind === 'staff') return { by: 'operator', user: null };
+  if (kind === 'person') return { by: 'person', user: null };
+  return { by: 'system', user: null };
+}
+
+/**
+ * The organization's audit log: what happened, when, and who on their team did it (2earl staff
+ * and the person being verified are kinds, never names). Owners, admins and auditors. JSON by
+ * pages of 100 (`before` = the last `seq`), or the whole range as CSV (`format=csv`, ≤ 5000
+ * rows, itself audited as `audit.exported`).
+ */
+dashboard.get('/audit', async (c) => {
+  const role = memberRole(c.get('memberRoles'));
+  if (!role || !AUDIT_ROLES.includes(role)) return problem(c, 403, 'insufficient_role');
+  const tenantId = c.get('tenantId');
+  const q = c.req.query();
+  const where = ['tenant_id = ?'];
+  const args: (string | number)[] = [tenantId];
+  const group = q.group && AUDIT_GROUPS[q.group] ? AUDIT_GROUPS[q.group] : null;
+  if (q.group && !group && q.group !== 'all') throw new ApiError(422, 'invalid_field', 'group');
+  if (group) {
+    where.push(`action IN (${group.map(() => '?').join(',')})`);
+    args.push(...group);
+  }
+  for (const [k, op, add] of [
+    ['from', '>=', 0],
+    ['to', '<', DAY],
+  ] as const) {
+    const v = q[k];
+    if (v === undefined || v === '') continue;
+    if (!DAY_RE.test(v)) throw new ApiError(422, 'invalid_field', k);
+    where.push(`at ${op} ?`);
+    args.push(Date.parse(`${v}T00:00:00Z`) / 1000 + add);
+  }
+  if (q.target !== undefined && q.target !== '') {
+    if (!/^[a-z]{3}_[0-9a-z]{26}$/.test(q.target))
+      throw new ApiError(422, 'invalid_field', 'target');
+    where.push('target = ?');
+    args.push(q.target);
+  }
+  const csv = q.format === 'csv';
+  if (!csv && q.before !== undefined) {
+    if (!/^\d{1,12}$/.test(q.before)) throw new ApiError(422, 'invalid_field', 'before');
+    where.push('seq < ?');
+    args.push(Number(q.before));
+  }
+  const limit = csv ? 5000 : 100;
+  const rows = await c.env.DB.prepare(
+    `SELECT seq, at, actor, action, target, detail FROM audit_log WHERE ${where.join(' AND ')}
+     ORDER BY seq DESC LIMIT ${String(limit + 1)}`,
+  )
+    .bind(...args)
+    .all<{
+      seq: number;
+      at: number;
+      actor: string;
+      action: string;
+      target: string;
+      detail: string;
+    }>();
+  const page = rows.results.slice(0, limit);
+  const actors = page.map((r) => auditActor(r.actor));
+  const people = await profilesOf(
+    c.env,
+    actors.map((a) => a.user ?? '').filter((u) => u !== ''),
+  );
+  const items = page.map((r, i) => {
+    const a = actors[i] ?? { by: 'system', user: null };
+    const p = a.user ? people.get(a.user) : undefined;
+    return {
+      seq: r.seq,
+      at: new Date(r.at * 1000).toISOString(),
+      action: r.action,
+      target: r.target,
+      by: a.by,
+      who: p ? (p.name ?? p.email) : null,
+      detail: JSON.parse(r.detail) as Record<string, unknown>,
+    };
+  });
+  if (!csv)
+    return c.json({
+      data: items,
+      next_before: rows.results.length > limit ? (page.at(-1)?.seq ?? null) : null,
+    });
+  await appendAudit(c.env.DB, {
+    tenant_id: tenantId,
+    at: systemClock.now(),
+    actor: `user:${c.get('userId')}`,
+    action: 'audit.exported',
+    target: safeKey('audit'),
+    detail: { rows: items.length },
+  });
+  const cell = (v: unknown) => {
+    const s = typeof v === 'string' ? v : v === null || v === undefined ? '' : JSON.stringify(v);
+    // A leading = + - @ would be a formula in a spreadsheet.
+    const safe = /^[=+\-@]/.test(s) ? `'${s}` : s;
+    return /[",\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  };
+  const body = [
+    'seq,at,action,target,by,who,detail',
+    ...items.map((x) =>
+      [x.seq, x.at, x.action, x.target, x.by, x.who, x.detail].map(cell).join(','),
+    ),
+  ].join('\n');
+  return csvResponse(`${body}\n`, `kyc-audit-${tenantId}`);
 });
 
 dashboard.route('/', billing);

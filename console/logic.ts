@@ -331,6 +331,8 @@ export function dashTabs(role: string): string[] {
   if (['developer', 'admin', 'owner'].includes(role)) tabs.push('workflows', 'developers');
   tabs.push('team');
   if (role !== 'reviewer') tabs.push('plan');
+  // The organization's audit log (CONTRACTS §44): who saw which identity, decided, changed what.
+  if (['owner', 'admin', 'auditor'].includes(role)) tabs.push('audit');
   return tabs;
 }
 

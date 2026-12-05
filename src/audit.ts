@@ -112,7 +112,8 @@ export type AuditAction =
   | 'initiation.unpublished'
   | 'backoffice.task_extended'
   | 'backoffice.task_force_released'
-  | 'webhook.delivery_retried';
+  | 'webhook.delivery_retried'
+  | 'audit.exported';
 
 const GENESIS = '0'.repeat(64);
 
