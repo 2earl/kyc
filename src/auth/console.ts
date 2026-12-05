@@ -1,6 +1,12 @@
 import { Hono } from 'hono';
 import { type JSONWebKeySet, createLocalJWKSet, jwtVerify } from 'jose';
 import { personFields, profilesOf } from '../people';
+import {
+  isAccountLocale,
+  loginSignOutUrl,
+  readAccountLocale,
+  saveAccountLocale,
+} from '../account-locale';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
 import { systemClock } from '../adapters/system';
 import { b64u, safeEqual, sha256 } from '../crypto';
@@ -238,7 +244,10 @@ consoleAuth.get('/me', async (c) => {
   } catch {
     return problem(c, 503, 'auth_unavailable');
   }
-  const people = await profilesOf(c.env, [s.userId]);
+  const [people, locale] = await Promise.all([
+    profilesOf(c.env, [s.userId]),
+    readAccountLocale(c.env.AUTH_SERVER, s.userId),
+  ]);
   return c.json({
     user_id: s.userId,
     ...personFields(people, s.userId),
@@ -251,15 +260,32 @@ consoleAuth.get('/me', async (c) => {
     setup: view.setup,
     candidates: view.candidates,
     login_origin: c.env.LOGIN_ORIGIN,
+    // The 2earl account's language, shared by every 2earl app (null: none saved, or login down).
+    locale,
     csrf: s.csrf,
   });
+});
+
+/** Saves a language chosen in the console on the 2earl account, for every 2earl app. */
+consoleAuth.post('/locale', async (c) => {
+  const s = await readSession(c, systemClock.now());
+  if (!s) return problem(c, 401, 'missing_token');
+  if (!csrfOk(c, s)) return problem(c, 403, 'csrf');
+  const body = await c.req.json<{ locale?: unknown }>().catch(() => ({ locale: null }));
+  if (!isAccountLocale(body.locale)) return problem(c, 422, 'invalid_locale');
+  const saved = await saveAccountLocale(c.env.AUTH_SERVER, s.userId, body.locale);
+  return c.json({ ok: true, saved });
 });
 
 consoleAuth.post('/logout', async (c) => {
   const s = await readSession(c, systemClock.now());
   if (s && isUnsafe(c.req.method) && !csrfOk(c, s)) return problem(c, 403, 'csrf');
   await destroySession(c);
-  return c.json({ ok: true });
+  // Then login's sign-out screen: only KYC, every 2earl app in this browser, or everywhere.
+  return c.json({
+    ok: true,
+    end_session: loginSignOutUrl(c.env.LOGIN_ORIGIN, clientId(c.env.ORIGIN), `${c.env.ORIGIN}/`),
+  });
 });
 
 /**

@@ -209,8 +209,12 @@ const loginStandIn = {
       }
     }
     let testJwks = { keys: [] };
+    // The account's language (login DESIGN §4.31), by user ID.
+    const locales = new Map();
     export default class extends WorkerEntrypoint {
       async testSetJwks(jwks) { testJwks = jwks; }
+      async accountLocale(userId) { return locales.get(userId) ?? null; }
+      async setAccountLocale(userId, locale) { locales.set(userId, locale); return true; }
       async validateToken(resource, token) {
         if (resource !== 'https://kyc.2earl.com') return null;
         const obo = /^obo:([^:]+):([^:]+):([^:]+):(.*)$/.exec(token);

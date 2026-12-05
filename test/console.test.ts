@@ -248,7 +248,45 @@ describe('console sign-in (WP-52)', () => {
       headers: { cookie: out.cookie, origin: HOST, 'x-csrf-token': csrf },
     });
     expect(bye.status).toBe(200);
+    // Then login's sign-out screen: only KYC, every 2earl app in this browser, or everywhere.
+    const end = new URL(((await bye.json()) as { end_session: string }).end_session);
+    expect(end.origin + end.pathname).toBe(`${ISS}/oidc/logout`);
+    expect(end.searchParams.get('client_id')).toBe(`${HOST}/console/client.json`);
+    expect(end.searchParams.get('post_logout_redirect_uri')).toBe(`${HOST}/`);
     expect((await ok(out.cookie)).status).toBe(401);
+  });
+
+  it('shares the 2earl account’s language with every 2earl app', async () => {
+    const name = `s${rnd()}`;
+    await seedStaff(name, ['platform_admin']);
+    const out = await signIn(name, 'staff');
+    const me = async () =>
+      (await (await call('/console/me', { headers: { cookie: out.cookie } })).json()) as {
+        locale: string | null;
+        csrf: string;
+      };
+    const before = await me();
+    expect(before.locale).toBeNull();
+    const headers = { cookie: out.cookie, origin: HOST, 'x-csrf-token': before.csrf };
+    const bad = await call('/console/locale', {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ locale: 'xx' }),
+    });
+    expect(bad.status).toBe(422);
+    const saved = await call('/console/locale', {
+      method: 'POST',
+      headers: { ...headers, 'content-type': 'application/json' },
+      body: JSON.stringify({ locale: 'en' }),
+    });
+    expect(await saved.json()).toEqual({ ok: true, saved: true });
+    expect((await me()).locale).toBe('en');
+    const noCsrf = await call('/console/locale', {
+      method: 'POST',
+      headers: { cookie: out.cookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ locale: 'tr' }),
+    });
+    expect(await typeOf(noCsrf)).toBe('csrf');
   });
 
   it('applies a staff change at the next request even in an open session', async () => {
