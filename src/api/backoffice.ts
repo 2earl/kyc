@@ -16,7 +16,8 @@ import { newId } from '../domain/ids';
 import { REASON_CLASS } from '../domain/reasons';
 import { blockersFor, finalize, putCheck } from '../finalize';
 import { reviewEvent } from '../ops';
-import { ApiError, type AppEnv, isObject, problem, readJson, later } from '../http';
+import { ApiError, type AppEnv, isObject, later, pendingAnswer, problem, readJson } from '../http';
+import { LIMITS, hit } from '../limits';
 import { readEvidence } from './data';
 
 /**
@@ -56,6 +57,36 @@ function eligible(t: Task, roles: readonly string[], userId: string): boolean {
   }
   return has(roles, 'backoffice_reviewer') || has(roles, 'backoffice_lead');
 }
+
+/**
+ * How much work waits for this person (WP-59), for the page's own timer: the tasks `eligible()`
+ * shows them, how many nobody holds, how many they hold, and for leads how many are overdue.
+ * Counts only, no audit row, and the session is read without counting as activity.
+ */
+backoffice.get('/tasks/pending', async (c) => {
+  const now = systemClock.now();
+  const roles = c.get('staffRoles');
+  const userId = c.get('userId');
+  if (
+    (await hit(c.env.DB, `pending:${userId}`, LIMITS.pendingPerUser.windowS, now)) >
+    LIMITS.pendingPerUser.max
+  )
+    return problem(c, 429, 'rate_limited');
+  const rows = await c.env.DB.prepare(
+    `SELECT k.* FROM backoffice_tasks k JOIN sessions s ON s.id = k.session_id
+     WHERE k.status = 'open' AND s.state = 'review' LIMIT 500`,
+  ).all<Task>();
+  const mine = rows.results.filter((t) => eligible(t, roles, userId));
+  const held = (t: Task) => t.claimed_by !== null && (t.claimed_until ?? 0) > now;
+  const latest = mine.reduce((m, t) => Math.max(m, t.created_at), 0);
+  return pendingAnswer(c, {
+    open: mine.length,
+    unclaimed: mine.filter((t) => !held(t)).length,
+    mine: mine.filter((t) => held(t) && t.claimed_by === userId).length,
+    overdue: has(roles, 'backoffice_lead') ? mine.filter((t) => t.due_at < now).length : null,
+    latest_at: latest > 0 ? new Date(latest * 1000).toISOString() : null,
+  });
+});
 
 backoffice.get('/tasks', async (c) => {
   const now = systemClock.now();

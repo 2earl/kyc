@@ -24,6 +24,11 @@ export const LIMITS = {
   onboardingPerUser: { max: 10, windowS: 86400 },
   /** Invitations one staff member may send in an hour. */
   invitationsPerStaff: { max: 60, windowS: 3600 },
+  /**
+   * "How much work waits" polls per person and minute (WP-59). The page asks every 30 s and
+   * shares one poller between tabs; this leaves room for a few organizations and reloads.
+   */
+  pendingPerUser: { max: 12, windowS: 60 },
   /** Sessions one tenant may create per hour. */
   sessionsPerTenantHour: { max: 300, windowS: 3600 },
   /**

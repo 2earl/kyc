@@ -114,6 +114,9 @@ await ctx.route('**/backoffice/v1/**', (route) => {
         ],
       },
     });
+  // WP-59: the page's own timer asks how much work waits.
+  if (path === '/tasks/pending')
+    return json(route, { open: 2, unclaimed: 2, mine: 0, overdue: null, latest_at: null });
   if (path === '/samples')
     return json(route, { data: [{ id: 'qcs_2', document_type: 'residence', created_at: now() }] });
   if (/\/claim$/.test(path))

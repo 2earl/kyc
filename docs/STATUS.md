@@ -630,4 +630,6 @@ four earlier events. The dashboard's event list says what each event means.
 
 Owner asked for on-page notifications when new reviews or back-office tasks arrive. Planned in
 ROADMAP "Phase 3c": WP-59 in-page (poll, badge, title, opt-in desktop notification), WP-60 opt-in
-email when work waits, WP-61 push with the browser closed (decide later). Status: todo.
+email when work waits, WP-61 push with the browser closed (decide later). WP-59 done
+(2026-12-05, CONTRACTS §40): AC2–AC4 in `test/notifications.test.ts`, AC1 and AC5 in
+`e2e/notify.e2e.mjs`. WP-60 and WP-61: todo.

@@ -9,7 +9,8 @@ import { REASON_CLASS } from '../domain/reasons';
 import { blockersFor, finalize, putCheck } from '../finalize';
 import { emitEvent } from '../webhooks';
 import { reviewEvent } from '../ops';
-import { ApiError, type AppEnv, isObject, problem, readJson, later } from '../http';
+import { ApiError, type AppEnv, isObject, later, pendingAnswer, problem, readJson } from '../http';
+import { LIMITS, hit } from '../limits';
 import { loadSession, toResource } from '../resource';
 import { sessionStub } from '../session-do';
 import { readEvidence } from './data';
@@ -48,6 +49,42 @@ review.get('/queue', async (c) => {
       mode: r.mode,
       waiting_since: new Date(r.created_at * 1000).toISOString(),
     })),
+  });
+});
+
+/**
+ * How much waits in this organization's review queue (WP-59), for the page's own timer: counts
+ * and times only, no audit row (a count is not personal data), and the session is read without
+ * counting as activity (`isPassive` in auth/session.ts). `for_me` leaves out sessions this person
+ * already reviewed (four eyes).
+ */
+review.get('/pending', async (c) => {
+  const tenantId = c.get('tenantId');
+  const userId = c.get('userId');
+  const now = systemClock.now();
+  if (
+    (await hit(c.env.DB, `pending:${userId}`, LIMITS.pendingPerUser.windowS, now)) >
+    LIMITS.pendingPerUser.max
+  )
+    return problem(c, 429, 'rate_limited');
+  const r = await c.env.DB.prepare(
+    `SELECT COUNT(*) AS waiting,
+            SUM(NOT EXISTS (SELECT 1 FROM reviews v WHERE v.tenant_id = s.tenant_id AND v.session_id = s.id AND v.reviewer_id = ?2)) AS for_me,
+            MIN(s.created_at) AS oldest, MAX(s.created_at) AS latest
+     FROM sessions s WHERE s.tenant_id = ?1 AND s.state = 'review' AND s.purged_at IS NULL`,
+  )
+    .bind(tenantId, userId)
+    .first<{
+      waiting: number;
+      for_me: number | null;
+      oldest: number | null;
+      latest: number | null;
+    }>();
+  return pendingAnswer(c, {
+    waiting: r?.waiting ?? 0,
+    for_me: r?.for_me ?? 0,
+    oldest_since: r?.oldest ? new Date(r.oldest * 1000).toISOString() : null,
+    latest_at: r?.latest ? new Date(r.latest * 1000).toISOString() : null,
   });
 });
 
