@@ -19,7 +19,7 @@ import {
   CONSENT_V,
   CONSENT_FACE_V,
 } from './flow';
-import { bearer } from './helpers';
+import { bearer, memberSession, reviewCall } from './helpers';
 
 // Verification layers (owner, 2026-11-29; CONTRACTS §26). The card reader (Claude API) is a stub
 // answering what each test says the photos showed; nothing leaves the test.
@@ -315,6 +315,66 @@ describe('layer 2: the server reads the ID card', () => {
     expect(await complete(s.b)).toBe('review');
     expect(await checksOf(s.id)).toContainEqual(
       expect.objectContaining({ kind: 'document_mrz', reasons: '["CARD_READER_UNAVAILABLE"]' }),
+    );
+  });
+
+  it('CONTRACTS §43: after an outage the stored photos are read again and the session decided again', async () => {
+    const s = await started(2);
+    cardReply = () => new Response('overloaded', { status: 529 });
+    expect((await read(s.b)).status).toBe('unavailable');
+    expect(await complete(s.b)).toBe('review');
+    const rev = await memberSession(s.t.tenant, 'reviewer');
+    const reread = () => reviewCall(s.t.tenant, rev, `/${s.id}/reread-card`, 'POST', {});
+    // Still down: nothing changes, the reviewer is told.
+    const down = await reread();
+    expect(down.status).toBe(503);
+    expect(((await down.json()) as { code: string }).code).toBe('card_reader_unavailable');
+    // Back: the same photos are read, no new ones are asked for.
+    cardReply = () => Response.json(cardAnswer(person(0)));
+    const calls = cardCalls.length;
+    const ok = await reread();
+    expect(ok.status).toBe(200);
+    const body = (await ok.json()) as { outcome: string };
+    expect(['approved', 'review']).toContain(body.outcome);
+    expect(cardCalls.length).toBe(calls + 1);
+    const checks = await checksOf(s.id);
+    expect(checks).toContainEqual(
+      expect.objectContaining({ kind: 'document_mrz', source: 'server', status: 'pass' }),
+    );
+    expect(checks.some((c) => c.reasons.includes('CARD_READER_UNAVAILABLE'))).toBe(false);
+    // Once read, there is nothing to read again.
+    if (body.outcome === 'review') expect((await reread()).status).toBe(409);
+    expect(
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM audit_log WHERE target = ? AND action = 'card.reread'",
+      )
+        .bind(s.id)
+        .first<{ n: number }>(),
+    ).toMatchObject({ n: 1 });
+  });
+
+  it('CONTRACTS §43: the cron reads stuck cards again by itself, once an hour at most', async () => {
+    const { rereadStuckCards } = await import('../src/api/capture');
+    const s = await started(2);
+    cardReply = () => new Response('overloaded', { status: 529 });
+    await read(s.b);
+    expect(await complete(s.b)).toBe('review');
+    // Only this session is stuck here: others left by earlier tests are set aside (the cron reads
+    // live sessions only).
+    await env.DB.prepare("UPDATE sessions SET mode = 'sandbox' WHERE state = 'review' AND id != ?")
+      .bind(s.id)
+      .run();
+    const later = Math.floor(Date.now() / 1000) + 600;
+    // Still down: one try is marked, and the next run within the hour leaves it alone.
+    expect(await rereadStuckCards(env, later)).toBe(0);
+    const tries = cardCalls.length;
+    cardReply = () => Response.json(cardAnswer(person(0)));
+    expect(await rereadStuckCards(env, later + 60)).toBe(0);
+    expect(cardCalls.length).toBe(tries);
+    // An hour later it is read and decided.
+    expect(await rereadStuckCards(env, later + 3700)).toBeGreaterThanOrEqual(1);
+    expect(await checksOf(s.id)).toContainEqual(
+      expect.objectContaining({ kind: 'document_mrz', source: 'server', status: 'pass' }),
     );
   });
 

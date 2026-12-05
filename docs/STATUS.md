@@ -647,3 +647,11 @@ session waits. `test/session-page.test.ts`; `e2e/dashboard.e2e.mjs` opens a sess
 `e2e/liveness.e2e.mjs` now tries up to six runs (was three): a run whose first challenge is a
 blink or smile skips the face check on a drawn face (about one in three), and CPU-only runners
 add discontinuous traces; three in a row failed about once in ten pushes. Tests only.
+
+## Card re-read and new link for the same reference (2026-12-05, CONTRACTS §43)
+
+Sessions left in review by a card-reader outage are read again from their stored photos: by a
+reviewer ("Read the card again") or by the cron, once an hour at most. A session page of an
+expired/abandoned/cancelled/declined session offers a new link for the same reference. Tests in
+`test/layers.test.ts` ("CONTRACTS §43"). Ideas for next work: ROADMAP "Ideas after the
+2026-12-05 review".

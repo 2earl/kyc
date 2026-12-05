@@ -6,6 +6,7 @@ import { sessionStub } from './session-do';
 import { deliver } from './queue';
 import { checkHealth } from './health';
 import { mailWaitingWork } from './notify-mail';
+import { rereadStuckCards } from './api/capture';
 
 /** Every five minutes: expire what ran out, purge what is due, resend what is stuck. */
 export async function scheduled(
@@ -42,6 +43,8 @@ export async function scheduled(
   const health = await checkHealth(env, now).catch(() => ({ raised: 0, cleared: 0 }));
   // Email when work waits (WP-60), for those who asked; never breaks the sweep either.
   await mailWaitingWork(env, now).catch(() => 0);
+  // After a card-reader outage, sessions it left in review are read again (CONTRACTS §43).
+  await rereadStuckCards(env, now).catch(() => 0);
   return {
     expired: stale.results.length,
     purged,
