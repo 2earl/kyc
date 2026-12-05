@@ -7,6 +7,8 @@ import { Keyring, b64u } from '../crypto';
 import { newId } from '../domain/ids';
 import { ApiError, type AppEnv, isObject, problem, readJson } from '../http';
 import { deliver, endpointAllowed, sign } from '../queue';
+import type { DeliveryMessage } from '../webhooks';
+import { EVENT_DAYS } from './events';
 
 const EVENTS = [
   'session.completed',
@@ -279,4 +281,120 @@ webhooks.post('/:id/deliveries/:did/retry', async (c) => {
     detail: { outcome: safeKey(outcome) },
   });
   return c.json({ id: deliveryId, outcome });
+});
+
+/** At most this many events per replay; ask again from the last one for more. */
+const REPLAY_MAX = 500;
+
+/**
+ * Sends past events to one endpoint again (CONTRACTS §51): after an outage on the customer's
+ * side, or for a new endpoint that should hear what it missed. Events come from the feed (30
+ * days), so the endpoint gets what it subscribes to now and what its purpose takes for each
+ * session's layer. By default an event this endpoint already received is skipped. The new
+ * deliveries carry the event's `event_id`: de-duplicate on that.
+ */
+webhooks.post('/:id/replay', async (c) => {
+  const tenantId = c.get('tenantId');
+  const id = c.req.param('id');
+  const b = await readJson(c);
+  if (!isObject(b)) throw new ApiError(422, 'invalid_body');
+  const now = systemClock.now();
+  const time = (v: unknown, name: string): number => {
+    const n = typeof v === 'string' ? Math.floor(Date.parse(v) / 1000) : NaN;
+    if (!Number.isFinite(n)) throw new ApiError(422, 'invalid_field', name);
+    return n;
+  };
+  const since = time(b.since, 'since');
+  const until = b.until === undefined ? now : time(b.until, 'until');
+  if (since < now - EVENT_DAYS * 86400 || since > until)
+    throw new ApiError(422, 'invalid_field', 'since');
+  if (b.include_delivered !== undefined && typeof b.include_delivered !== 'boolean')
+    throw new ApiError(422, 'invalid_field', 'include_delivered');
+  // Going on after a truncated replay: from just after its last event.
+  let afterSeq = 0;
+  if (b.after !== undefined) {
+    const at =
+      typeof b.after === 'string'
+        ? await c.env.DB.prepare('SELECT seq FROM events WHERE tenant_id = ? AND id = ?')
+            .bind(tenantId, b.after)
+            .first<{ seq: number }>()
+        : null;
+    if (!at) throw new ApiError(422, 'invalid_field', 'after');
+    afterSeq = at.seq;
+  }
+  const ep = await c.env.DB.prepare(
+    "SELECT url, events, purpose FROM webhook_endpoints WHERE tenant_id = ? AND id = ? AND status = 'active'",
+  )
+    .bind(tenantId, id)
+    .first<{ url: string; events: string; purpose: string }>();
+  if (!ep) return problem(c, 404, 'not_found');
+  if (!endpointAllowed(ep.url)) throw new ApiError(422, 'invalid_field', 'url');
+  let types = JSON.parse(ep.events) as string[];
+  if (b.types !== undefined) {
+    if (
+      !Array.isArray(b.types) ||
+      !b.types.every((t) => typeof t === 'string' && types.includes(t))
+    )
+      throw new ApiError(422, 'invalid_field', 'types');
+    types = b.types as string[];
+  }
+  // Layers 1–2 go to callbacks, layer 3 to webhooks; `any` hears both (as in emitEvent).
+  const purpose =
+    ep.purpose === 'any' ? '' : ep.purpose === 'webhook' ? 'AND w.layer = 3' : 'AND w.layer <> 3';
+  const rows = await c.env.DB.prepare(
+    `SELECT e.id, e.session_id, e.type FROM events e
+       JOIN sessions s ON s.id = e.session_id AND s.tenant_id = e.tenant_id
+       JOIN workflows w ON w.id = s.workflow_id
+     WHERE e.tenant_id = ?1 AND e.created_at >= ?2 AND e.created_at <= ?3 AND e.seq > ?7
+       AND e.type IN (SELECT value FROM json_each(?4)) ${purpose}
+       AND (?5 = 1 OR NOT EXISTS (SELECT 1 FROM webhook_deliveries d
+             WHERE d.endpoint_id = ?6 AND d.event_id = e.id AND d.status = 'delivered'))
+     ORDER BY e.seq LIMIT ${REPLAY_MAX + 1}`,
+  )
+    .bind(
+      tenantId,
+      since,
+      until,
+      JSON.stringify(types),
+      b.include_delivered === true ? 1 : 0,
+      id,
+      afterSeq,
+    )
+    .all<{ id: string; session_id: string; type: string }>();
+  const picked = rows.results.slice(0, REPLAY_MAX);
+  const ids = picked.map(() => newId('whd', systemClock, systemRandom));
+  for (let i = 0; i < picked.length; i += 50) {
+    await c.env.DB.batch(
+      picked.slice(i, i + 50).map((e, j) =>
+        c.env.DB.prepare(
+          `INSERT INTO webhook_deliveries (id, tenant_id, endpoint_id, session_id, type, status, next_attempt_at, created_at, event_id)
+           VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?6, ?7)`,
+        ).bind(ids[i + j], tenantId, id, e.session_id, e.type, now, e.id),
+      ),
+    );
+  }
+  for (let i = 0; i < ids.length; i += 100)
+    await c.env.WEBHOOKS.sendBatch(
+      ids
+        .slice(i, i + 100)
+        .map((delivery_id) => ({ body: { delivery_id } satisfies DeliveryMessage })),
+    );
+  await appendAudit(c.env.DB, {
+    tenant_id: tenantId,
+    at: now,
+    actor: `client:${c.get('clientId')}`,
+    action: 'webhook.replayed',
+    target: safeId(id),
+    detail: { count: picked.length },
+  });
+  const last = picked.at(-1);
+  return c.json(
+    {
+      queued: picked.length,
+      // More remain: send the same request with `after: last_event_id`.
+      truncated: rows.results.length > REPLAY_MAX,
+      last_event_id: last?.id ?? null,
+    },
+    202,
+  );
 });

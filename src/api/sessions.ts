@@ -17,11 +17,13 @@ import { isActive } from '../domain/session';
 import type { AssuranceLevel } from '../contracts';
 import { newId } from '../domain/ids';
 import { applyFloor, resolvePolicy } from '../domain/policy';
-import { ApiError, type AppEnv, isObject, problem, readJson, later } from '../http';
+import { ApiError, type AppEnv, isObject, problem, readJson, later, pendingAnswer } from '../http';
 import { SESSION_COLUMNS, type SessionRow, loadSession, toResource } from '../resource';
 import { sessionStub } from '../session-do';
 import { emitEvent } from '../webhooks';
 import { sessionTimeline } from '../timeline';
+import { completeSandbox } from './capture';
+import { parseSandboxSubject } from '../sandbox';
 
 const SUBJECT = /^[\x21-\x7e]{1,128}$/; // printable ASCII, no spaces: an opaque id, not a name
 const METADATA_KEYS = 10;
@@ -269,7 +271,11 @@ sessions.post('/', requireScope('kyc:sessions.write'), async (c) => {
 sessions.get('/:id', requireScope('kyc:sessions.read'), async (c) => {
   const loaded = await loadSession(c.env.DB, c.get('tenantId'), c.req.param('id'));
   if (!loaded) return problem(c, 404, 'not_found');
-  return c.json(toResource(loaded.row, loaded.checks));
+  // CONTRACTS §53: polling with If-None-Match answers 304 while nothing changed.
+  return pendingAnswer(
+    c,
+    toResource(loaded.row, loaded.checks) as unknown as Record<string, unknown>,
+  );
 });
 
 /**
@@ -480,4 +486,30 @@ sessions.post('/:id/link', requireScope('kyc:sessions.write'), async (c) => {
     ),
     now,
   );
+});
+
+/**
+ * Finishes a sandbox session from the server (CONTRACTS §50): no browser, no device. The steps
+ * a person would take are taken in order, with their events, and the magic subject picks the
+ * outcome. For an integration's CI: create, complete, then watch the webhooks and the session.
+ */
+sessions.post('/:id/sandbox/complete', requireScope('kyc:sessions.write'), async (c) => {
+  const tenantId = c.get('tenantId');
+  const loaded = await loadSession(c.env.DB, tenantId, c.req.param('id'));
+  if (!loaded) return problem(c, 404, 'not_found');
+  if (loaded.row.mode !== 'sandbox') return problem(c, 403, 'not_sandbox');
+  // Checked before any step is taken: a session that cannot finish is left as it was.
+  if (!parseSandboxSubject(loaded.row.subject_ref))
+    return problem(c, 422, 'sandbox_subject_not_magic');
+  const now = systemClock.now();
+  const id = loaded.row.id;
+  if (now >= loaded.row.expires_at) return problem(c, 410, 'session_expired');
+  const walked = await sessionStub(c.env, id).sandboxWalk(now);
+  if (!walked.ok) return problem(c, walked.status, walked.code);
+  if (walked.opened) await emitEvent(c.env, tenantId, id, 'session.opened', now, later(c));
+  if (walked.consented) await emitEvent(c.env, tenantId, id, 'session.consented', now, later(c));
+  const r = await completeSandbox(c.env, tenantId, id, loaded.row.subject_ref, now, later(c));
+  if (!r.ok) return problem(c, r.status, r.code);
+  const after = await loadSession(c.env.DB, tenantId, id);
+  return c.json(toResource((after ?? loaded).row, (after ?? loaded).checks));
 });

@@ -115,6 +115,8 @@ export type AuditAction =
   | 'backoffice.task_extended'
   | 'backoffice.task_force_released'
   | 'webhook.delivery_retried'
+  // CONTRACTS §51: events sent again to one endpoint.
+  | 'webhook.replayed'
   | 'audit.exported';
 
 const GENESIS = '0'.repeat(64);

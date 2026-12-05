@@ -1300,3 +1300,37 @@ for the hourly tenant limit (and `Retry-After` on `429 tenant_rate_limited`).
 `/openapi.json` documents every `/v1` route and nothing else (test `api-round.test.ts`); it no
 longer lists `/usage/plan`, `/usage/statements` or `DELETE /workflows/{id}`, which never
 existed (the routes are `/plan` and `/statements`).
+
+## 50. Sandbox from the server (owner, 2026-12-05)
+
+`POST /v1/sessions/{id}/sandbox/complete` (`kyc:sessions.write`) → `200` the session resource.
+Sandbox sessions only (`403 not_sandbox`), magic `subject_ref` only (`422
+sandbox_subject_not_magic`, checked before anything moves), before `expires_at` (`410
+session_expired`). The session DO takes `created → opened → consented` itself
+(`sandboxWalk`), with `session.opened` and `session.consented`, then ends as the browser path
+does (`completeSandbox`, shared). A finished session: `409 invalid_state`.
+
+## 51. Webhook replay (owner, 2026-12-05)
+
+`POST /v1/webhook-endpoints/{id}/replay` (`kyc:config.write`) `{ since, until?, types?,
+include_delivered?, after? }` → `202 { queued, truncated, last_event_id }`. Events from the
+feed (§46) in `[since, until]`, `since` at most 30 days back, that the endpoint subscribes to
+now (`types` narrows them; a type it does not take: `422`) and that its purpose takes for the
+session's layer; without `include_delivered`, events it already has a `delivered` delivery for
+are skipped. At most 500 a call, oldest first; `after` (an event id of the tenant) goes on past
+it. New deliveries carry the event's `event_id` and go through the queue as usual. Audit
+`webhook.replayed { count }`.
+
+## 52. Many people at once (owner, 2026-12-05)
+
+`POST /v1/subjects/verification` (`kyc:sessions.read`) `{ subject_refs: string[1..100] (each
+1–128), min_level?, max_age_days?, workflow_id?, mode? }` → `{ mode, data: [{ subject_ref,
+verified, session }] }`, the same answer as §48 per reference, duplicates once, in the order
+asked. One query (references as one JSON parameter, so D1's 100-parameter ceiling never binds).
+
+## 53. Conditional GET of a session (owner, 2026-12-05)
+
+`GET /v1/sessions/{id}` sends `ETag` (from the body) and `Cache-Control: no-store`; with a
+matching `If-None-Match` (weak or strong, list allowed) it answers `304` with no body.
+The reference's sandbox example is `sandbox_decline_AGE_BELOW_MINIMUM` (`UNDERAGE` was never a
+reason code); a test keeps every example a real hard reason.
