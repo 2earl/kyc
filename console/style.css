@@ -2704,3 +2704,76 @@ progress.initiation-meter::-moz-progress-bar {
     }
   }
 }
+
+/* ── A session's own page (2026-12-05) ───────────────────────────────────────────────────── */
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 8px 16px 12px;
+}
+.timeline li {
+  display: grid;
+  grid-template-columns: 9.5rem minmax(0, 1fr) auto;
+  gap: 4px 12px;
+  align-items: baseline;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--border);
+}
+.timeline li:last-child {
+  border-bottom: 0;
+}
+.tl-time {
+  font-size: 12.5px;
+}
+@media (max-width: 640px) {
+  .timeline li {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .tl-time {
+    grid-column: 1 / -1;
+  }
+}
+.why {
+  font-size: 13px;
+  color: var(--text-2);
+}
+tr.row-link:hover td {
+  background: var(--hover);
+}
+/* A list that becomes cards on a phone instead of hiding its columns off the edge. */
+@media (max-width: 640px) {
+  .table-card.stack {
+    overflow-x: visible;
+  }
+  .table-card.stack thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .table-card.stack table,
+  .table-card.stack tbody {
+    display: block;
+    min-width: 0;
+  }
+  .table-card.stack tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--border);
+  }
+  .table-card.stack td {
+    display: block;
+    padding: 0;
+    border: 0;
+  }
+  .table-card.stack td:first-child {
+    flex: 1 1 100%;
+  }
+  .table-card.stack td:last-child {
+    margin-inline-start: auto;
+  }
+}

@@ -1167,3 +1167,19 @@ string.
 - The console polls every 30 s while visible and 60 s while hidden, one poller per browser and
   queue (`console/notify.ts`); desktop notifications and sound are per browser and off by
   default. A notification's text is a count only.
+
+## 41. A session's own page and why a session waits (2026-12-05)
+
+- `GET /v1/sessions/:id/timeline` (`kyc:sessions.read`; also under the console as
+  `/console/v1/t/:tenant/sessions/:id/timeline`) → `{ events: [{ at, action, by, decision?,
+  outcome?, level? }], deliveries: [{ id, endpoint_id, type, status, attempt, response_code,
+  created_at, purpose }] }`. `events` are the audit lines whose target is the session, oldest
+  first (≤ 200); `by` is a kind, never an id: `api`, `team` (a console member), `person`,
+  `operator` (2earl staff), `system`. Only `decision`, `outcome` and `level` come from the
+  audit detail. `404` for another tenant's session. Indexes in migration 0025.
+- `GET …/reviews/queue` items add `reasons` (reason codes of the session's `fail` and
+  `inconclusive` checks) and `gate` (`review_gate` or `null`).
+- Console: the sessions list filters by state and finds by the customer's own `subject_ref`
+  (exact match, the existing list parameters); each session has a page with its facts, checks,
+  timeline and webhook deliveries (retry where the person may manage webhooks). Identity and
+  evidence stay on the review page.

@@ -23,7 +23,7 @@ import { type Api, ApiProblem, type Me } from './api';
 import { devBanner, money, planPicker, type PublicInfo } from './onboarding';
 import { keysPart } from './developers';
 import { h } from './dom';
-import { type T, checkLabel, evidenceLabel, reasonsLabel, statusLabel } from './i18n';
+import { type T, checkLabel, evidenceLabel, reasonsLabel, sourceLabel, statusLabel } from './i18n';
 import {
   AUTO_CONFIRMATION,
   DECLINE_REASONS,
@@ -43,6 +43,7 @@ import {
   badge,
   button,
   card,
+  chips,
   choiceCards,
   dataTable,
   drawer,
@@ -418,35 +419,78 @@ interface SessionItem {
   workflow_id: string;
   created_at: string;
 }
-async function sessionsTab(ctx: DashCtx, base: string): Promise<Node[]> {
-  const { t } = ctx;
-  const body = h('tbody');
-  const more = button(t('d_more'), { kind: 'secondary' });
-  // Workflows by the name the customer gave them; the id only when the name is not readable
-  // (a reviewer may not list workflows).
+interface SessionFull extends SessionItem {
+  mode: string;
+  layer: number;
+  subject_ref: string;
+  locale: string;
+  expires_at: string;
+  completed_at: string | null;
+  assurance_level: string | null;
+  reviewed: boolean;
+  attestation: string | null;
+  checks: { kind: string; status: string; source: string; reasons: string[] }[];
+}
+interface Timeline {
+  events: { at: string; action: string; by: string; decision?: string; outcome?: string }[];
+  deliveries: {
+    id: string;
+    endpoint_id: string;
+    type: string;
+    status: string;
+    attempt: number;
+    response_code: number | null;
+    created_at: string;
+    purpose: string | null;
+  }[];
+}
+
+/** Workflows by the name the customer gave them, when this person may list workflows. */
+async function workflowNames(ctx: DashCtx, base: string): Promise<Map<string, string>> {
   const canList = dashTabs(ctx.me.tenants.find((x) => x.id === ctx.route[0])?.role ?? '').includes(
     'workflows',
   );
-  const flowNames = new Map(
-    (canList
-      ? await ctx.api
-          .get<{ data: { id: string; name: string }[] }>(`${base}/workflows`)
-          .catch(() => ({ data: [] as { id: string; name: string }[] }))
-      : { data: [] as { id: string; name: string }[] }
-    ).data.map((w) => [w.id, w.name]),
-  );
+  if (!canList) return new Map();
+  const r = await ctx.api
+    .get<{ data: { id: string; name: string }[] }>(`${base}/workflows`)
+    .catch(() => ({ data: [] as { id: string; name: string }[] }));
+  return new Map(r.data.map((w) => [w.id, w.name]));
+}
+const flowCell = (names: Map<string, string>, id: string) =>
+  names.has(id)
+    ? h('span', { title: id }, names.get(id) ?? '')
+    : h('span', { class: 'mono muted' }, id);
+
+const SESSION_FILTERS = ['', 'review', 'approved', 'declined', 'expired', 'abandoned'] as const;
+
+async function sessionsTab(ctx: DashCtx, base: string, id?: string): Promise<Node[]> {
+  if (id) return sessionPage(ctx, base, id);
+  const { t } = ctx;
+  const tenant = ctx.route[0] ?? '';
+  const body = h('tbody');
+  const more = button(t('d_more'), { kind: 'secondary' });
+  const flowNames = await workflowNames(ctx, base);
+  let state = '';
+  let subject = '';
+  const empty = h('tr', {}, h('td', { colspan: '6', class: 'muted pad' }, t('d_no_match')));
   const load = async (cursor: string | null) => {
+    const q = new URLSearchParams();
+    if (cursor) q.set('cursor', cursor);
+    if (state) q.set('state', state);
+    if (subject) q.set('subject_ref', subject);
     const r = await ctx.api.get<{ data: SessionItem[]; next_cursor: string | null }>(
-      `${base}/sessions${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`,
+      `${base}/sessions${q.size ? `?${q.toString()}` : ''}`,
     );
+    if (!cursor) body.replaceChildren();
     // Only these columns: subject_ref and metadata are the customer's own values and may
-    // be personal; a list is not the place for them.
-    for (const s of r.data)
+    // be personal; a list is not the place for them. The session's own page shows them.
+    for (const s of r.data) {
+      const href = `#/${tenant}/sessions/${s.id}`;
       body.append(
         h(
           'tr',
-          {},
-          h('td', {}, h('span', { class: 'mono' }, s.id)),
+          { class: 'row-link' },
+          h('td', {}, h('a', { class: 'mono', href }, s.id)),
           h('td', {}, badge(t(`st_${s.state}`), stateTone(s.state))),
           h(
             'td',
@@ -455,16 +499,13 @@ async function sessionsTab(ctx: DashCtx, base: string): Promise<Node[]> {
               ? h('span', { class: 'muted' }, '–')
               : badge(t(`dec_${s.decision}`), stateTone(s.decision), false),
           ),
-          h(
-            'td',
-            {},
-            flowNames.has(s.workflow_id)
-              ? h('span', { title: s.workflow_id }, flowNames.get(s.workflow_id) ?? '')
-              : h('span', { class: 'mono muted' }, s.workflow_id),
-          ),
+          h('td', {}, flowCell(flowNames, s.workflow_id)),
           h('td', {}, h('span', { class: 'mono' }, date(s.created_at))),
+          h('td', { class: 'right' }, linkButton(t('d_open'), href, { kind: 'ghost' })),
         ),
       );
+    }
+    if (!cursor && r.data.length === 0) body.append(empty);
     more.hidden = r.next_cursor === null;
     more.onclick = () => void load(r.next_cursor);
     return r.data.length;
@@ -480,12 +521,55 @@ async function sessionsTab(ctx: DashCtx, base: string): Promise<Node[]> {
       head,
       emptyState({ icon: ScanFace, title: t('d_no_sessions'), text: t('d_no_sessions_hint') }),
     ];
+  // Find one of your own: the customer's reference, typed in full (an exact match on the server).
+  const ref = h('input', {
+    type: 'search',
+    name: 'subject_ref',
+    class: 'search-input',
+    placeholder: t('d_find_ref'),
+    'aria-label': t('d_find_ref'),
+    maxlength: '128',
+    autocomplete: 'off',
+    spellcheck: 'false',
+  });
+  const find = h(
+    'form',
+    {
+      class: 'search',
+      role: 'search',
+      onsubmit: (e: Event) => {
+        e.preventDefault();
+        subject = ref.value.trim();
+        void load(null);
+      },
+    },
+    icon(ScanFace, 16),
+    ref,
+  );
+  ref.addEventListener('search', () => {
+    if (ref.value === '' && subject !== '') {
+      subject = '';
+      void load(null);
+    }
+  });
   return [
     head,
     h('div', { class: 'alert info' }, t('d_noPersonal')),
     h(
       'div',
-      { class: 'table-card' },
+      { class: 'toolbar' },
+      chips(
+        SESSION_FILTERS.map((v) => ({ value: v, label: v === '' ? t('q_all') : t(`st_${v}`) })),
+        (v) => {
+          state = v;
+          void load(null);
+        },
+      ),
+      find,
+    ),
+    h(
+      'div',
+      { class: 'table-card stack' },
       h(
         'table',
         { class: 'data' },
@@ -495,7 +579,7 @@ async function sessionsTab(ctx: DashCtx, base: string): Promise<Node[]> {
           h(
             'tr',
             {},
-            ...[t('d_id'), t('d_state'), t('d_decision'), t('d_workflow'), t('d_created')].map(
+            ...[t('d_id'), t('d_state'), t('d_decision'), t('d_workflow'), t('d_created'), ''].map(
               (x) => h('th', {}, x),
             ),
           ),
@@ -504,6 +588,171 @@ async function sessionsTab(ctx: DashCtx, base: string): Promise<Node[]> {
       ),
     ),
     h('div', { class: 'more' }, more),
+  ];
+}
+
+/** Who did something on the timeline, in words. */
+const byLabel = (t: T, by: string) => (t(`by_${by}`) === `by_${by}` ? by : t(`by_${by}`));
+/** An audit action in words; an action newer than this build as it is. */
+const actionLabel = (t: T, a: string) => {
+  const key = `ta_${a.replace(/\./g, '_')}`;
+  return t(key) === key ? a : t(key);
+};
+
+/**
+ * One session (2026-12-05): its state and facts, the checks with their reasons, what happened
+ * and by whom (kinds, not people), and the webhooks it caused, with a retry where allowed.
+ * Identity and evidence stay on the review page, for reviewers.
+ */
+async function sessionPage(ctx: DashCtx, base: string, id: string): Promise<Node[]> {
+  const { t, api } = ctx;
+  const tenant = ctx.route[0] ?? '';
+  const role = ctx.me.tenants.find((x) => x.id === tenant)?.role ?? '';
+  const tabs = dashTabs(role);
+  const [s, tl, names] = await Promise.all([
+    api.get<SessionFull>(`${base}/sessions/${encodeURIComponent(id)}`),
+    api.get<Timeline>(`${base}/sessions/${encodeURIComponent(id)}/timeline`),
+    workflowNames(ctx, base),
+  ]);
+  const tone = (st: string) =>
+    st === 'pass'
+      ? 'success'
+      : st === 'fail'
+        ? 'danger'
+        : st === 'inconclusive'
+          ? 'warning'
+          : 'neutral';
+  const reload = async () => {
+    ctx.root.replaceChildren(...(await sessionPage(ctx, base, id)));
+  };
+  const actions: Node[] = [];
+  if (s.state === 'review' && tabs.includes('reviews'))
+    actions.push(linkButton(t('d_go_review'), `#/${tenant}/reviews/${s.id}`, { kind: 'primary' }));
+
+  const summary = card(t('d_summary'), [
+    facts([
+      [t('d_state'), badge(t(`st_${s.state}`), stateTone(s.state))],
+      [
+        t('d_decision'),
+        s.decision === null ? '–' : badge(t(`dec_${s.decision}`), stateTone(s.decision), false),
+      ],
+      [t('d_level'), s.assurance_level ?? '–'],
+      [t('d_reviewed'), s.reviewed ? t('yes') : t('no')],
+      [t('d_layer'), t('d_layer_n').replace('{n}', String(s.layer))],
+      [t('d_workflow'), flowCell(names, s.workflow_id)],
+      [t('d_env'), s.mode === 'sandbox' ? t('d_sandbox') : t('d_live')],
+      [t('d_ref'), h('span', { class: 'mono' }, s.subject_ref)],
+      [t('d_created'), h('span', { class: 'mono' }, date(s.created_at))],
+      [t('d_completed'), h('span', { class: 'mono' }, date(s.completed_at))],
+      [t('d_signed'), s.attestation ? t('d_signed_yes') : '–'],
+    ]),
+  ]);
+
+  const checks = card(t('checks'), [
+    dataTable(
+      [
+        { label: t('checks') },
+        { label: t('d_state') },
+        { label: t('d_source') },
+        { label: t('reason') },
+      ],
+      s.checks.map((c) => [
+        checkLabel(t, c.kind),
+        badge(statusLabel(t, c.status), tone(c.status)),
+        h('span', { class: 'muted' }, sourceLabel(t, c.source)),
+        reasonsLabel(t, c.reasons),
+      ]),
+      h('p', { class: 'muted pad' }, t('d_no_checks')),
+    ),
+  ]);
+
+  const timeline = card(t('d_timeline'), [
+    tl.events.length === 0
+      ? h('p', { class: 'muted pad' }, t('d_timeline_empty'))
+      : h(
+          'ol',
+          { class: 'timeline' },
+          ...tl.events.map((e) =>
+            h(
+              'li',
+              {},
+              h('span', { class: 'mono muted tl-time' }, date(e.at)),
+              h(
+                'span',
+                { class: 'tl-what' },
+                actionLabel(t, e.action),
+                e.decision || e.outcome
+                  ? h(
+                      'span',
+                      { class: 'muted' },
+                      ` · ${t(`dec_${e.decision ?? e.outcome ?? ''}`) === `dec_${e.decision ?? e.outcome ?? ''}` ? (e.decision ?? e.outcome ?? '') : t(`dec_${e.decision ?? e.outcome ?? ''}`)}`,
+                    )
+                  : '',
+              ),
+              h('span', { class: 'tag' }, byLabel(t, e.by)),
+            ),
+          ),
+        ),
+  ]);
+
+  const canRetry = tabs.includes('developers');
+  const hooks = card(t('d_webhooks_session'), [
+    dataTable(
+      [
+        { label: t('d_event') },
+        { label: t('d_state') },
+        { label: t('d_attempts'), align: 'right' },
+        { label: t('d_created') },
+        { label: '' },
+      ],
+      tl.deliveries.map((d) => [
+        h('span', { class: 'mono' }, d.type),
+        badge(
+          d.response_code
+            ? `${t(`wd_${d.status}`)} (${String(d.response_code)})`
+            : t(`wd_${d.status}`),
+          d.status === 'delivered' ? 'success' : d.status === 'failed' ? 'danger' : 'warning',
+        ),
+        h('span', { class: 'mono' }, String(d.attempt)),
+        h('span', { class: 'mono' }, date(d.created_at)),
+        canRetry && d.status !== 'delivered'
+          ? button(t('d_retry_delivery'), {
+              kind: 'secondary',
+              icon: RotateCw,
+              onClick: () => {
+                void api
+                  .post(
+                    `${base}/webhook-endpoints/${encodeURIComponent(d.endpoint_id)}/deliveries/${encodeURIComponent(d.id)}/retry`,
+                  )
+                  .then(() => {
+                    toast(t('d_retried'));
+                    return reload();
+                  })
+                  .catch((e: unknown) => toast(fail(t, e), 'danger'));
+              },
+            })
+          : '',
+      ]),
+      h('p', { class: 'muted pad' }, t('d_no_deliveries')),
+    ),
+  ]);
+
+  return [
+    pageHeader({
+      title: t('d_session'),
+      back: { href: `#/${tenant}/sessions`, label: t('d_sessions') },
+      meta: [
+        h('span', { class: 'mono muted' }, s.id),
+        badge(t(`st_${s.state}`), stateTone(s.state)),
+      ],
+      actions,
+    }),
+    h(
+      'div',
+      { class: 'case' },
+      h('div', { class: 'case-main' }, checks, timeline, hooks),
+      h('aside', { class: 'case-side' }, summary),
+    ),
   ];
 }
 
@@ -520,15 +769,28 @@ async function reviewsTab(ctx: DashCtx, base: string, id: string | undefined): P
   const { t, api } = ctx;
   const tenant = ctx.route[0] ?? '';
   if (!id) {
-    const q = await api.get<{ data: { session_id: string; waiting_since: string }[] }>(
-      `${base}/reviews/queue`,
-    );
+    const q = await api.get<{
+      data: {
+        session_id: string;
+        waiting_since: string;
+        reasons?: string[];
+        gate?: number | null;
+      }[];
+    }>(`${base}/reviews/queue`);
     return [
       pageHeader({ title: t('d_reviews'), subtitle: t('d_lead_reviews') }),
       dataTable(
-        [{ label: t('d_id') }, { label: t('d_waiting') }, { label: '', align: 'right' }],
+        [
+          { label: t('d_id') },
+          { label: t('d_why') },
+          { label: t('d_waiting') },
+          { label: '', align: 'right' },
+        ],
         q.data.map((r) => [
           h('span', { class: 'mono' }, r.session_id),
+          r.gate
+            ? h('span', { class: 'tag' }, t('d_gate_n').replace('{n}', String(r.gate)))
+            : h('span', { class: 'why' }, reasonsLabel(t, r.reasons ?? [])),
           h('span', { class: 'sla' }, icon(Clock, 14), date(r.waiting_since)),
           linkButton(t('d_open'), `#/${tenant}/reviews/${r.session_id}`),
         ]),
@@ -1758,7 +2020,7 @@ export async function renderDashboard(ctx: DashCtx): Promise<void> {
   try {
     body =
       tab === 'sessions'
-        ? await sessionsTab(ctx, base)
+        ? await sessionsTab(ctx, base, id)
         : tab === 'reviews'
           ? await reviewsTab(ctx, base, id)
           : tab === 'workflows'

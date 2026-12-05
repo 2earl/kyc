@@ -633,3 +633,10 @@ ROADMAP "Phase 3c": WP-59 in-page (poll, badge, title, opt-in desktop notificati
 email when work waits, WP-61 push with the browser closed (decide later). WP-59 done
 (2026-12-05, CONTRACTS §40): AC2–AC4 in `test/notifications.test.ts`, AC1 and AC5 in
 `e2e/notify.e2e.mjs`. WP-60 and WP-61: todo.
+
+## Session page and review reasons (2026-12-05, CONTRACTS §41)
+
+Customers can open one session: facts, checks with reasons, what happened (audit, by kind of
+actor) and the webhooks it caused, with retry. The sessions list filters by state and finds by
+the customer's own reference; it stacks into cards on a phone. The review queue says why each
+session waits. `test/session-page.test.ts`; `e2e/dashboard.e2e.mjs` opens a session.

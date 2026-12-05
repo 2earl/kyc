@@ -65,6 +65,23 @@ const listText = await text('main');
 step(`sessions show subject_ref: ${/ref-\d/.test(listText)}`);
 await shot('d2-sessions');
 
+// Filter by state, find by the customer's own reference, open one session (CONTRACTS §41).
+await p.locator('.chips .chip', { hasText: 'İncelemede' }).click();
+await p.waitForFunction(() => document.querySelectorAll('tbody tr').length === 1);
+step(`filtered to review: ${await p.locator('tbody tr').count()}`);
+await p.locator('input[name=subject_ref]').fill('ref-2');
+await p.locator('input[name=subject_ref]').press('Enter');
+await p.waitForSelector('tbody td.muted');
+step(`review + ref-2: ${await text('tbody')}`);
+await p.locator('.chips .chip', { hasText: 'Tümü' }).click();
+await p.waitForFunction(() => document.querySelectorAll('tbody tr a.mono').length === 1);
+await p.locator('tbody tr a.mono').first().click();
+await p.waitForSelector('.case-side .facts');
+step(`session page: ${await text('.case-side .facts')}`);
+if (!/ref-2/.test(await text('.case-side .facts')))
+  problems.push('session page lacks the reference');
+await shot('d2b-session');
+
 await p.goto(`${BASE}/console#/acme/workflows`);
 await p.getByRole('button', { name: 'İş akışı oluştur' }).first().click();
 await drawer().locator('input[name=name]').fill('Belgeli');
