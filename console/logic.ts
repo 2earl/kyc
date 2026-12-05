@@ -510,6 +510,7 @@ export interface PlanFields {
   /** Customers may choose it themselves (sign-up, invitation, change of plan). */
   offered?: boolean;
   description?: string;
+  descriptionEn?: string;
 }
 
 /** A plan from a form a finance person can fill in: prices in lira, limits as plain numbers. */
@@ -557,6 +558,8 @@ export function planFromFields(f: PlanFields): Made {
   if (!['TRY', 'EUR', 'USD'].includes(currency)) return bad('currency');
   const description = (f.description ?? '').trim();
   if (description.length > 300) return bad('description');
+  const descriptionEn = (f.descriptionEn ?? '').trim();
+  if (descriptionEn.length > 300) return bad('description_en');
   return {
     ok: true,
     body: {
@@ -565,6 +568,7 @@ export function planFromFields(f: PlanFields): Made {
       currency,
       public: f.offered === true,
       ...(description === '' ? {} : { description }),
+      ...(descriptionEn === '' ? {} : { description_en: descriptionEn }),
       monthly_fee_minor: fee,
       included_sessions: included,
       features: {

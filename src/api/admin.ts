@@ -341,6 +341,7 @@ interface PlanRow {
   status: string;
   public: number;
   description: string | null;
+  description_en: string | null;
 }
 const planView = (p: PlanRow) => ({
   ...p,
@@ -349,7 +350,7 @@ const planView = (p: PlanRow) => ({
   features: featuresOf(JSON.parse(p.features)),
 });
 const PLAN_COLS =
-  'id, code, version, name, currency, monthly_fee_minor, included_sessions, prices, features, status, public, description';
+  'id, code, version, name, currency, monthly_fee_minor, included_sessions, prices, features, status, public, description, description_en';
 /** Currencies a plan may be priced in; PayPal does not take TRY (src/payments/paypal.ts). */
 const PLAN_CURRENCIES = ['TRY', 'EUR', 'USD'] as const;
 
@@ -431,6 +432,7 @@ admin.post('/plans', requireStaff('kyc:plans.manage'), async (c) => {
   if (b.public !== undefined && typeof b.public !== 'boolean')
     throw new ApiError(422, 'invalid_field', 'public');
   const description = text(b.description, 'description', 300);
+  const descriptionEn = text(b.description_en, 'description_en', 300);
   const prices = parsePrices(b.prices, features);
   if (typeof prices === 'string') throw new ApiError(422, 'invalid_field', prices);
   if (features.documents.length > 0) {
@@ -450,8 +452,8 @@ admin.post('/plans', requireStaff('kyc:plans.manage'), async (c) => {
   const id = newId('pln', systemClock, systemRandom);
   const now = systemClock.now();
   await c.env.DB.prepare(
-    `INSERT INTO plans (id, code, version, name, monthly_fee_minor, included_sessions, prices, features, status, created_at, currency, public, description)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?)`,
+    `INSERT INTO plans (id, code, version, name, monthly_fee_minor, included_sessions, prices, features, status, created_at, currency, public, description, description_en)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -466,6 +468,7 @@ admin.post('/plans', requireStaff('kyc:plans.manage'), async (c) => {
       currency,
       b.public === true ? 1 : 0,
       description,
+      descriptionEn,
     )
     .run();
   await appendAudit(c.env.DB, {

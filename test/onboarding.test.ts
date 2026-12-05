@@ -189,6 +189,63 @@ describe('invitations (CCR-13)', () => {
   });
 });
 
+describe('plan descriptions per language (CONTRACTS §38)', () => {
+  it('a plan made by staff keeps its Turkish and English descriptions apart', async () => {
+    const admin = await seedStaff(`pln${rnd()}`, ['finance']);
+    const made = await j<{ id: string }>(
+      await call(
+        '/admin/v1/plans',
+        json(
+          'POST',
+          {
+            code: `iki-${rnd()}`,
+            name: 'İki dil',
+            monthly_fee_minor: 0,
+            included_sessions: 10,
+            prices: { session: 0 },
+            features: { max_level: 'AL1', review_modes: ['tenant'], documents: [] },
+            public: true,
+            description: 'Türkçe açıklama.',
+            description_en: 'English description.',
+          },
+          admin,
+        ),
+      ),
+    );
+    expect(
+      (await call(`/admin/v1/plans/${made.id}/activate`, json('POST', {}, admin))).status,
+    ).toBe(200);
+    const plans = await j<{
+      data: { id: string; description: string | null; description_en: string | null }[];
+    }>(await call('/console/v1/plans'));
+    expect(plans.data.find((p) => p.id === made.id)).toMatchObject({
+      description: 'Türkçe açıklama.',
+      description_en: 'English description.',
+    });
+    // Longer than 300 characters is refused, as the Turkish one is.
+    expect(
+      await code(
+        await call(
+          '/admin/v1/plans',
+          json(
+            'POST',
+            {
+              code: `uzun-${rnd()}`,
+              name: 'Uzun',
+              monthly_fee_minor: 0,
+              included_sessions: 10,
+              prices: { session: 0 },
+              features: { max_level: 'AL1', review_modes: ['tenant'], documents: [] },
+              description_en: 'x'.repeat(301),
+            },
+            admin,
+          ),
+        ),
+      ),
+    ).toBe('invalid_field');
+  });
+});
+
 describe('self-service sign-up (CCR-13)', () => {
   it('a company registers on a free public plan and is live at once', async () => {
     const free = await plan(0);

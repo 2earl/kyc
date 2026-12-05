@@ -10,10 +10,18 @@ export { onboardingSteps } from './ui';
  * need a customer sign-in on login, a plan and the agreement; a paid plan continues at the
  * payment provider (or the test checkout in development mode).
  */
+/** A plan's description in the page's language, the other one when only that exists. */
+export const planText = (p: Pick<PublicPlan, 'description' | 'description_en'>): string | null =>
+  document.documentElement.lang === 'en'
+    ? (p.description_en ?? p.description)
+    : (p.description ?? p.description_en ?? null);
+
 export interface PublicPlan {
   id: string;
   name: string;
   description: string | null;
+  /** The English description (CONTRACTS §38); Turkish is `description`. */
+  description_en?: string | null;
   currency: string;
   monthly_fee_minor: number;
   included_sessions: number;
@@ -64,7 +72,7 @@ export function planPicker(
           { class: 'plan-meta' },
           t('o_included').replace('{n}', String(p.included_sessions)),
         ),
-        p.description ? h('span', { class: 'plan-desc' }, p.description) : null,
+        planText(p) ? h('span', { class: 'plan-desc' }, planText(p)) : null,
       );
     }),
   );
