@@ -112,6 +112,32 @@ POST /v1/sessions/{id}/document-link        (scope kyc:sessions.write)
 
 A new link replaces the old one. The link is shown once; KYC keeps only its hash.
 
+### Without webhooks, or after an outage
+
+`GET /v1/events?cursor=<next_cursor>` lists every event of your organization, oldest first, for
+30 days. Store `next_cursor` and ask again until `has_more` is false. Each webhook body carries
+the same `event_id`, so the feed and webhooks can be mixed.
+
+### Lost the link?
+
+The session link is returned once. Before anyone opened it, `POST /v1/sessions/{id}/link`
+returns a new one and closes the old one. Once opened, start a new session.
+
+### Is this person already verified?
+
+```http
+GET /v1/subjects/customer-1042/verification?min_level=AL2&max_age_days=365
+→ 200 { "verified": true, "session": { "id": "ses_…", "assurance_level": "AL2", … } }
+```
+
+### Reviewing from your own back office
+
+`/v1/reviews` (queue, one review, evidence, decision) takes tokens with the scope
+`kyc:reviews.decide`. For a person, get the token on their behalf (token exchange with an
+`act` chain): the decision is theirs, and four eyes need two people. A service account may
+decide when your organization gave it the reviewer role; it names your own reviewer or rule in
+`reviewer_ref` and cannot approve four-eyes workflows. Send `Idempotency-Key` on decisions.
+
 ## 5. Verify the attestation
 
 An approved or declined session carries `attestation`, an ES256 JWS (`typ: kyc-attestation+jwt`).

@@ -65,6 +65,7 @@ interface Row {
   attempt: number;
   status: string;
   created_at: number;
+  event_id: string | null;
   url: string;
   secret_sealed: string;
   secret_prev_sealed: string | null;
@@ -75,7 +76,7 @@ interface Row {
 /** Sends one delivery. The body is built now, from the session as it is now (CONTRACTS §7.3). */
 export async function deliver(env: Env, deliveryId: string): Promise<'done' | 'retry' | 'failed'> {
   const d = await env.DB.prepare(
-    `SELECT d.id, d.tenant_id, d.endpoint_id, d.session_id, d.type, d.attempt, d.status, d.created_at,
+    `SELECT d.id, d.tenant_id, d.endpoint_id, d.session_id, d.type, d.attempt, d.status, d.created_at, d.event_id,
             e.url, e.secret_sealed, e.secret_prev_sealed, e.secret_prev_until, e.status AS ep_status
      FROM webhook_deliveries d JOIN webhook_endpoints e ON e.id = d.endpoint_id WHERE d.id = ?`,
   )
@@ -99,6 +100,8 @@ export async function deliver(env: Env, deliveryId: string): Promise<'done' | 'r
     if (loaded) {
       const event: WebhookEvent = {
         id: d.id,
+        // CONTRACTS §46: the same event in GET /v1/events (one per event, not per endpoint).
+        ...(d.event_id ? { event_id: d.event_id } : {}),
         type: d.type,
         created_at: iso(d.created_at),
         data: { session: toResource(loaded.row, loaded.checks) },

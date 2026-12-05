@@ -16,7 +16,14 @@ const EVENTS = [
   'session.retry_requested',
   'session.gate_approved',
   'session.cancelled',
+  'session.opened',
+  'session.consented',
 ];
+/**
+ * What a new endpoint hears when it names nothing: the seven events that change what the
+ * customer does. Opening and consent (CONTRACTS §46) are many and only informative: asked for.
+ */
+const DEFAULT_EVENTS = EVENTS.filter((e) => e !== 'session.opened' && e !== 'session.consented');
 const MAX_ENDPOINTS = 10;
 /** CONTRACTS §26: a callback hears layers 1–2, a webhook layer 3, `any` both (older endpoints). */
 const PURPOSES = ['callback', 'webhook', 'any'] as const;
@@ -30,7 +37,7 @@ webhooks.post('/', async (c) => {
   const b = await readJson(c);
   if (!isObject(b) || typeof b.url !== 'string' || !endpointAllowed(b.url))
     throw new ApiError(422, 'invalid_field', 'url');
-  const events = b.events === undefined ? EVENTS : b.events;
+  const events = b.events === undefined ? DEFAULT_EVENTS : b.events;
   if (
     !Array.isArray(events) ||
     events.length === 0 ||

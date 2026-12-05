@@ -197,6 +197,7 @@ export function apiScopes(p: ReadonlySet<string>): string[] {
     'kyc:data.delete',
     'kyc:config.write',
     'kyc:usage.read',
+    'kyc:reviews.decide',
   ] as const)
     if (p.has(s)) out.push(s);
   return out;

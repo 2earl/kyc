@@ -65,6 +65,21 @@ export async function ipKey(prefix: string, ip: string): Promise<string> {
   return `${prefix}:${(await sha256Hex(ip)).slice(0, 32)}`;
 }
 
+/**
+ * RateLimit headers (IETF httpapi draft, CONTRACTS §49): the window's limit, what is left of it
+ * and the seconds until it starts again.
+ */
+export function rateHeaders(
+  res: Response,
+  lim: { max: number; windowS: number },
+  used: number,
+  now: number,
+): void {
+  res.headers.set('ratelimit-limit', String(lim.max));
+  res.headers.set('ratelimit-remaining', String(Math.max(0, lim.max - used)));
+  res.headers.set('ratelimit-reset', String(lim.windowS - (now % lim.windowS)));
+}
+
 export const secondsToUtcMidnight = (now: number) => 86400 - (now % 86400);
 
 export async function purgeCounters(db: D1Database, now: number): Promise<void> {

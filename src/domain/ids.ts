@@ -21,6 +21,8 @@ export const ID_PREFIXES = [
   'cko',
   // Admin initiation compliance documents.
   'ini',
+  // CONTRACTS §46: events in the feed.
+  'evt',
 ] as const;
 export type IdPrefix = (typeof ID_PREFIXES)[number];
 export type Id<P extends IdPrefix = IdPrefix> = `${P}_${string}`;

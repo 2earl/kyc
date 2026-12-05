@@ -9,7 +9,17 @@ import { REASON_CLASS } from '../domain/reasons';
 import { blockersFor, finalize, putCheck } from '../finalize';
 import { emitEvent } from '../webhooks';
 import { reviewEvent } from '../ops';
-import { ApiError, type AppEnv, isObject, later, pendingAnswer, problem, readJson } from '../http';
+import {
+  ApiError,
+  type AppEnv,
+  type Ctx,
+  isObject,
+  later,
+  pendingAnswer,
+  problem,
+  readJson,
+} from '../http';
+import { idemFinish, idemStart } from '../idempotency';
 import { LIMITS, hit } from '../limits';
 import { WAIT_CHOICES, readPref, sawPage, writePref } from '../notify-mail';
 import { loadSession, toResource } from '../resource';
@@ -18,14 +28,26 @@ import { readEvidence } from './data';
 import { rereadCard } from './capture';
 
 /**
- * Reviewers are people, not API clients: the person must hold `kyc:reviews.decide` in the
- * organization on login (CCR-12), which the console's member check already asked.
+ * Reviewing needs `kyc:reviews.decide` from login (CCR-12). In the console that is the person's
+ * role; through the API (CONTRACTS §45) it is a person's token issued on their behalf (an `act`
+ * chain: the decision is theirs), or a service account's, both only with the
+ * `kyc:reviews.decide` scope.
  */
 export const requireReviewer: MiddlewareHandler<AppEnv> = async (c, next) => {
   const p = c.get('permissions') as ReadonlySet<string> | undefined;
   if (!p?.has('kyc:reviews.decide')) return problem(c, 403, 'insufficient_role');
   await next();
 };
+
+/** The audit's actor: the person (console or on their behalf), or the service account's client. */
+function actorOf(c: Ctx): string {
+  return c.get('subjectKind') === 'service_account'
+    ? `client:${c.get('clientId')}`
+    : `user:${c.get('userId')}`;
+}
+
+/** A service account names the customer's own reviewer or rule that decided (CONTRACTS §45). */
+const REVIEWER_REF = /^[A-Za-z0-9._:@-]{1,64}$/;
 
 export const review = new Hono<AppEnv>();
 review.use('*', requireReviewer);
@@ -55,7 +77,7 @@ review.get('/queue', async (c) => {
   await appendAudit(c.env.DB, {
     tenant_id: tenantId,
     at: systemClock.now(),
-    actor: `user:${c.get('userId')}`,
+    actor: actorOf(c),
     action: 'review.queue_viewed',
     target: safeLabel('review_queue'),
   });
@@ -106,6 +128,12 @@ review.get('/pending', async (c) => {
  * Email when work waits (WP-60, CONTRACTS §42): this person's choice for this organization's
  * queue. `email_after_s` is one of 900, 3600, 14400, or null for off (the default).
  */
+// Email choices belong to people; a service account has no inbox.
+const peopleOnly: MiddlewareHandler<AppEnv> = async (c, next) => {
+  if (c.get('subjectKind') === 'service_account') return problem(c, 403, 'people_only');
+  await next();
+};
+review.use('/notifications', peopleOnly);
 review.get('/notifications', async (c) =>
   c.json({
     email_after_s: await readPref(c.env.DB, c.get('userId'), `tenant:${c.get('tenantId')}`),
@@ -134,14 +162,7 @@ review.put('/notifications', async (c) => {
 review.post('/:id/reread-card', async (c) => {
   const tenantId = c.get('tenantId');
   const id = c.req.param('id');
-  const outcome = await rereadCard(
-    c.env,
-    tenantId,
-    id,
-    `user:${c.get('userId')}`,
-    systemClock.now(),
-    later(c),
-  );
+  const outcome = await rereadCard(c.env, tenantId, id, actorOf(c), systemClock.now(), later(c));
   if (outcome === 'not_needed') return problem(c, 409, 'reread_not_needed');
   if (outcome === 'unavailable') return problem(c, 503, 'card_reader_unavailable');
   const after = await loadSession(c.env.DB, tenantId, id);
@@ -172,14 +193,19 @@ review.get('/:id', async (c) => {
     .bind(tenantId, id)
     .all<{ id: string; kind: string; challenge_id: string | null }>();
   const prior = await c.env.DB.prepare(
-    'SELECT reviewer_id, outcome FROM reviews WHERE tenant_id = ? AND session_id = ? ORDER BY created_at',
+    'SELECT reviewer_id, reviewer_kind, reviewer_ref, outcome FROM reviews WHERE tenant_id = ? AND session_id = ? ORDER BY created_at',
   )
     .bind(tenantId, id)
-    .all<{ reviewer_id: string; outcome: string }>();
+    .all<{
+      reviewer_id: string;
+      reviewer_kind: string;
+      reviewer_ref: string | null;
+      outcome: string;
+    }>();
   await appendAudit(c.env.DB, {
     tenant_id: tenantId,
     at: systemClock.now(),
-    actor: `user:${c.get('userId')}`,
+    actor: actorOf(c),
     action: 'identity.viewed',
     target: safeId(id),
   });
@@ -207,7 +233,7 @@ review.get('/:id/evidence/:eid', async (c) => {
   await appendAudit(c.env.DB, {
     tenant_id: tenantId,
     at: systemClock.now(),
-    actor: `user:${c.get('userId')}`,
+    actor: actorOf(c),
     action: 'evidence.viewed',
     target: safeId(c.req.param('eid')),
   });
@@ -223,6 +249,16 @@ review.post('/:id/decision', async (c) => {
   const userId = c.get('userId');
   const id = c.req.param('id');
   const b = await readJson(c);
+  const idem = await idemStart(c, `reviews.decide:${id}`, b);
+  if (idem instanceof Response) return idem;
+  const done = (r: Response) => idemFinish(c, idem, r, systemClock.now());
+  const machine = c.get('subjectKind') === 'service_account';
+  let reviewerRef: string | null = null;
+  if (machine) {
+    if (!isObject(b) || typeof b.reviewer_ref !== 'string' || !REVIEWER_REF.test(b.reviewer_ref))
+      throw new ApiError(422, 'reviewer_ref_required');
+    reviewerRef = b.reviewer_ref;
+  }
   if (!isObject(b) || !OUTCOMES.includes(b.outcome as (typeof OUTCOMES)[number]))
     throw new ApiError(422, 'invalid_field', 'outcome');
   const outcome = b.outcome as (typeof OUTCOMES)[number];
@@ -254,11 +290,14 @@ review.post('/:id/decision', async (c) => {
     const blocked = await blockersFor(c.env.DB, tenantId, id);
     if (blocked.length > 0) return problem(c, 409, 'approval_blocked', blocked.join(','));
   }
+  // Four eyes are two people: a service account cannot be one of them (CONTRACTS §45).
+  if (machine && outcome === 'approved' && wf?.four_eyes === 1)
+    return problem(c, 409, 'four_eyes_needs_people');
   const now = systemClock.now();
   const already = await c.env.DB.prepare(
-    'SELECT 1 AS ok FROM reviews WHERE tenant_id = ? AND session_id = ? AND reviewer_id = ?',
+    'SELECT 1 AS ok FROM reviews WHERE tenant_id = ?1 AND session_id = ?2 AND reviewer_id = ?3 AND (?4 IS NULL OR reviewer_ref = ?4)',
   )
-    .bind(tenantId, id, userId)
+    .bind(tenantId, id, userId, reviewerRef)
     .first();
   if (already) return problem(c, 409, 'already_reviewed');
   if (outcome === 'retry') {
@@ -268,7 +307,8 @@ review.post('/:id/decision', async (c) => {
   const ring = Keyring.parse(c.env.MASTER_KEY);
   const revId = newId('rev', systemClock, systemRandom);
   await c.env.DB.prepare(
-    'INSERT INTO reviews (id, tenant_id, session_id, reviewer_id, outcome, reason, note_sealed, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+    `INSERT INTO reviews (id, tenant_id, session_id, reviewer_id, outcome, reason, note_sealed, created_at,
+       reviewer_kind, reviewer_ref, via_client) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       revId,
@@ -279,12 +319,16 @@ review.post('/:id/decision', async (c) => {
       reason,
       note ? await ring.seal(tenantId, 'review-note', note) : null,
       now,
+      machine ? 'service_account' : 'user',
+      reviewerRef,
+      // Through the API: the client that carried the decision (the console carries none).
+      c.get('clientId').startsWith('console:') ? null : c.get('clientId'),
     )
     .run();
   await appendAudit(c.env.DB, {
     tenant_id: tenantId,
     at: now,
-    actor: `user:${userId}`,
+    actor: actorOf(c),
     action: 'review.decided',
     target: safeId(id),
     detail: { outcome: safeCode(outcome === 'retry' ? 'review' : outcome) },
@@ -315,23 +359,25 @@ review.post('/:id/decision', async (c) => {
     )
       .bind(tenantId, id)
       .first<{ n: number }>();
-    if ((n?.n ?? 0) < 2) return c.json({ status: 'awaiting_second_reviewer' });
+    if ((n?.n ?? 0) < 2) return done(c.json({ status: 'awaiting_second_reviewer' }));
   }
 
   if (outcome === 'retry') {
     await emitEvent(c.env, tenantId, id, 'session.retry_requested', now, later(c));
-    return c.json({ status: 'retry_requested' });
+    return done(c.json({ status: 'retry_requested' }));
   }
   if (outcome === 'approved' && (wf?.review_gate === 1 || wf?.review_gate === 2)) {
     const res = await sessionStub(c.env, id).resumeAfterGate(now);
     if (!res.ok) return problem(c, res.status, res.code);
     await emitEvent(c.env, tenantId, id, 'session.gate_approved', now, later(c));
     const after = await loadSession(c.env.DB, tenantId, id);
-    return c.json({
-      status: 'advanced',
-      next_layer: wf.review_gate + 1,
-      session: after ? toResource(after.row, after.checks) : null,
-    });
+    return done(
+      c.json({
+        status: 'advanced',
+        next_layer: wf.review_gate + 1,
+        session: after ? toResource(after.row, after.checks) : null,
+      }),
+    );
   }
   await putCheck(
     c.env.DB,
@@ -346,13 +392,15 @@ review.post('/:id/decision', async (c) => {
     },
     now,
   );
-  const result = await finalize(c.env, tenantId, id, `user:${userId}`, now, {
+  const result = await finalize(c.env, tenantId, id, actorOf(c), now, {
     waitUntil: later(c),
   });
   const after = await loadSession(c.env.DB, tenantId, id);
-  return c.json({
-    status: 'decided',
-    decision: result.decision,
-    session: after ? toResource(after.row, after.checks) : null,
-  });
+  return done(
+    c.json({
+      status: 'decided',
+      decision: result.decision,
+      session: after ? toResource(after.row, after.checks) : null,
+    }),
+  );
 });

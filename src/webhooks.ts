@@ -26,17 +26,24 @@ export async function emitEvent(
   now: number,
   waitUntil?: WaitUntil,
 ): Promise<number> {
+  // Layers 1–2 tell the customer's callback, layer 3 its webhook; older endpoints hear both.
+  const layer = await env.DB.prepare(
+    'SELECT w.layer, s.mode FROM sessions s JOIN workflows w ON w.id = s.workflow_id WHERE s.tenant_id = ? AND s.id = ?',
+  )
+    .bind(tenantId, sessionId)
+    .first<{ layer: number; mode: string }>();
+  // CONTRACTS §46: every event is kept for GET /v1/events, whether or not an endpoint listens.
+  const eventId = newId('evt', systemClock, systemRandom);
+  await env.DB.prepare(
+    'INSERT INTO events (id, tenant_id, session_id, type, mode, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+  )
+    .bind(eventId, tenantId, sessionId, type, layer?.mode ?? 'live', now)
+    .run();
   const endpoints = await env.DB.prepare(
     "SELECT id, events, purpose FROM webhook_endpoints WHERE tenant_id = ? AND status = 'active'",
   )
     .bind(tenantId)
     .all<{ id: string; events: string; purpose: string }>();
-  // Layers 1–2 tell the customer's callback, layer 3 its webhook; older endpoints hear both.
-  const layer = await env.DB.prepare(
-    'SELECT w.layer FROM sessions s JOIN workflows w ON w.id = s.workflow_id WHERE s.tenant_id = ? AND s.id = ?',
-  )
-    .bind(tenantId, sessionId)
-    .first<{ layer: number }>();
   const wanted = (layer?.layer ?? 2) === 3 ? 'webhook' : 'callback';
   const targets = endpoints.results.filter(
     (e) =>
@@ -51,9 +58,9 @@ export async function emitEvent(
   await env.DB.batch(
     rows.map((r) =>
       env.DB.prepare(
-        `INSERT INTO webhook_deliveries (id, tenant_id, endpoint_id, session_id, type, status, next_attempt_at, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?6)`,
-      ).bind(r.delivery_id, tenantId, r.endpoint_id, sessionId, type, now),
+        `INSERT INTO webhook_deliveries (id, tenant_id, endpoint_id, session_id, type, status, next_attempt_at, created_at, event_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, 'pending', ?6, ?6, ?7)`,
+      ).bind(r.delivery_id, tenantId, r.endpoint_id, sessionId, type, now, eventId),
     ),
   );
   const ids = rows.map((r) => r.delivery_id);

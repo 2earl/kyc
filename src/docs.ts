@@ -44,7 +44,7 @@ const T = {
     scopes: 'İzinler (Scopes)',
     idempotency: 'Idempotency, izleme ve hız sınırları',
     idempotency_p:
-      '<code>POST /v1/sessions</code> isteklerinde <code>Idempotency-Key</code> başlığı (8–128 yazdırılabilir ASCII karakter) gönderin. Aynı anahtar ve aynı gövdeyle tekrarlanan istekler yeni oturum açmaz, ilk yanıtı <code>Idempotency-Replayed: true</code> başlığıyla döner; farklı gövde <code>409 idempotency_conflict</code> verir.',
+      'Değiştiren <code>POST</code> isteklerinde (oturum açma, iptal, yeni bağlantı, belge bağlantısı, inceleme kararı) <code>Idempotency-Key</code> başlığı (8–128 yazdırılabilir ASCII karakter) gönderin. Aynı anahtar, aynı uç ve aynı gövdeyle tekrarlanan istek işi yeniden yapmaz, ilk başarılı yanıtı <code>Idempotency-Replayed: true</code> başlığıyla döner; anahtar başka bir uçta ya da başka gövdeyle kullanılırsa <code>422 idempotency_key_reused</code> döner. Anahtarlar 24 saat saklanır. <code>POST /v1/sessions</code> yanıtları saatlik sınırdan ne kaldığını <code>RateLimit-*</code> başlıklarıyla bildirir.',
     workflows: 'Doğrulama katmanları ve iş akışları',
     workflows_p:
       'Her iş akışı bir doğrulama katmanı seçer (CONTRACTS §26). Katman 1–2 sonuçları sunucu tarafından anında verilir ve <em>callback</em> adresine gönderilir; Katman 3 (e-Devlet belgeleri) operatör arka ofisi tarafından SLA içinde incelenir ve sonuç <em>webhook</em> adresine gönderilir.',
@@ -57,6 +57,11 @@ const T = {
     attestation: 'Tutanağı doğrulamak',
     attestation_p:
       'Onaylanan ya da reddedilen her oturumla bir tutanak (JWS, ES256, <code>typ: kyc-attestation+jwt</code>) gelir. Onu kendi sunucunuzda, 2earl’a sormadan doğrulayabilirsiniz: genel anahtarlar <code>/.well-known/jwks.json</code> adresindedir.',
+    more: 'Olay akışı, sorgular ve inceleme',
+    more_p:
+      'Webhook alamayan ya da bir kesintiden sonra yetişmek isteyen sistemler için <code>GET /v1/events</code> kuruluşun tüm olaylarını eskiden yeniye verir (30 gün); son yanıttaki <code>next_cursor</code> ile sorun, <code>has_more</code> yanlış olana dek. Her webhook gövdesindeki <code>event_id</code> aynı olayı gösterir. <code>GET /v1/subjects/{ref}/verification</code> bir kişinin daha önce doğrulanıp doğrulanmadığını söyler (en düşük seviye, en eski tarih, iş akışı seçilebilir); talep üzerine silinen kişi doğrulanmış sayılmaz. Bağlantı yalnız oluşturulurken bir kez döner: kaybolursa ya da sızarsa, kimse açmadan önce <code>POST /v1/sessions/{id}/link</code> yenisini verir ve eskisini kapatır.',
+    reviews_p:
+      'İncelemeyi kendi arka ofisinizden yapabilirsiniz: <code>kyc:reviews.decide</code> izniyle <code>/v1/reviews</code>. Karar bir kişininse, belirteci o kişi adına alın (RFC 8693, <code>act</code> zinciri): karar onun adına kaydedilir, dört göz iki ayrı kişi ister. Bir hizmet hesabı da karar verebilir; bunun için login’de inceleyici izni verilmiş olmalı ve her kararda kendi inceleyicinizi ya da kuralınızı <code>reviewer_ref</code> ile adlandırmalıdır. Hizmet hesabı dört göz isteyen bir iş akışında onay veremez.',
     sandbox: 'Test (sandbox)',
     sandbox_p:
       'Test anahtarıyla açılan oturumlar ücretsizdir, kamera istemez, kanıt ya da kimlik saklamaz. Sonucu <code>subject_ref</code> seçer:',
@@ -93,7 +98,7 @@ const T = {
     scopes: 'Scopes',
     idempotency: 'Idempotency, tracing & rate limits',
     idempotency_p:
-      'Send an <code>Idempotency-Key</code> header (8–128 printable ASCII chars) on <code>POST /v1/sessions</code>. Retrying with the same key and payload returns the original response with <code>Idempotency-Replayed: true</code>; reusing a key with a different payload returns <code>409 idempotency_conflict</code>.',
+      'Send an <code>Idempotency-Key</code> header (8–128 printable ASCII chars) on the <code>POST</code> requests that change something (create, cancel, new link, document link, review decision). Retrying with the same key, route and payload does not do the work again: it returns the first successful response with <code>Idempotency-Replayed: true</code>; the same key on another route or with another payload returns <code>422 idempotency_key_reused</code>. Keys are kept for 24 hours. <code>POST /v1/sessions</code> responses show what is left of the hourly limit in <code>RateLimit-*</code> headers.',
     workflows: 'Verification layers & workflows',
     workflows_p:
       'Each workflow selects a verification layer (CONTRACTS §26). Layers 1–2 are decided immediately by the server and delivered to your <em>callback</em> endpoint; Layer 3 (e-Devlet documents) is reviewed by the operator back office within SLA and delivered to your <em>webhook</em> endpoint.',
@@ -106,6 +111,11 @@ const T = {
     attestation: 'Verifying attestations',
     attestation_p:
       'Every approved or declined session includes a signed JWS (ES256, <code>typ: kyc-attestation+jwt</code>). Verify it offline on your own server using the public keys at <code>/.well-known/jwks.json</code>.',
+    more: 'Event feed, lookups and reviews',
+    more_p:
+      'For systems that cannot take webhooks, or to catch up after an outage, <code>GET /v1/events</code> lists every event of the organization oldest first (30 days); ask with the last <code>next_cursor</code> until <code>has_more</code> is false. The <code>event_id</code> in each webhook body names the same event. <code>GET /v1/subjects/{ref}/verification</code> says whether a person is already verified (minimum level, maximum age and workflow are optional); a person erased on request is not verified. The link is returned once, at creation: if it is lost or leaked, <code>POST /v1/sessions/{id}/link</code> replaces it before anyone opened it and closes the old one.',
+    reviews_p:
+      'You can review from your own back office: <code>/v1/reviews</code> with the <code>kyc:reviews.decide</code> scope. When a person decides, get the token on their behalf (RFC 8693, <code>act</code> chain): the decision is recorded as theirs, and four eyes need two different people. A service account may decide too: it must be given the reviewer permission on login and name your own reviewer or rule in <code>reviewer_ref</code> on every decision. A service account cannot approve in a four-eyes workflow.',
     sandbox: 'Sandbox testing',
     sandbox_p:
       'Sessions created with a sandbox key are free, require no camera, and store no evidence or identity data. <code>subject_ref</code> selects the simulated outcome:',
@@ -265,7 +275,10 @@ steps:
               ? 'POST /v1/sessions, iptal, belge bağlantıları'
               : 'POST /v1/sessions, cancel, document links',
           ],
-          ['kyc:sessions.read', 'GET /v1/sessions, GET /v1/sessions/{id}'],
+          [
+            'kyc:sessions.read',
+            'GET /v1/sessions, /v1/sessions/{id}, /v1/events, /v1/subjects/{ref}/verification',
+          ],
           ['kyc:identity.read', 'GET /v1/sessions/{id}/identity'],
           ['kyc:evidence.read', 'GET /v1/sessions/{id}/evidence/{eid}'],
           ['kyc:data.delete', 'DELETE /v1/sessions/{id}/data, /v1/subjects/{ref}'],
@@ -279,6 +292,12 @@ steps:
             'kyc:usage.read',
             tr ? 'GET /v1/usage, plan, ekstreler' : 'GET /v1/usage, plan, statements',
           ],
+          [
+            'kyc:reviews.decide',
+            tr
+              ? '/v1/reviews: kuyruk, inceleme, karar (kişi adına ya da inceleyici izni verilmiş hizmet hesabı)'
+              : '/v1/reviews: queue, review, decision (on a person’s behalf, or a service account given the reviewer permission)',
+          ],
         ]
           .map(
             ([s, d]) => `<tr><th scope="row"><code>${s}</code></th><td>${esc(d ?? '')}</td></tr>`,
@@ -290,7 +309,8 @@ steps:
       t.idempotency,
       `<p>${t.idempotency_p}</p>
       <table><tbody>
-        <tr><th scope="row"><code>Idempotency-Key</code></th><td>${tr ? 'İstek başlığı (POST /v1/sessions). 8–128 yazdırılabilir ASCII karakter.' : 'Request header (POST /v1/sessions). 8–128 printable ASCII characters.'}</td></tr>
+        <tr><th scope="row"><code>Idempotency-Key</code></th><td>${tr ? 'İstek başlığı (değiştiren POST istekleri). 8–128 yazdırılabilir ASCII karakter.' : 'Request header (POST requests that change something). 8–128 printable ASCII characters.'}</td></tr>
+        <tr><th scope="row"><code>RateLimit-Limit</code>, <code>-Remaining</code>, <code>-Reset</code></th><td>${tr ? 'POST /v1/sessions: saatlik oturum sınırı, kalan, yeniden başlamasına kalan saniye.' : 'POST /v1/sessions: the hourly session limit, what is left, seconds until it starts again.'}</td></tr>
         <tr><th scope="row"><code>Idempotency-Replayed</code></th><td>${tr ? 'Yanıt başlığı; önbellekten dönen tekrar isteklerde <code>true</code>.' : 'Response header; set to <code>true</code> when returning a cached response.'}</td></tr>
         <tr><th scope="row"><code>X-Request-Id</code></th><td>${tr ? 'Her yanıtta benzersiz izleme kimliği (<code>req_…</code>).' : 'Unique trace ID on every response (<code>req_…</code>).'}</td></tr>
         <tr><th scope="row"><code>Retry-After</code></th><td>${tr ? '429 veya 503 yanıtlarında saniye cinsinden bekleme süresi.' : 'Seconds to wait before retrying on 429 or 503 responses.'}</td></tr>
@@ -504,9 +524,70 @@ X-2earl-Delivery: whd_01...
   }
 }
 // types: session.completed, session.review_required, session.expired, session.data_deleted,
-//        session.retry_requested, session.gate_approved, session.cancelled, webhook.test`,
+//        session.retry_requested, session.gate_approved, session.cancelled, webhook.test;
+//        on request: session.opened, session.consented`,
           ],
         ]),
+    ],
+    [
+      'more',
+      t.more,
+      `<p>${t.more_p}</p>` +
+        endpointCard(
+          'GET',
+          '/v1/subjects/{ref}/verification?min_level=AL2&max_age_days=365',
+          'kyc:sessions.read',
+          codeTabs([
+            [
+              'JSON',
+              `{
+  "subject_ref": "customer-1042",
+  "mode": "live",
+  "verified": true,
+  "session": {
+    "id": "ses_01...",
+    "workflow_id": "wfl_01...",
+    "assurance_level": "AL2",
+    "reviewed": false,
+    "verified_at": "2026-11-30T10:12:00.000Z",
+    "attestation": "eyJ...",
+    "data_retained": true
+  }
+}`,
+            ],
+          ]),
+        ) +
+        endpointCard(
+          'GET',
+          '/v1/events?cursor=…',
+          'kyc:sessions.read',
+          codeTabs([
+            [
+              'JSON',
+              `{
+  "data": [
+    { "id": "evt_01...", "type": "session.completed", "session_id": "ses_01...",
+      "mode": "live", "created_at": "2026-12-05T09:00:00.000Z" }
+  ],
+  "next_cursor": "v1.…",
+  "has_more": false
+}`,
+            ],
+          ]),
+        ) +
+        `<p>${t.reviews_p}</p>` +
+        endpointCard(
+          'POST',
+          '/v1/reviews/{id}/decision',
+          'kyc:reviews.decide',
+          codeTabs([
+            [
+              'JSON',
+              `{ "outcome": "declined", "reason": "DOC_EXPIRED", "reviewer_ref": "ops:42" }
+// → { "status": "decided", ... } or { "status": "awaiting_second_reviewer" }`,
+            ],
+          ]),
+        ),
     ],
     [
       'attestation',
@@ -588,10 +669,10 @@ payload = jwt.decode(
             : 'paid with test money: sandbox keys only',
         ],
         [
-          '409 idempotency_conflict',
+          '422 idempotency_key_reused',
           tr
-            ? 'aynı Idempotency-Key farklı gövdeyle kullanıldı'
-            : 'Idempotency-Key reused with a different request body',
+            ? 'aynı Idempotency-Key başka bir uçta ya da farklı gövdeyle kullanıldı'
+            : 'Idempotency-Key reused on another route or with a different request body',
         ],
         [
           '409 workflow_not_in_plan',
@@ -688,9 +769,12 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
           'session.retry_requested',
           'session.gate_approved',
           'session.cancelled',
+          'session.opened',
+          'session.consented',
           'webhook.test',
         ],
       },
+      event_id: { type: 'string', description: 'The same event in GET /v1/events' },
       created_at: { type: 'string', format: 'date-time' },
       data: { type: 'object' },
     },
@@ -728,6 +812,11 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
       },
       { name: 'Data Erasure', description: 'KVKK personal data erasure' },
       { name: 'Usage & Billing', description: 'Metered usage, active plan, and statements' },
+      {
+        name: 'Events',
+        description: 'Every event in order, for catching up or instead of webhooks',
+      },
+      { name: 'Reviews', description: 'Decide sessions waiting for a person' },
     ],
     security: [{ login: [] }],
     components: {
@@ -748,6 +837,8 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
                 'kyc:data.delete': 'Delete data',
                 'kyc:config.write': 'Workflows and webhooks',
                 'kyc:usage.read': 'Usage, plan, statements',
+                'kyc:reviews.decide':
+                  'Decide reviews (a person on whose behalf the token was issued, or a service account given the reviewer permission)',
               },
             },
           },
@@ -758,7 +849,8 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
           name: 'Idempotency-Key',
           in: 'header',
           required: false,
-          description: '8–128 printable ASCII characters to make session creation idempotent.',
+          description:
+            '8–128 printable ASCII characters. The same key with the same route and body answers the first successful answer again (Idempotency-Replayed: true); with another route or body: 422 idempotency_key_reused. Kept 24 hours.',
           schema: { type: 'string', minLength: 8, maxLength: 128 },
         },
       },
@@ -897,6 +989,8 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
                   'session.retry_requested',
                   'session.gate_approved',
                   'session.cancelled',
+                  'session.opened',
+                  'session.consented',
                 ],
               },
             },
@@ -926,11 +1020,23 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
           tags: ['Sessions'],
           summary: 'List verifications',
           security: [{ login: ['kyc:sessions.read'] }],
-          parameters: ['subject_ref', 'state', 'cursor'].map((name) => ({
-            name,
-            in: 'query',
-            schema: { type: 'string' },
-          })),
+          parameters: [
+            ...['subject_ref', 'workflow_id', 'cursor'].map((name) => ({
+              name,
+              in: 'query',
+              schema: { type: 'string' },
+            })),
+            { name: 'state', in: 'query', schema: { type: 'string' } },
+            { name: 'decision', in: 'query', schema: { enum: ['approved', 'declined', 'review'] } },
+            { name: 'mode', in: 'query', schema: { enum: ['live', 'sandbox'] } },
+            ...['created_from', 'created_to', 'updated_since'].map((name) => ({
+              name,
+              in: 'query',
+              description: 'ISO 8601 time or seconds since 1970',
+              schema: { type: 'string' },
+            })),
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100 } },
+          ],
           responses: {
             '200': {
               description: 'A page of sessions',
@@ -970,7 +1076,7 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
           tags: ['Sessions'],
           summary: 'Cancel an open verification',
           security: [{ login: ['kyc:sessions.write'] }],
-          parameters: [idParam],
+          parameters: [idParam, { $ref: '#/components/parameters/IdempotencyKey' }],
           responses: { '200': { description: 'Cancelled' }, default: problem },
         },
       },
@@ -979,7 +1085,7 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
           tags: ['Sessions'],
           summary: 'Issue a one-time e-Devlet document upload link',
           security: [{ login: ['kyc:sessions.write'] }],
-          parameters: [idParam],
+          parameters: [idParam, { $ref: '#/components/parameters/IdempotencyKey' }],
           responses: {
             '201': {
               description: 'Follow-up link created',
@@ -989,6 +1095,244 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
             },
             default: problem,
           },
+        },
+      },
+      '/sessions/{id}/link': {
+        post: {
+          tags: ['Sessions'],
+          summary: 'Replace the link of a session nobody has opened yet',
+          description:
+            'The old link stops working. Once the person opened the link the session is bound to their device: 409 link_used.',
+          security: [{ login: ['kyc:sessions.write'] }],
+          parameters: [idParam, { $ref: '#/components/parameters/IdempotencyKey' }],
+          responses: {
+            '201': {
+              description: 'The new link',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      url: { type: 'string', format: 'uri' },
+                      expires_at: { type: 'string', format: 'date-time' },
+                    },
+                  },
+                },
+              },
+            },
+            default: problem,
+          },
+        },
+      },
+      '/sessions/{id}/timeline': {
+        get: {
+          tags: ['Sessions'],
+          summary: 'What happened to a verification, in order (no personal data)',
+          security: [{ login: ['kyc:sessions.read'] }],
+          parameters: [idParam],
+          responses: {
+            '200': { description: 'Audit lines and webhook deliveries' },
+            default: problem,
+          },
+        },
+      },
+      '/sessions/{id}/documents': {
+        get: {
+          tags: ['Identity & Evidence'],
+          summary: 'Supplementary documents: status and finding',
+          security: [{ login: ['kyc:identity.read'] }],
+          parameters: [idParam],
+          responses: { '200': { description: 'Documents' }, default: problem },
+        },
+      },
+      '/subjects/{subject_ref}/verification': {
+        get: {
+          tags: ['Sessions'],
+          summary: 'Is this person already verified?',
+          description:
+            'The newest approved verification of the reference that meets the level, age and workflow asked. A person erased on request is not verified.',
+          security: [{ login: ['kyc:sessions.read'] }],
+          parameters: [
+            { name: 'subject_ref', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'min_level', in: 'query', schema: { enum: ['AL1', 'AL2', 'AL3', 'AL4'] } },
+            { name: 'max_age_days', in: 'query', schema: { type: 'integer', minimum: 1 } },
+            { name: 'workflow_id', in: 'query', schema: { type: 'string' } },
+            {
+              name: 'mode',
+              in: 'query',
+              description: 'Default: the mode of the calling key',
+              schema: { enum: ['live', 'sandbox'] },
+            },
+          ],
+          responses: {
+            '200': {
+              description: 'The answer',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      subject_ref: { type: 'string' },
+                      mode: { enum: ['live', 'sandbox'] },
+                      verified: { type: 'boolean' },
+                      session: {
+                        type: ['object', 'null'],
+                        properties: {
+                          id: { type: 'string' },
+                          workflow_id: { type: 'string' },
+                          assurance_level: { type: 'string' },
+                          reviewed: { type: 'boolean' },
+                          verified_at: { type: 'string', format: 'date-time' },
+                          attestation: { type: ['string', 'null'] },
+                          data_retained: { type: 'boolean' },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+            default: problem,
+          },
+        },
+      },
+      '/events': {
+        get: {
+          tags: ['Events'],
+          summary: 'Every event, oldest first, from a cursor (30 days)',
+          security: [{ login: ['kyc:sessions.read'] }],
+          parameters: [
+            {
+              name: 'cursor',
+              in: 'query',
+              description: 'next_cursor of the last page',
+              schema: { type: 'string' },
+            },
+            {
+              name: 'type',
+              in: 'query',
+              description: 'Comma-separated event types',
+              schema: { type: 'string' },
+            },
+            { name: 'session_id', in: 'query', schema: { type: 'string' } },
+            { name: 'mode', in: 'query', schema: { enum: ['live', 'sandbox'] } },
+            { name: 'limit', in: 'query', schema: { type: 'integer', minimum: 1, maximum: 100 } },
+          ],
+          responses: {
+            '200': {
+              description: 'A page of events',
+              content: {
+                'application/json': {
+                  schema: {
+                    type: 'object',
+                    properties: {
+                      data: {
+                        type: 'array',
+                        items: {
+                          type: 'object',
+                          properties: {
+                            id: { type: 'string' },
+                            type: { type: 'string' },
+                            session_id: { type: 'string' },
+                            mode: { enum: ['live', 'sandbox'] },
+                            created_at: { type: 'string', format: 'date-time' },
+                          },
+                        },
+                      },
+                      next_cursor: { type: ['string', 'null'] },
+                      has_more: { type: 'boolean' },
+                    },
+                  },
+                },
+              },
+            },
+            default: problem,
+          },
+        },
+      },
+      '/reviews/queue': {
+        get: {
+          tags: ['Reviews'],
+          summary: 'Sessions waiting for review, with why each waits',
+          security: [{ login: ['kyc:reviews.decide'] }],
+          responses: { '200': { description: 'The queue' }, default: problem },
+        },
+      },
+      '/reviews/pending': {
+        get: {
+          tags: ['Reviews'],
+          summary: 'How much waits, and since when',
+          security: [{ login: ['kyc:reviews.decide'] }],
+          responses: { '200': { description: 'Counts' }, default: problem },
+        },
+      },
+      '/reviews/{id}': {
+        get: {
+          tags: ['Reviews'],
+          summary:
+            'One session in review: identity, evidence list, earlier decisions (audit logged)',
+          security: [{ login: ['kyc:reviews.decide'] }],
+          parameters: [idParam],
+          responses: { '200': { description: 'The review' }, default: problem },
+        },
+      },
+      '/reviews/{id}/evidence/{eid}': {
+        get: {
+          tags: ['Reviews'],
+          summary: 'An evidence image of a session in review (audit logged)',
+          security: [{ login: ['kyc:reviews.decide'] }],
+          parameters: [
+            idParam,
+            { name: 'eid', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          responses: {
+            '200': { description: 'JPEG image', content: { 'image/jpeg': {} } },
+            default: problem,
+          },
+        },
+      },
+      '/reviews/{id}/decision': {
+        post: {
+          tags: ['Reviews'],
+          summary: 'Approve, decline or ask for another try',
+          description:
+            'A person decides with a token issued on their behalf; a service account must name the customer’s own reviewer or rule in reviewer_ref and cannot approve a four-eyes workflow (409 four_eyes_needs_people).',
+          security: [{ login: ['kyc:reviews.decide'] }],
+          parameters: [idParam, { $ref: '#/components/parameters/IdempotencyKey' }],
+          requestBody: {
+            required: true,
+            content: {
+              'application/json': {
+                schema: {
+                  type: 'object',
+                  required: ['outcome'],
+                  properties: {
+                    outcome: { enum: ['approved', 'declined', 'retry'] },
+                    reason: { type: 'string', description: 'A reason code; required to decline' },
+                    note: { type: 'string', maxLength: 1000 },
+                    reviewer_ref: {
+                      type: 'string',
+                      pattern: '^[A-Za-z0-9._:@-]{1,64}$',
+                      description: 'Service accounts only, required',
+                    },
+                  },
+                },
+              },
+            },
+          },
+          responses: {
+            '200': { description: 'Decided, or waiting for a second reviewer' },
+            default: problem,
+          },
+        },
+      },
+      '/reviews/{id}/reread-card': {
+        post: {
+          tags: ['Reviews'],
+          summary: 'Read the card again after a card reader outage',
+          security: [{ login: ['kyc:reviews.decide'] }],
+          parameters: [idParam],
+          responses: { '200': { description: 'Read again' }, default: problem },
         },
       },
       '/sessions/{id}/identity': {
@@ -1088,13 +1432,6 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
             default: problem,
           },
         },
-        delete: {
-          tags: ['Workflows'],
-          summary: 'Delete a workflow',
-          security: [{ login: ['kyc:config.write'] }],
-          parameters: [idParam],
-          responses: { '204': { description: 'Deleted' }, default: problem },
-        },
       },
       '/webhook-endpoints': {
         get: {
@@ -1190,7 +1527,7 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
           responses: { '200': { description: 'Usage summary' }, default: problem },
         },
       },
-      '/usage/plan': {
+      '/plan': {
         get: {
           tags: ['Usage & Billing'],
           summary: 'Active subscription plan and included features',
@@ -1198,12 +1535,24 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
           responses: { '200': { description: 'Plan' }, default: problem },
         },
       },
-      '/usage/statements': {
+      '/statements': {
         get: {
           tags: ['Usage & Billing'],
           summary: 'List monthly billing statements',
           security: [{ login: ['kyc:usage.read'] }],
           responses: { '200': { description: 'Statements' }, default: problem },
+        },
+      },
+      '/statements/{id}/export': {
+        get: {
+          tags: ['Usage & Billing'],
+          summary: 'A final statement as CSV or PDF',
+          security: [{ login: ['kyc:usage.read'] }],
+          parameters: [idParam, { name: 'format', in: 'query', schema: { enum: ['csv', 'pdf'] } }],
+          responses: {
+            '200': { description: 'The file', content: { 'text/csv': {}, 'application/pdf': {} } },
+            default: problem,
+          },
         },
       },
     },
@@ -1212,6 +1561,11 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
       'session.review_required': webhookEvent('A verification needs human review'),
       'session.expired': webhookEvent('A verification expired before completion'),
       'session.data_deleted': webhookEvent('Personal data for a verification was erased'),
+      'session.retry_requested': webhookEvent('A reviewer asked the person to try again'),
+      'session.gate_approved': webhookEvent('A reviewer passed the review between layers'),
+      'session.cancelled': webhookEvent('The customer cancelled the verification'),
+      'session.opened': webhookEvent('The person opened the link (opt-in)'),
+      'session.consented': webhookEvent('The person gave explicit consent (opt-in)'),
       'webhook.test': webhookEvent('A manual test ping from /webhook-endpoints/{id}/test'),
     },
   };

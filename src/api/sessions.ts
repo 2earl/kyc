@@ -8,11 +8,13 @@ import { requireScope } from '../auth/login-token';
 import { Keyring, b64u, sha256Hex } from '../crypto';
 import { issueDocumentLink } from '../doc-links';
 import { backOfficeFull, requiredDocuments } from '../documents';
-import { type AssuranceLevel } from '../contracts';
 import { type ReviewMode, notInPlan } from '../domain/billing';
 import type { Layer } from '../domain/layers';
 import { activePlan, liveSessionsStarted } from '../entitlements';
-import { LIMITS, hit, peek, secondsToUtcMidnight } from '../limits';
+import { LIMITS, hit, peek, rateHeaders, secondsToUtcMidnight } from '../limits';
+import { idemFinish, idemStart } from '../idempotency';
+import { isActive } from '../domain/session';
+import type { AssuranceLevel } from '../contracts';
 import { newId } from '../domain/ids';
 import { applyFloor, resolvePolicy } from '../domain/policy';
 import { ApiError, type AppEnv, isObject, problem, readJson, later } from '../http';
@@ -123,28 +125,11 @@ export const sessions = new Hono<AppEnv>();
 
 sessions.post('/', requireScope('kyc:sessions.write'), async (c) => {
   const tenantId = c.get('tenantId');
-  const idemKey = c.req.header('idempotency-key') ?? null;
-  if (idemKey !== null && !/^[\x21-\x7e]{8,128}$/.test(idemKey))
-    throw new ApiError(422, 'invalid_idempotency_key');
   const raw = await readJson(c);
+  const idem = await idemStart(c, 'sessions.create', raw);
+  if (idem instanceof Response) return idem;
   const req = parseCreate(raw);
-  const requestHash = await sha256Hex(JSON.stringify(raw));
   const now = systemClock.now();
-
-  if (idemKey !== null) {
-    const hit = await c.env.DB.prepare(
-      'SELECT request_hash, response FROM idempotency WHERE tenant_id = ? AND key = ?',
-    )
-      .bind(tenantId, idemKey)
-      .first<{ request_hash: string; response: string }>();
-    if (hit) {
-      if (hit.request_hash !== requestHash) throw new ApiError(422, 'idempotency_key_reused');
-      return new Response(hit.response, {
-        status: 201,
-        headers: { 'content-type': 'application/json', 'idempotent-replayed': 'true' },
-      });
-    }
-  }
 
   const tenant = await c.env.DB.prepare(
     'SELECT allowed_origins, dpa_version FROM tenants WHERE id = ?',
@@ -227,8 +212,13 @@ sessions.post('/', requireScope('kyc:sessions.write'), async (c) => {
     return r;
   }
   const perTenant = LIMITS.sessionsPerTenantHour;
-  if ((await hit(c.env.DB, `tenant:${tenantId}`, perTenant.windowS, now)) > perTenant.max)
-    throw new ApiError(429, 'tenant_rate_limited');
+  const tenantCount = await hit(c.env.DB, `tenant:${tenantId}`, perTenant.windowS, now);
+  if (tenantCount > perTenant.max) {
+    const r = problem(c, 429, 'tenant_rate_limited');
+    rateHeaders(r, perTenant, tenantCount, now);
+    r.headers.set('retry-after', String(perTenant.windowS - (now % perTenant.windowS)));
+    return r;
+  }
   await hit(c.env.DB, day, 86400, now);
 
   const id = newId('ses', systemClock, systemRandom);
@@ -271,14 +261,9 @@ sessions.post('/', requireScope('kyc:sessions.write'), async (c) => {
   const loaded = await loadSession(c.env.DB, tenantId, id);
   if (!loaded) throw new ApiError(500, 'internal');
   const body = JSON.stringify(toResource(loaded.row, [], `${c.env.ORIGIN}/s/${link}`));
-  if (idemKey !== null) {
-    await c.env.DB.prepare(
-      'INSERT OR IGNORE INTO idempotency (tenant_id, key, request_hash, response, created_at) VALUES (?, ?, ?, ?, ?)',
-    )
-      .bind(tenantId, idemKey, requestHash, body, now)
-      .run();
-  }
-  return new Response(body, { status: 201, headers: { 'content-type': 'application/json' } });
+  const res = new Response(body, { status: 201, headers: { 'content-type': 'application/json' } });
+  rateHeaders(res, LIMITS.sessionsPerTenantHour, tenantCount, now);
+  return idemFinish(c, idem, res, now);
 });
 
 sessions.get('/:id', requireScope('kyc:sessions.read'), async (c) => {
@@ -297,18 +282,61 @@ sessions.get('/:id/timeline', requireScope('kyc:sessions.read'), async (c) => {
   return tl ? c.json(tl) : problem(c, 404, 'not_found');
 });
 
+/** An ISO 8601 time (or seconds since 1970) in a query, as seconds. */
+function queryTime(v: string | undefined, name: string): number | null {
+  if (v === undefined) return null;
+  const n = /^\d{1,12}$/.test(v) ? Number(v) : Math.floor(Date.parse(v) / 1000);
+  if (!Number.isFinite(n)) throw new ApiError(422, 'invalid_field', name);
+  return n;
+}
+
+const STATES = new Set<string>([
+  'created',
+  'opened',
+  'consented',
+  'liveness',
+  'document',
+  'processing',
+  'review',
+  'approved',
+  'declined',
+  'expired',
+  'abandoned',
+  'cancelled',
+]);
+
+/** CONTRACTS §47: newest first, filtered, 1–100 a page. */
 sessions.get('/', requireScope('kyc:sessions.read'), async (c) => {
   const q = c.req.query();
   const where = ['tenant_id = ?1'];
   const args: (string | number)[] = [c.get('tenantId')];
-  if (q.subject_ref !== undefined) {
-    args.push(q.subject_ref);
-    where.push(`subject_ref = ?${args.length}`);
-  }
+  const eq = (col: string, v: string) => {
+    args.push(v);
+    where.push(`${col} = ?${args.length}`);
+  };
+  if (q.subject_ref !== undefined) eq('subject_ref', q.subject_ref);
   if (q.state !== undefined) {
-    args.push(q.state);
-    where.push(`state = ?${args.length}`);
+    if (!STATES.has(q.state)) throw new ApiError(422, 'invalid_field', 'state');
+    eq('state', q.state);
   }
+  if (q.decision !== undefined) {
+    if (!['approved', 'declined', 'review'].includes(q.decision))
+      throw new ApiError(422, 'invalid_field', 'decision');
+    eq('decision', q.decision);
+  }
+  if (q.workflow_id !== undefined) eq('workflow_id', q.workflow_id);
+  if (q.mode !== undefined) {
+    if (q.mode !== 'live' && q.mode !== 'sandbox') throw new ApiError(422, 'invalid_field', 'mode');
+    eq('mode', q.mode);
+  }
+  const bound = (col: string, op: string, v: number | null) => {
+    if (v === null) return;
+    args.push(v);
+    where.push(`${col} ${op} ?${args.length}`);
+  };
+  bound('created_at', '>=', queryTime(q.created_from, 'created_from'));
+  bound('created_at', '<', queryTime(q.created_to, 'created_to'));
+  bound('updated_at', '>=', queryTime(q.updated_since, 'updated_since'));
   if (q.cursor !== undefined) {
     const m = /^(\d{1,12}):(ses_[0-9a-z]{26})$/.exec(q.cursor);
     if (!m) throw new ApiError(422, 'invalid_field', 'cursor');
@@ -317,7 +345,12 @@ sessions.get('/', requireScope('kyc:sessions.read'), async (c) => {
       `(created_at < ?${args.length - 1} OR (created_at = ?${args.length - 1} AND id < ?${args.length}))`,
     );
   }
-  const limit = 50;
+  let limit = 50;
+  if (q.limit !== undefined) {
+    if (!/^\d{1,3}$/.test(q.limit) || Number(q.limit) < 1 || Number(q.limit) > 100)
+      throw new ApiError(422, 'invalid_field', 'limit');
+    limit = Number(q.limit);
+  }
   const rows = await c.env.DB.prepare(
     `SELECT ${SESSION_COLUMNS} FROM sessions WHERE ${where.join(' AND ')} ORDER BY created_at DESC, id DESC LIMIT ${limit + 1}`,
   )
@@ -333,6 +366,8 @@ sessions.get('/', requireScope('kyc:sessions.read'), async (c) => {
 
 sessions.post('/:id/cancel', requireScope('kyc:sessions.write'), async (c) => {
   const tenantId = c.get('tenantId');
+  const idem = await idemStart(c, `sessions.cancel:${c.req.param('id')}`, null);
+  if (idem instanceof Response) return idem;
   const loaded = await loadSession(c.env.DB, tenantId, c.req.param('id'));
   if (!loaded) return problem(c, 404, 'not_found');
   const now = systemClock.now();
@@ -347,7 +382,12 @@ sessions.post('/:id/cancel', requireScope('kyc:sessions.write'), async (c) => {
   });
   await emitEvent(c.env, tenantId, loaded.row.id, 'session.cancelled', now, later(c));
   const after = await loadSession(c.env.DB, tenantId, loaded.row.id);
-  return c.json(toResource((after ?? loaded).row, (after ?? loaded).checks));
+  return idemFinish(
+    c,
+    idem,
+    c.json(toResource((after ?? loaded).row, (after ?? loaded).checks)),
+    now,
+  );
 });
 
 /**
@@ -356,6 +396,8 @@ sessions.post('/:id/cancel', requireScope('kyc:sessions.write'), async (c) => {
  */
 sessions.post('/:id/document-link', requireScope('kyc:sessions.write'), async (c) => {
   const tenantId = c.get('tenantId');
+  const idem = await idemStart(c, `sessions.document_link:${c.req.param('id')}`, null);
+  if (idem instanceof Response) return idem;
   const loaded = await loadSession(c.env.DB, tenantId, c.req.param('id'));
   if (!loaded) return problem(c, 404, 'not_found');
   if (loaded.row.mode !== 'live') return problem(c, 409, 'sandbox_session');
@@ -381,12 +423,61 @@ sessions.post('/:id/document-link', requireScope('kyc:sessions.write'), async (c
     action: 'document.link_issued',
     target: safeId(loaded.row.id),
   });
-  return c.json(
-    {
-      url: link.url,
-      expires_at: new Date(link.expires_at * 1000).toISOString(),
-      missing,
-    },
-    201,
+  return idemFinish(
+    c,
+    idem,
+    c.json(
+      {
+        url: link.url,
+        expires_at: new Date(link.expires_at * 1000).toISOString(),
+        missing,
+      },
+      201,
+    ),
+    now,
+  );
+});
+
+/**
+ * A new link for a session nobody has opened yet (CONTRACTS §46): the link is shown once, at
+ * creation, so a lost or leaked one is replaced here. The old link stops working at once.
+ * Once the person opened it, the session is bound to their device and the link cannot open it
+ * again: create a new session instead.
+ */
+sessions.post('/:id/link', requireScope('kyc:sessions.write'), async (c) => {
+  const tenantId = c.get('tenantId');
+  const idem = await idemStart(c, `sessions.link:${c.req.param('id')}`, null);
+  if (idem instanceof Response) return idem;
+  const loaded = await loadSession(c.env.DB, tenantId, c.req.param('id'));
+  if (!loaded) return problem(c, 404, 'not_found');
+  const now = systemClock.now();
+  const state = loaded.row.state;
+  if (state !== 'created') return problem(c, 409, isActive(state) ? 'link_used' : 'session_closed');
+  const expiresAt = loaded.row.expires_at;
+  if (now >= expiresAt) return problem(c, 410, 'session_expired');
+  const link = `${loaded.row.id}.${b64u.enc(systemRandom.bytes(32))}`;
+  // Only while still unopened: a person opening the old link at this moment wins, and this
+  // answers 409 instead of handing out a second way in.
+  const upd = await c.env.DB.prepare(
+    "UPDATE sessions SET link_token_hash = ? WHERE tenant_id = ? AND id = ? AND state = 'created'",
+  )
+    .bind(await sha256Hex(link), tenantId, loaded.row.id)
+    .run();
+  if (upd.meta.changes !== 1) return problem(c, 409, 'link_used');
+  await appendAudit(c.env.DB, {
+    tenant_id: tenantId,
+    at: now,
+    actor: `client:${c.get('clientId')}`,
+    action: 'session.link_reissued',
+    target: safeId(loaded.row.id),
+  });
+  return idemFinish(
+    c,
+    idem,
+    c.json(
+      { url: `${c.env.ORIGIN}/s/${link}`, expires_at: new Date(expiresAt * 1000).toISOString() },
+      201,
+    ),
+    now,
   );
 });

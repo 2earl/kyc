@@ -42,6 +42,8 @@ export type AuditAction =
   | 'session.consented'
   | 'session.completed'
   | 'session.cancelled'
+  // CONTRACTS §46: the customer replaced an unopened session's link.
+  | 'session.link_reissued'
   | 'session.expired'
   | 'session.abandoned'
   | 'evidence.viewed'

@@ -125,7 +125,89 @@ data.delete('/subjects/:ref', requireScope('kyc:data.delete'), async (c) => {
     if (out === 'purged') erased++;
     else if (out === 'not_final') active++;
   }
+  // CONTRACTS §48: an erased person is no longer "verified" for the lookup.
+  await c.env.DB.prepare(
+    'UPDATE sessions SET erased = 1 WHERE tenant_id = ? AND subject_ref = ? AND purged_at IS NOT NULL',
+  )
+    .bind(tenantId, c.req.param('ref'))
+    .run();
   return c.json({ erased, still_active: active });
+});
+
+const LEVELS = ['AL1', 'AL2', 'AL3', 'AL4'];
+
+/**
+ * "Is this person already verified?" (CONTRACTS §48). The newest approved, finished session of
+ * the reference, in the caller's mode unless `mode` says otherwise, that meets the optional
+ * level, age and workflow. Sessions whose person was erased on request do not count; sessions
+ * whose data was deleted by retention do, with `data_retained: false`.
+ */
+data.get('/subjects/:ref/verification', requireScope('kyc:sessions.read'), async (c) => {
+  const tenantId = c.get('tenantId');
+  const ref = c.req.param('ref');
+  const q = c.req.query();
+  const mode = q.mode ?? (c.get('sandbox') ? 'sandbox' : 'live');
+  if (mode !== 'live' && mode !== 'sandbox') return problem(c, 422, 'invalid_field', 'mode');
+  const minLevel = q.min_level ?? 'AL1';
+  if (!LEVELS.includes(minLevel)) return problem(c, 422, 'invalid_field', 'min_level');
+  let maxAge: number | null = null;
+  if (q.max_age_days !== undefined) {
+    if (!/^\d{1,5}$/.test(q.max_age_days) || Number(q.max_age_days) < 1)
+      return problem(c, 422, 'invalid_field', 'max_age_days');
+    maxAge = Number(q.max_age_days);
+  }
+  const now = systemClock.now();
+  const where = [
+    'tenant_id = ?1',
+    'subject_ref = ?2',
+    "state = 'approved'",
+    "decision = 'approved'",
+    'erased = 0',
+    'mode = ?3',
+    `assurance_level IN (${LEVELS.slice(LEVELS.indexOf(minLevel))
+      .map((l) => `'${l}'`)
+      .join(',')})`,
+  ];
+  const args: (string | number)[] = [tenantId, ref, mode];
+  if (maxAge !== null) {
+    args.push(now - maxAge * 86400);
+    where.push(`completed_at >= ?${args.length}`);
+  }
+  if (q.workflow_id !== undefined) {
+    args.push(q.workflow_id);
+    where.push(`workflow_id = ?${args.length}`);
+  }
+  const row = await c.env.DB.prepare(
+    `SELECT id, workflow_id, assurance_level, reviewed, attestation, completed_at, purged_at
+     FROM sessions WHERE ${where.join(' AND ')} ORDER BY completed_at DESC, id DESC LIMIT 1`,
+  )
+    .bind(...args)
+    .first<{
+      id: string;
+      workflow_id: string;
+      assurance_level: string;
+      reviewed: number;
+      attestation: string | null;
+      completed_at: number;
+      purged_at: number | null;
+    }>();
+  return c.json({
+    subject_ref: ref,
+    mode,
+    verified: row !== null,
+    session:
+      row === null
+        ? null
+        : {
+            id: row.id,
+            workflow_id: row.workflow_id,
+            assurance_level: row.assurance_level,
+            reviewed: row.reviewed === 1,
+            verified_at: new Date(row.completed_at * 1000).toISOString(),
+            attestation: row.attestation,
+            data_retained: row.purged_at === null,
+          },
+  });
 });
 
 /** Supplementary documents of a session: status and the structured finding, never the file. */
