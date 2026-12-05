@@ -269,7 +269,8 @@ describe('API reference (CCR-16)', () => {
     const flow = doc.components.securitySchemes.login.flows.clientCredentials;
     expect(flow.tokenUrl).toBe(`${env.LOGIN_ORIGIN}/oauth/token`);
     const { FULL_SCOPES } = await import('../src/api/developers');
-    expect(Object.keys(flow.scopes).sort()).toEqual([...FULL_SCOPES].sort());
+    // CONTRACTS §45: the reviewer scope is documented but not in a new key's defaults.
+    expect(Object.keys(flow.scopes).sort()).toEqual([...FULL_SCOPES, 'kyc:reviews.decide'].sort());
     for (const p of [
       '/sessions/{id}',
       '/sessions/{id}/document-link',
@@ -278,7 +279,7 @@ describe('API reference (CCR-16)', () => {
       '/webhook-endpoints',
       '/webhook-endpoints/{id}/test',
       '/webhook-endpoints/{id}/deliveries/{did}/retry',
-      '/usage/plan',
+      '/plan',
     ]) {
       expect(Object.keys(doc.paths)).toContain(p);
     }
@@ -287,6 +288,11 @@ describe('API reference (CCR-16)', () => {
       'session.review_required',
       'session.expired',
       'session.data_deleted',
+      'session.retry_requested',
+      'session.gate_approved',
+      'session.cancelled',
+      'session.opened',
+      'session.consented',
       'webhook.test',
     ]);
   });

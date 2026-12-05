@@ -133,6 +133,7 @@ export const requireToken: MiddlewareHandler<AppEnv> = async (c, next) => {
   c.set('scopes', apiScopes(granted));
   c.set('permissions', granted);
   c.set('actorChain', act);
+  c.set('subjectKind', subject.type);
   c.set('dpopJkt', v.jkt ?? null);
   await next();
 };

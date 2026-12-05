@@ -71,6 +71,10 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
 
 ## Things the owner must do by hand
 
+- CONTRACTS §45: on login's `/admin/services`, add the scope `kyc:reviews.decide` to KYC with
+  scopeGrants `kyc:reviews.decide → [kyc:reviews.decide]`; give a service account that should
+  decide the `kyc:reviewer` role in its organization.
+
 - Confirm or correct Q5 and Q6 above (facts only the owner knows).
 - Enter the operator's legal entity, the first plans and prices, and the first staff (`BOOTSTRAP_STAFF`), once the company exists.
 - A lawyer's view on criminal-record checks per customer type (COMPLIANCE §6a).
@@ -283,6 +287,12 @@ Updated by every session (AGENTS.md). States: `todo`, `in progress`, `done`, `bl
   Worker log; the live test prints the API's message).
 
 ## Notes for the next session
+
+2026-12-05, API round (CONTRACTS §45–§49): reviews through the API need a login change the
+owner makes on login.2earl.com/admin/services (KYC entry): scope `kyc:reviews.decide`
+("Decide KYC reviews for your organization") with scopeGrants → `kyc:reviews.decide`; a service
+account also needs the `kyc:reviewer` role. Until then `/v1/reviews` answers 403 to every API
+token, as before. No SDK packages for now (owner); `openapi.json` is tested against the routes.
 
 2026-11-29, CCR-26: texts are data now. The built-in privacy notice and the agreement were not
 reviewed by a lawyer; the agreement in force (2026-11-28) does not name Anthropic as a

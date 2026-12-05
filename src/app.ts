@@ -18,6 +18,7 @@ import { consoleAuth } from './auth/console';
 import { dashboard } from './api/dashboard';
 import { later } from './api/later';
 import { requireToken } from './auth/login-token';
+import { events } from './api/events';
 import { ApiError, type AppEnv, problem, requestId, securityHeaders } from './http';
 
 export const app = new Hono<AppEnv>();
@@ -67,6 +68,7 @@ v1.route('/reviews', review);
 v1.route('/workflows', workflows);
 v1.route('/webhook-endpoints', webhooks);
 v1.route('/usage', usage);
+v1.route('/events', events);
 app.route('/v1', v1);
 
 app.notFound((c) => problem(c, 404, 'not_found'));

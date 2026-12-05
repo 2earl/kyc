@@ -1,3 +1,5 @@
+import { EVENT_DAYS } from './api/events';
+import { purgeIdempotency } from './idempotency';
 import { purgeSessions } from './auth/session';
 import { purgeCounters } from './limits';
 import { systemClock } from './adapters/system';
@@ -37,6 +39,11 @@ export async function scheduled(
     .all<{ id: string }>();
   for (const d of stuck.results) await deliver(env, d.id);
   await purgeCounters(env.DB, now);
+  // CONTRACTS §46 and §49: the event feed keeps 30 days, idempotency keys a day.
+  await env.DB.prepare('DELETE FROM events WHERE created_at < ?')
+    .bind(now - EVENT_DAYS * 86400)
+    .run();
+  await purgeIdempotency(env.DB, now);
   await purgeSessions(env.DB, now);
   await env.DB.prepare('DELETE FROM document_links WHERE expires_at <= ?').bind(now).run();
   // The service's own health (WP-28); a failure here never breaks the sweep.

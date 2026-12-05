@@ -228,6 +228,8 @@ export const WEBHOOK_EVENTS = [
   'session.retry_requested',
   'session.gate_approved',
   'session.cancelled',
+  'session.opened',
+  'session.consented',
 ] as const;
 export interface PlanLimits {
   max_level: string;

@@ -191,6 +191,8 @@ export interface SessionResource {
 
 export interface WebhookEvent {
   id: string;
+  /** CONTRACTS §46: the event's id in GET /v1/events; absent on deliveries made before it. */
+  event_id?: string;
   type:
     | 'session.completed'
     | 'session.review_required'
@@ -200,7 +202,11 @@ export interface WebhookEvent {
     // customer cancelled the session.
     | 'session.retry_requested'
     | 'session.gate_approved'
-    | 'session.cancelled';
+    | 'session.cancelled'
+    // CONTRACTS §46: the person opened the link, or agreed to the texts (a refusal ends the
+    // session: session.completed, declined).
+    | 'session.opened'
+    | 'session.consented';
   created_at: string;
   data: { session: SessionResource };
 }
@@ -212,7 +218,9 @@ export type Scope =
   | 'kyc:evidence.read'
   | 'kyc:data.delete'
   | 'kyc:config.write'
-  | 'kyc:usage.read';
+  | 'kyc:usage.read'
+  // CONTRACTS §45: decide reviews through the API.
+  | 'kyc:reviews.decide';
 
 export const SCOPES: readonly Scope[] = [
   'kyc:sessions.write',

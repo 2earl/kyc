@@ -1236,3 +1236,67 @@ next_before }`, newest first, 100 a page (`before=<seq>`). Filters: `group` = `a
 never 2earl staff. `format=csv` returns the range (≤ 5000 rows; cells starting `= + - @` are
 quoted against spreadsheet formulas) and writes `audit.exported { rows }`. Console tab
 "Audit log" for the same roles.
+
+## 45. Reviews through the API (owner, 2026-12-05)
+
+`/v1/reviews` (`queue`, `pending`, `{id}`, `{id}/evidence/{eid}`, `{id}/decision`,
+`{id}/reread-card`) answers API tokens that hold the permission `kyc:reviews.decide`, which login
+gives only with the scope `kyc:reviews.decide` (login: KYC's `scopeGrants`
+`kyc:reviews.decide → [kyc:reviews.decide]`; `kyc:integration` does not hold it). Two callers:
+
+- **A person on whose behalf the token was issued** (RFC 8693 `act` chain from the customer's
+  service account): the person's KYC role decides; the review is theirs (`reviewer_id` = their
+  login id), so four eyes count them like the console does.
+- **A service account** given the reviewer permission on login: every decision needs
+  `reviewer_ref` (`^[A-Za-z0-9._:@-]{1,64}$`, the customer's own reviewer or rule; else
+  `422 reviewer_ref_required`). It may not approve when the workflow has four eyes
+  (`409 four_eyes_needs_people`). `already_reviewed` is per account and `reviewer_ref`.
+
+`reviews` gains `reviewer_kind` (`user` | `service_account`), `reviewer_ref`, `via_client` (the
+API client; null in the console). `GET /v1/reviews/{id}` lists them with each earlier decision.
+Audit actor: `user:<id>` for people, `client:<client_id>` for service accounts.
+`/reviews/notifications` stays people's: a service account gets `403 people_only`.
+
+## 46. Events: the feed, opening and consent, a new link (owner, 2026-12-05)
+
+Every `emitEvent` writes `events (seq, id evt_…, tenant_id, session_id, type, mode, created_at)`
+first, whether or not an endpoint listens; deliveries carry `event_id`, and webhook bodies gain
+`event_id` (the delivery `id` stays the de-duplication key per endpoint).
+`GET /v1/events` (`kyc:sessions.read`) → `{ data: [{ id, type, session_id, mode, created_at }],
+next_cursor, has_more }`, oldest first, `limit` 1–100 (50), filters `type` (comma list),
+`session_id`, `mode`; `cursor` is the last `next_cursor` (sealed per organization: the shared
+sequence is not shown; another organization's cursor is `422`). With nothing new `next_cursor`
+is the cursor sent. Kept 30 days.
+New event types `session.opened` (first opening of the link) and `session.consented`; a new
+endpoint hears them only when it names them (the default stays the seven of §37).
+`POST /v1/sessions/{id}/link` (`kyc:sessions.write`, idempotent) → `201 { url, expires_at }`
+while the session is `created`: the old link stops working (audit `session.link_reissued`).
+Opened: `409 link_used`; finished: `409 session_closed`; past `expires_at`: `410 session_expired`.
+
+## 47. Finding sessions (owner, 2026-12-05)
+
+`GET /v1/sessions` filters: `subject_ref`, `state`, `decision`, `workflow_id`, `mode`,
+`created_from`, `created_to`, `updated_since` (ISO 8601 or Unix seconds), `limit` 1–100 (50);
+a bad value is `422 invalid_field`. `sessions.updated_at` is kept by triggers on any change of
+state, decision, reviewed, attestation, completion, purge, review gate or level.
+
+## 48. Is this person already verified? (owner, 2026-12-05)
+
+`GET /v1/subjects/{ref}/verification` (`kyc:sessions.read`), optional `min_level` (AL1–AL4,
+default AL1), `max_age_days`, `workflow_id`, `mode` (default: the calling key's) →
+`{ subject_ref, mode, verified, session: null | { id, workflow_id, assurance_level, reviewed,
+verified_at, attestation, data_retained } }`: the newest session with state and decision
+`approved` meeting them. A person erased with `DELETE /v1/subjects/{ref}` is not verified
+(`sessions.erased = 1`); a session purged by retention still counts, `data_retained: false`.
+
+## 49. Idempotency, rate headers and the OpenAPI document (owner, 2026-12-05)
+
+`Idempotency-Key` works on `POST /v1/sessions`, `/sessions/{id}/cancel`, `/sessions/{id}/link`,
+`/sessions/{id}/document-link` and `/reviews/{id}/decision`. The key is bound to the route and
+body (`422 idempotency_key_reused` otherwise); only 2xx answers are kept, with their status;
+replays carry `Idempotency-Replayed: true` (and the older `Idempotent-Replayed`); keys live 24
+hours. `POST /v1/sessions` answers `RateLimit-Limit`, `RateLimit-Remaining`, `RateLimit-Reset`
+for the hourly tenant limit (and `Retry-After` on `429 tenant_rate_limited`).
+`/openapi.json` documents every `/v1` route and nothing else (test `api-round.test.ts`); it no
+longer lists `/usage/plan`, `/usage/statements` or `DELETE /workflows/{id}`, which never
+existed (the routes are `/plan` and `/statements`).

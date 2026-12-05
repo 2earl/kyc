@@ -1295,7 +1295,12 @@ async function developersTab(ctx: DashCtx, base: string, redraw: () => void): Pr
   const create = (purpose: EndpointPurpose) => {
     const url = h('input', { type: 'url', name: 'url', placeholder: 'https://' });
     const boxes = WEBHOOK_EVENTS.map((ev) => {
-      const box = h('input', { type: 'checkbox', name: ev, checked: true });
+      // Opening and consent are informative and many: off unless chosen (CONTRACTS §46).
+      const box = h('input', {
+        type: 'checkbox',
+        name: ev,
+        checked: ev !== 'session.opened' && ev !== 'session.consented',
+      });
       return {
         ev,
         box,

@@ -38,6 +38,9 @@ const loginStandIn = {
       'kyc:identity.read': ['kyc:identity.read'], 'kyc:evidence.read': ['kyc:evidence.read'],
       'kyc:data.delete': ['kyc:data.delete'], 'kyc:config.write': ['kyc:config.write'],
       'kyc:usage.read': ['kyc:usage.read'],
+      // CONTRACTS §45: a scope login maps to the reviewer permission; no role of a service
+      // account holds it unless given (kyc:integration does not).
+      'kyc:reviews.decide': ['kyc:reviews.decide'],
     };
     const deniedIps = new Map(); // subjectId -> Set(ip)
     let lastAuthzContext = null;
@@ -53,7 +56,7 @@ const loginStandIn = {
         const g = grants.get(subject.id + '|' + (orgId ?? ''));
         let permissions = g ? [...g.permissions] : [];
         if (subject.type === 'service_account' && !g && orgId && saOrg.get(subject.id.slice(3)) === orgId)
-          permissions = Object.values(SCOPE_GRANTS).flat();
+          permissions = Object.entries(SCOPE_GRANTS).filter(([s]) => s !== 'kyc:reviews.decide').flatMap(([, p]) => p);
         if (context && context.scopes && !context.scopes.includes('kyc:console')) {
           const allowed = new Set(context.scopes.flatMap((s) => SCOPE_GRANTS[s] ?? []));
           permissions = permissions.filter((p) => allowed.has(p));

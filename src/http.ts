@@ -19,6 +19,8 @@ export interface Vars {
   aal2At: number | null;
   /** RFC 8693 §4.1 delegation actor chain when authenticated via STS OBO token. */
   actorChain?: ActorClaim | null;
+  /** CONTRACTS §45: an API token's subject; unset in the console (always a person). */
+  subjectKind?: 'user' | 'service_account';
   /** Key thumbprint (RFC 9449) when authenticated with a DPoP-bound token. */
   dpopJkt?: string | null;
 }

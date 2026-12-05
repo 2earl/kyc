@@ -165,7 +165,10 @@ export class SessionDO extends DurableObject<Env> {
   }
 
   /** Trades the one-time link for a capture token bound to the browser's public key. */
-  async open(args: { jwk: JsonWebKey; now: number }): Promise<{ ok: true; token: string } | Fail> {
+  async open(args: {
+    jwk: JsonWebKey;
+    now: number;
+  }): Promise<{ ok: true; token: string; first: boolean } | Fail> {
     const d = this.load();
     if (!d) return fail(404, 'not_found');
     // A finished verification says so; one still running was opened in another browser.
@@ -190,12 +193,13 @@ export class SessionDO extends DurableObject<Env> {
     if (typeof args.jwk.x !== 'string' || typeof args.jwk.y !== 'string')
       return fail(400, 'invalid_key');
     d.jwk = { kty: 'EC', crv: 'P-256', x: args.jwk.x, y: args.jwk.y };
-    if (d.state === 'created') await this.move(d, 'opened', args.now);
+    const first = d.state === 'created';
+    if (first) await this.move(d, 'opened', args.now);
     else {
       d.gateResumed = false;
       this.write(d);
     }
-    return { ok: true, token };
+    return { ok: true, token, first };
   }
 
   /** Token, timestamp, signature over method|path|body hash|timestamp, and no replay. */

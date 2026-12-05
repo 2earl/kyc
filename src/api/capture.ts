@@ -184,6 +184,8 @@ capture.post('/open', async (c) => {
     action: 'session.opened',
     target: safeId(sessionId),
   });
+  // A gate's resume opens again on the same device: only the first opening is an event.
+  if (res.first) await emitEvent(c.env, row.tenant_id, sessionId, 'session.opened', now, later(c));
   return c.json({ token: res.token });
 });
 
@@ -305,6 +307,7 @@ capture.post('/consent', async (c) => {
       action: 'session.consented',
       target: safeId(sessionId),
     });
+    await emitEvent(c.env, tenantId, sessionId, 'session.consented', now, later(c));
     return c.json({ state: r.state });
   }
   await putCheck(
