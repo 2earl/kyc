@@ -192,7 +192,15 @@ export interface SessionResource {
 export interface WebhookEvent {
   id: string;
   type:
-    'session.completed' | 'session.review_required' | 'session.expired' | 'session.data_deleted';
+    | 'session.completed'
+    | 'session.review_required'
+    | 'session.expired'
+    | 'session.data_deleted'
+    // CONTRACTS §37: a reviewer asked for another try, passed a gate between layers, or the
+    // customer cancelled the session.
+    | 'session.retry_requested'
+    | 'session.gate_approved'
+    | 'session.cancelled';
   created_at: string;
   data: { session: SessionResource };
 }

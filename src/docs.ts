@@ -503,7 +503,8 @@ X-2earl-Delivery: whd_01...
     }
   }
 }
-// types: session.completed, session.review_required, session.expired, session.data_deleted, webhook.test`,
+// types: session.completed, session.review_required, session.expired, session.data_deleted,
+//        session.retry_requested, session.gate_approved, session.cancelled, webhook.test`,
           ],
         ]),
     ],
@@ -684,6 +685,9 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
           'session.review_required',
           'session.expired',
           'session.data_deleted',
+          'session.retry_requested',
+          'session.gate_approved',
+          'session.cancelled',
           'webhook.test',
         ],
       },
@@ -890,6 +894,9 @@ export function openApi(origin: string, loginOrigin: string, resource: string): 
                   'session.review_required',
                   'session.expired',
                   'session.data_deleted',
+                  'session.retry_requested',
+                  'session.gate_approved',
+                  'session.cancelled',
                 ],
               },
             },

@@ -15,9 +15,10 @@ import { activePlan, liveSessionsStarted } from '../entitlements';
 import { LIMITS, hit, peek, secondsToUtcMidnight } from '../limits';
 import { newId } from '../domain/ids';
 import { applyFloor, resolvePolicy } from '../domain/policy';
-import { ApiError, type AppEnv, isObject, problem, readJson } from '../http';
+import { ApiError, type AppEnv, isObject, problem, readJson, later } from '../http';
 import { SESSION_COLUMNS, type SessionRow, loadSession, toResource } from '../resource';
 import { sessionStub } from '../session-do';
+import { emitEvent } from '../webhooks';
 
 const SUBJECT = /^[\x21-\x7e]{1,128}$/; // printable ASCII, no spaces: an opaque id, not a name
 const METADATA_KEYS = 10;
@@ -333,6 +334,7 @@ sessions.post('/:id/cancel', requireScope('kyc:sessions.write'), async (c) => {
     action: 'session.cancelled',
     target: safeId(loaded.row.id),
   });
+  await emitEvent(c.env, tenantId, loaded.row.id, 'session.cancelled', now, later(c));
   const after = await loadSession(c.env.DB, tenantId, loaded.row.id);
   return c.json(toResource((after ?? loaded).row, (after ?? loaded).checks));
 });

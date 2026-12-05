@@ -1104,3 +1104,20 @@ could no longer decide (`409 already_reviewed`).
 - Sessions left in `review` by such an approval were repaired by migration
   `0021_unstick_blocked_approvals.sql`: the stored approval and its `human_review` check are
   removed so a reviewer can decide again; the audit entry stays.
+
+## 37. Every change a customer acts on has an event (owner, 2026-12-05)
+
+Live report: "Tekrar istet" sent no webhook. Three changes of a session had no event:
+
+| Event | When | Sent by |
+| ----- | ---- | ------- |
+| `session.retry_requested` | a reviewer asks for another try; the session is back in `liveness` | `POST …/reviews/:id/decision { outcome: 'retry' }` |
+| `session.gate_approved` | a reviewer passes a between-layers gate (`review_gate` 1 or 2); the session is back in `document` | the same route, `approved` at a gate |
+| `session.cancelled` | the customer cancels the session | `POST /v1/sessions/:id/cancel` |
+
+Body, headers, signing and delivery as §7 and §36; `data.session` is the session as it is when
+sent. `WebhookEvent.type` and the endpoint `events` list take the three names. Migration 0022
+adds them to endpoints that subscribed to all four earlier events; an endpoint that chose some
+keeps its choice. A first approval waiting for a second reviewer (four eyes) changes nothing
+and sends nothing; a customer closing their account cancels its sessions without events (its
+endpoints are closed with it).

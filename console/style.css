@@ -2625,3 +2625,8 @@ progress.initiation-meter::-moz-progress-bar {
     white-space: normal;
   }
 }
+/* A webhook event's one-line meaning under its name (CONTRACTS §37). */
+.check .block {
+  display: block;
+  margin-top: 2px;
+}
