@@ -293,7 +293,7 @@ describe('console sign-in (WP-52)', () => {
     const name = `s${rnd()}`;
     await seedStaff(name, ['platform_admin']);
     const s = await signIn(name, 'staff');
-    // Taken away on login's /admin/team: the next request already knows.
+    // Taken out of KYC's team on login: the next request already knows.
     await authz().testGive(`user_${name}`, null, []);
     const r = await call('/admin/v1/tenants', { headers: { cookie: s.cookie } });
     expect(r.status).toBe(403);

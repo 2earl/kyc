@@ -303,7 +303,7 @@ admin.put('/settings/:key', requireStaff('kyc:operator.settings'), async (c) => 
 });
 
 // ── Staff ────────────────────────────────────────────────────────────────────────────────────
-// Staff and their roles live in login (CCR-12): login.2earl.com/admin/team. KYC keeps none.
+// Staff and their roles live in login (CCR-12): KYC's team on login (login DESIGN §4.58). KYC keeps none.
 
 // ── People (CCR-9): login's accounts, searched by address or name ──────────────────────────
 // Only platform admins search: the answer shows addresses of any 2earl account. The query is

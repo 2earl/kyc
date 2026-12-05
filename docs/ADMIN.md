@@ -49,7 +49,10 @@ problem; it makes the operator the party that must sign and notify the standard 
 ## 4. Staff roles and separation of duties
 
 **Since CCR-12 (2026-11-28):** staff roles are login permissions given on login's
-`/admin/team` (KYC_ON_LOGIN §1); the role names below are how the console reads them. The
+`/admin/team` (KYC_ON_LOGIN §1); the role names below are how the console reads them.
+**Since 2026-12-05:** KYC's staff side is only for its team (login DESIGN §4.58): the roles are
+held by members of KYC's team on login and by the 2earl owner, and given inside that team; a 2earl
+staff role alone gives nothing here. The
 separation rule (platform_admin not with finance or reviewer roles) is dropped (owner). Customer
 members and their roles are login organizations' (`kyc:owner`, `kyc:admin`, …).
 
