@@ -163,7 +163,7 @@ function readAsk(src: Record<string, unknown>, sandbox: boolean): Ask {
     mode,
     minLevel,
     maxAgeDays,
-    workflowId: (src.workflow_id) ?? null,
+    workflowId: src.workflow_id ?? null,
   };
 }
 
